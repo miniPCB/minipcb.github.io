@@ -363,11 +363,8 @@
   }
 
   function syncControls() {
-    const available = sourceModes[primarySourceKind()];
     for (const button of document.querySelectorAll("[data-mode]")) {
-      const mode = button.dataset.mode;
-      button.disabled = mode !== "voltage" && !available.includes(mode);
-      button.setAttribute("aria-pressed", String(mode === state.mode));
+      button.setAttribute("aria-pressed", String(button.dataset.mode === state.mode));
     }
     byId("voltageField").hidden = state.mode === "voltage";
     byId("currentField").hidden = state.mode === "current";
@@ -560,6 +557,7 @@
     const prefix = selector ? inputPrefix(key, value, units[kind]) : "";
     const fieldText = selector && Number.isFinite(value) ? String(Number((value / prefixes[prefix]).toPrecision(15))) : String(value ?? "");
     Object.assign(entry, { kind, value, write, choose, text: fieldText, prefix, seen: true });
+    if (!box.class) object.removeAttribute("class");
     for (const [attr, dimension] of Object.entries(box)) object.setAttribute(attr, dimension);
     input.setAttribute("aria-label", label);
     selector?.setAttribute("aria-label", `${label} unit`);
@@ -1131,8 +1129,9 @@
   byId("partPackage").replaceChildren(...packages.map(value => new Option(value)));
   for (const button of document.querySelectorAll("[data-mode]")) button.addEventListener("click", () => {
     const next = button.dataset.mode;
-    if (button.disabled || next === state.mode) return;
-    if (next === "voltage") return changeSourceType("current");
+    if (next === state.mode) return;
+    const kind = next === "voltage" ? "current" : "voltage";
+    if (kind !== primarySourceKind()) return changeSourceType(kind, { mode: next });
     keepSolvedInput(result);
     draft.clear();
     state.mode = next;
@@ -1150,7 +1149,7 @@
     syncAddedSources();
   }
 
-  function changeSourceType(kind, key) {
+  function changeSourceType(kind, { key, mode = sourceModes[kind][0] } = {}) {
     let controlKey = "source";
     if (key) {
       const source = sources().find(source => sourceKey(source) === key);
@@ -1170,7 +1169,7 @@
       }
       if (kind === "current") state.sourceType = kind;
       else delete state.sourceType;
-      state.mode = sourceModes[kind][0];
+      state.mode = mode;
       draft.clear();
     }
     syncControls();
@@ -1399,7 +1398,7 @@
       case "source": removeSource(addedKey); break;
       case "resistor": removePart(Number(target)); break;
       default:
-        if (target === "source") changeSourceType(action.dataset.changeSource, addedKey);
+        if (target === "source") changeSourceType(action.dataset.changeSource, { key: addedKey });
         else focusControl(`part-${addResistor(action.dataset.connect, target)}`);
     }
   });

@@ -350,15 +350,19 @@
       && schematicInput("current").value === "-6" && schematicUnit("current").value === "µ"
       && field("voltage") === "-6 mV" && !schematicInput("voltage"),
       "Find Voltage converts the source and makes current editable at the same operating point");
-    switchSource("current", "voltage");
-    check(schematicInput("voltage").value === "-6" && schematicUnit("voltage").value === "m"
+    mode("current");
+    check(choices[0].getAttribute("aria-pressed") === "true" && mainSource("voltage") && !mainSource("current")
+      && schematicInput("voltage").value === "-6" && schematicUnit("voltage").value === "m"
       && field("current") === "-6 µA" && circuitGeometry() === initialGeometry,
-      "switching back preserves the operating point and the voltage multiplier");
+      "Find Current converts the source back and preserves the operating point and voltage multiplier");
     change("voltage", "12 V");
+    mode("voltage");
     mode("resistance");
-    check(choices[2].getAttribute("aria-pressed") === "true" && circuitGeometry() === initialGeometry
+    check(choices[2].getAttribute("aria-pressed") === "true" && mainSource("voltage") && !mainSource("current")
+      && field("voltage") === "12 V" && field("current") === "12 mA" && field("resistance") === "1 kΩ"
+      && circuitGeometry() === initialGeometry
       && hasRole(circuitQuantity("voltage"), "known") && hasRole(circuitQuantity("current"), "known")
-      && arrowHasStroke("#6ee7ac") && operatingPaletteMatches(), "Find Resistance preserves the circuit layout and applies the known color to the current arrow");
+      && arrowHasStroke("#6ee7ac") && operatingPaletteMatches(), "Find Resistance converts the source back and starts from the same operating point");
     const currentInput = schematicInput("current");
     const currentPosition = () => ["x", "y", "width", "height"].map(attr => currentInput.closest("foreignObject").getAttribute(attr)).join();
     const flowingCurrentPosition = currentPosition();
@@ -742,10 +746,9 @@
       "changing sources preserves the voltage, current, and previously calculated resistor value");
     check(voltmeterMatches("12 V") && balancedInstrument(query("[data-voltmeter-panel]")),
       "the voltmeter replaces the arrow and connects to both rails with dashed leads and junction dots");
-    mode("current"); mode("resistance"); fire(choices[2], "click");
-    check(choices[0].disabled && !choices[1].disabled && choices[2].disabled && choices[1].getAttribute("aria-pressed") === "true"
+    check(choices.every(button => !button.disabled) && choices[1].getAttribute("aria-pressed") === "true"
       && schematicInput("current").value === "8" && schematicUnit("current").value === "m" && !schematicInput("voltage")
-      && hasRole(circuitQuantity("voltage"), "calculated"), "a current source permits only Find Voltage and exposes the current editor");
+      && hasRole(circuitQuantity("voltage"), "calculated"), "the current source exposes its current editor and all three mode choices");
     check(sourceCardMatches("current") && !sourceCard("voltage")
       && sourceCard("current").querySelector('[data-circuit-quantity="current"]').textContent === "8 mA"
       && quantityTypographyMatches("current", "resistance-1"),
@@ -812,8 +815,8 @@
     check(mainSource("voltage") && !mainSource("current") && !query("[data-voltmeter], [data-added-source]") && annotationText("source") === "Bench driver",
       "reversing the conversion removes the meter and preserves the custom source label");
     check(field("resistance") === "1.5 kΩ" && field("voltage") === "-9 V" && centeredCurrent("-6 mA") && arrowHasStroke("#ff8e8e")
-      && choices[0].getAttribute("aria-pressed") === "true" && choices[1].disabled && !choices[2].disabled && field("sourceTolerance") === "±1%",
-      "converting to voltage enables current and resistance and preserves a valid operating point");
+      && choices[0].getAttribute("aria-pressed") === "true" && choices.every(button => !button.disabled) && field("sourceTolerance") === "±1%",
+      "converting through the source menu selects Find Current and preserves a valid operating point");
     memory.querySelector("summary").click(); await wait(250);
     query(`[data-memory-restore="${sourceSnapshot.id}"]`).click(); await wait(50);
     check(mainSource("current") && field("resistance") === "1.5 kΩ" && annotationText("source") === "Bench driver"
@@ -847,7 +850,7 @@
     get("memoryClose").click();
     const addition = ref => query(`[data-added-source="${ref}"]`);
     check(addition("V2") && addition("I1") && field("voltage") === "15 V" && field("voltageBranchCurrent") === "11 mA"
-      && schematicInput("voltage").value === "12" && query('[data-mode="voltage"]').disabled,
+      && schematicInput("voltage").value === "12" && query('[data-mode="current"]').getAttribute("aria-pressed") === "true",
       "an old voltage solve restores the calculated main source value and both supplementary offsets");
     check(["voltage", "V2", "I1"].every(key => sourceCardMatches(key))
       && sourceCard("V2").getBBox().y + sourceCard("V2").getBBox().height < sourceCard("voltage").getBBox().y,
@@ -856,9 +859,11 @@
     check(mainSource("current") && schematicInput("current").value === "11" && field("mainCurrent") === "11 mA"
       && field("current") === "15 mA" && voltmeterMatches("15 V") && field("mainVoltage") === "12 V",
       "the main conversion uses the current branch value with the saved series and parallel offsets");
-    switchSource("current", "voltage");
-    check(schematicInput("voltage").value === "12" && field("voltage") === "15 V" && field("current") === "15 mA",
-      "the reverse conversion applies the series offset and maintains the load voltage");
+    mode("resistance");
+    check(query('[data-mode="resistance"]').getAttribute("aria-pressed") === "true" && schematicInput("voltage").value === "12"
+      && field("voltage") === "15 V" && field("current") === "15 mA" && field("resistance") === "1 kΩ",
+      "Find Resistance accounts for supplementary source offsets and maintains the load operating point");
+    mode("current");
     check(rightClick(addition("I1").querySelector("[data-added-source-core]")) && get("constructionTarget").textContent === "I1"
       && !sourceAction("voltage").hidden && sourceAction("current").hidden, "the menu targets the clicked legacy source");
     sourceAction("voltage").click();
@@ -885,7 +890,7 @@
       "saved custom tolerances are retained and included in the range");
     query('[data-memory-restore="legacy-current-solve"]').click(); await wait(50);
     check(schematicInput("current").value === "-13" && field("current") === "-9 mA" && voltmeterMatches("-9 V")
-      && query('[data-mode="current"]').disabled, "an old current solve restores the signed source branch value and recalculates voltage");
+      && query('[data-mode="voltage"]').getAttribute("aria-pressed") === "true", "an old current solve restores the signed source branch value and recalculates voltage");
     pickTolerance("current", "10");
     check(operatingRange("voltage") === "-10.403 V to -7.623 V", "only the main current source varies when a saved parallel source supplies a fixed offset");
     enterValue("current", "-4 mA");
@@ -895,7 +900,7 @@
     query('[data-memory-restore="legacy-current-inverse"]').click(); await wait(50);
     check(schematicInput("current").value === "3" && field("current") === "4 mA" && voltmeterMatches("12 V")
       && resistorValue(1).textContent === "1 kΩ" && resistorValue(2).textContent === "2 kΩ" && hasRole(resistorValue(2), "known")
-      && query('[data-mode="resistance"]').disabled && entries().find(entry => entry.id === "legacy-current-inverse").state.mode === "resistance",
+      && query('[data-mode="voltage"]').getAttribute("aria-pressed") === "true" && entries().find(entry => entry.id === "legacy-current-inverse").state.mode === "resistance",
       "an old current-source resistance solve retains its solved parts and original memory after recall");
     query('[data-memory-restore="legacy-package"]').click(); await wait(50);
     const restoredPackage = schematicInput("package-1");
