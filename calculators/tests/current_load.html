@@ -10,7 +10,7 @@ document.getElementById('calculator').addEventListener('load',async event=>{try{
   const card=svg().querySelector('[data-schematic-info="load"]');
   const controls=[card.querySelector('.schematic-pill rect'),get('schematicLoadValue').previousElementSibling,card.querySelector('[data-edit-focus="tolerance"]')?.previousElementSibling].filter(Boolean);
   const rows=controls.map(control=>control.getBBox()), panel=card.firstElementChild.getBBox();
-  return rows.every((row,index)=>row.y-(index?rows[index-1].y+rows[index-1].height:panel.y)>=4
+  return (rows.length<3||rows[2].y-rows[1].y-rows[1].height<=12)&&rows.every((row,index)=>row.y-(index?rows[index-1].y+rows[index-1].height:panel.y)>=4
     && row.y+row.height<=panel.y+panel.height-6);
  };
  const loadCard=()=>svg().querySelector('[data-schematic-info="load"]'),loadTolerance=()=>loadCard().querySelector('[data-field="loadTolerance"]');
@@ -25,7 +25,7 @@ document.getElementById('calculator').addEventListener('load',async event=>{try{
  const parked=get('rl').value;get('schematicLoad').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));assert(inline()?.querySelector('select')&&!get('calculatorDetails').open&&!get('schematicEditor').open,'Clicking the load symbol opens an inline model selector');pick('current');
  assert(state().circuit.loadType==='current'&&state().circuit.iload===0&&close(state().circuit.iloadTolerance,1e-7)&&get('rl').value===parked,'Current mode defaults to 0 ±0.1 µA and retains the parked resistance');
  assert(svg().querySelector('[data-schematic-load-symbol="current"] circle')&&get('schematicLoadValue').textContent==='0 µA'&&svg().querySelector('[data-schematic-info="load"]').textContent.includes('±0.1 µA'),'The SVG shows the current-source symbol and absolute µA tolerance');
- assert(loadRowsSpaced(),'The current load keeps its three controls spaced within the panel');
+ assert(loadRowsSpaced()&&!loadCard().textContent.includes('Tolerance'),'The current load keeps closely spaced controls and omits the tolerance label');
  assert(close(state().result.vout,6)&&close(state().bounds.min,5.9995)&&close(state().bounds.max,6.0005),'0 ±0.1 µA gives the independent 6 V ±0.5 mV result with exact 10 kΩ resistors');
  assert(svg().querySelector('[data-field="vmidMin"]').textContent==='5.9995 V'&&svg().querySelector('[data-field="vmidMax"]').textContent==='6.0005 V','Adaptive voltage precision keeps the small leakage interval visible');
  open('load');type('1');enter();assert(close(state().result.vout,5.995)&&close(state().result.i1,state().result.i2+state().result.il),'Positive 1 µA sinks current and satisfies KCL');open('load');type('-1');enter();assert(close(state().result.vout,6.005),'Negative current injects into VMID');
@@ -72,7 +72,10 @@ document.getElementById('calculator').addEventListener('load',async event=>{try{
  for(const connection of ['series','parallel']){await reset();set('loadType','current');get('r1Multiple').click();set('r1Connection',connection);get('r1Split').click();set('solveFor','pairs');set('pairLoadType','current');set('pairVmid',connection==='series'?'2.4':'9.6');set('pairMinR','10000');set('pairMaxR','10000');get('pairForm').requestSubmit();matches=await w.pairSearchReady;assert(matches.length>0&&matches.every(pair=>pair.combination&&pair.circuit.loadType==='current'&&pair.bounds.iloadMin===-1e-7),'Configured '+connection+' network search includes the absolute current range');}
  await reset();set('loadType','current');const catalog=await w.ResistorParts.load(),part=w.ResistorParts.evaluate(catalog,'vishay-tnpw-e3',{resistanceOhms:10000,tolerancePct:.1});w.applyCatalogPart(part,'r1');w.applyCatalogPart(part,'r2');w.eval('environmentSettings=ResistorEnvironment.estimateDefaults();update()');const aged=state(),voltages=[];for(const top of [aged.bounds.r1Min,aged.bounds.r1Max])for(const bot of [aged.bounds.r2Min,aged.bounds.r2Max])for(const leakage of [aged.bounds.iloadMin,aged.bounds.iloadMax])voltages.push(oracle(12,top,bot,null,leakage));assert(close(aged.bounds.min,Math.min(...voltages))&&close(aged.bounds.max,Math.max(...voltages))&&aged.environment.load===null&&aged.bounds.iloadMin===-1e-7,'Default thermal/aging resistor stacks combine with the independent absolute pin-current range');set('solveFor','vin');set('targetError','.1');assert(state().environment.sourceTolerance.feasible&&state().tolerances.vin>.1&&Number.isFinite(state().bounds.vinMin)&&Number.isFinite(state().bounds.vinMax),'A tight threshold tolerance widens the drift/current trip range rather than making it unavailable');
  for(const width of [320,390,768,1440]){frame.style.width=width+'px';await pause();open('load-type','type');const select=inline().querySelector('select').getBoundingClientRect();assert(select.height<60&&select.width>=174,'Clicking the source gives a compact selector at '+width+'px');w.closeSchematicEditor();open('load','tolerance');assert(input()?.value==='0.1'&&!get('calculatorDetails').open,'Absolute tolerance stays directly editable at '+width+'px');w.closeSchematicEditor();}
- frame.style.width='390px';await pause();set('loadType','resistor');
+ frame.style.width='390px';await pause();
+ const valueBox=node('load').getBoundingClientRect(),toleranceBox=node('load','tolerance').getBoundingClientRect(),gap=toleranceBox.top-valueBox.bottom;
+ assert(gap>=4&&gap<=10&&valueBox.height>=44&&toleranceBox.height>=44&&!loadCard().textContent.includes('Tolerance'),'The compact current-source card keeps touch-sized rows close together without a tolerance label');
+ set('loadType','resistor');
  assert(openToleranceLocked()&&!loadCard().textContent.includes('Tolerance'),'The compact open resistor also uses a muted percentage without a label');
  set('rl','100');assert(node('load','tolerance')&&!loadCard().textContent.includes('Tolerance'),'The compact connected resistor exposes the percentage without a label');
  assert(errors.length===0,'No runtime errors: '+errors.join('; '));
