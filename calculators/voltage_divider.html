@@ -1260,9 +1260,11 @@
 
     function refreshLoadFields(prefix = "") {
       const ids = loadIds(prefix), current = byId(ids.type).value === "current";
+      const resistance = byId(ids.resistance), tolerance = byId(ids.resistanceTolerance);
       byId(ids.value).closest(".rating-fields").hidden = !current;
-      byId(ids.resistance).closest(".field").hidden = current;
-      byId(ids.resistanceTolerance).closest(".field").hidden = current;
+      resistance.closest(".field").hidden = current;
+      tolerance.closest(".field").hidden = current;
+      tolerance.disabled = current || !(resistance.valueAsNumber > 0);
     }
 
     function loadText(circuit) {
@@ -2099,6 +2101,10 @@
       const mode = byId("solveFor").value, state = pairPreviewState || schematicState;
       const arm = ARMS.find(arm => key === arm || state?.physical[arm].some(part => part.id === key) || mode === "pairs" && pairConstruction?.[arm].parts.some(part => part.id === key));
       const property = { source: "vin", target: "vout", load: "rl" }[key] || arm;
+      if (property === "rl") {
+        const ids = loadIds(mode === "pairs" ? "pair" : "");
+        return { value: mode === property, tolerance: byId(ids.type).value !== "current" && byId(ids.resistanceTolerance).disabled };
+      }
       return { value: mode === property || mode === "tolerance" && property === "vout" || mode === "pairs" && !!arm && key.startsWith("arm-"), tolerance: property === "vin" && mode === "vin" || property === "vout" && ["vout", "tolerance"].includes(mode) || mode === "tolerance" && !!arm };
     }
 
@@ -2615,8 +2621,9 @@
       schematicInfoBox(loadInfo, loadX + 36, loadY - 42, 148, 126);
       const type = schematicPill(loadInfo, loadX + 44, loadY - 38, currentLoad ? "IL" : "RL", SOLVE_ROLES[roles.rl].color, 72, null, true); schematicEditable(type.pill, "load-type", "load model", "type");
       const loadValue = schematicValue(loadInfo, loadX + 48, loadY + 12, state ? loadText(model) : "—", 124, 32, "#a8bece"); loadValue.id = "schematicLoadValue";
-      schematicText(loadInfo, loadX + 48, loadY + 41, "Tolerance", 12, "#a8bece");
+      if (currentLoad) schematicText(loadInfo, loadX + 48, loadY + 41, "Tolerance", 12, "#a8bece");
       const tolerance = schematicValue(loadInfo, loadX + 48, loadY + 63, loadToleranceText(model), 124, 28, "#a8bece", "loadTolerance");
+      if (schematicEditLocks("load").tolerance) tolerance.setAttribute("opacity", "0.65");
       schematicEditable(tolerance, "load", "load tolerance", "tolerance");
       schematicEditable(loadValue, "load", "load value");
       schematicShape(drawing, "path", { d: `M${mainX} ${mid}H${readoutX + 210}`, fill: "none", stroke: netColor, "stroke-width": mode === "vout" ? 4 : 3, "data-output-net": "VMID", "data-wire-net": "VMID" });
@@ -2758,8 +2765,9 @@
       schematicShape(type, "rect", { x: 12, y: y + 10, width: 72, height: 44, rx: 6, fill: "#1e3547", stroke: "#6a8ca5" });
       schematicText(type, 24, y + 39, current ? "IL ▾" : "RL ▾", 18, SOLVE_ROLES[roles.rl].color); schematicEditable(type, "load-type", "load model", "type");
       const value = schematicField(info, width - 156, y + 10, loadText(model), "loadValue", null, "rl", roles, "load", "value", 144, 44); value.querySelector("text").id = "schematicLoadValue";
-      schematicText(info, 12, y + 98, "Tolerance", 12, "#a8bece");
-      schematicField(info, width - 156, y + 70, loadToleranceText(model), "loadTolerance", null, "rl", roles, "load", "tolerance", 144, 44);
+      if (current) schematicText(info, 12, y + 98, "Tolerance", 12, "#a8bece");
+      const tolerance = schematicField(info, width - 156, y + 70, loadToleranceText(model), "loadTolerance", null, "rl", roles, "load", "tolerance", 144, 44);
+      if (schematicEditLocks("load").tolerance) tolerance.setAttribute("opacity", "0.65");
       y += 140;
       y = mobileDisclosure(drawing, "conditions", "Operating conditions", 0, y, width, mobileConditionsExpanded);
       // Keep conditions and their native selectors in the SVG; collapse them on phones.
@@ -4011,7 +4019,7 @@
     function saveQuickField() {
       const context = schematicEditContext, config = context.quickField, field = byId(config.id), input = context.inline.input;
       try {
-        if (context.mode !== byId("solveFor").value || field.value !== config.original) throw new Error("This input changed. Reopen it to edit.");
+        if (field.disabled || context.mode !== byId("solveFor").value || field.value !== config.original) throw new Error("This input changed. Reopen it to edit.");
         if (config.select) {
           if (![...field.options].some(option => option.value === input.value)) throw new Error("Choose a load model."); field.value = input.value;
         } else if (config.text) {
@@ -4139,7 +4147,10 @@
       if (schematicEditContext?.inline) closeSchematicEditor(false);
       const key = node.dataset.schematicEdit, focus = node.dataset.editFocus, locks = schematicEditLocks(key);
       if (key === "load-type") { openQuickField(byId("liveSchematic").querySelector('[data-schematic-info="load"] [data-schematic-edit="load-type"]') || node); return; }
-      if (key === "load" && (focus === "tolerance" || byId(loadIds(byId("solveFor").value === "pairs" ? "pair" : "").type).value === "current")) { if (!(focus === "value" && locks.value)) openQuickField(node); return; }
+      if (key === "load" && (focus === "tolerance" || byId(loadIds(byId("solveFor").value === "pairs" ? "pair" : "").type).value === "current")) {
+        if (!locks[focus]) openQuickField(node);
+        return;
+      }
       if (key === "design-title") { openQuickField(node); return; }
       if (key === "search-run") { findPairsFromSchematic({ key, focus }); return; }
       const recommendation = focus === "value" && calculatedResistancePart(key);
@@ -4284,6 +4295,7 @@
             pairConstruction = context.construction; byId("pairConstructionMode").value = "configured"; refreshPairConstruction();
           } else {
             for (const [id, field] of Object.entries(context.fields)) byId(id).value = field.value;
+            if (context.kind === "load") refreshLoadFields("pair");
           }
           const changed = context.fingerprint !== pairFormFingerprint();
           closeSchematicEditor();
@@ -6266,7 +6278,6 @@
         }
         renderComparison("r1", physical.r1, selected1);
         renderComparison("r2", physical.r2, selected2);
-        byId("tolRl").disabled = rl === null;
         const names = { vin: "VTOP", vout: "VMID", r1: "RTOP (R1)", r2: "RBOT (R2)", tolerance: "Common R1/R2 tolerance" };
         byId("solutionLabel").textContent = `3. Result · ${names[mode]}`;
         byId("solutionValue").textContent = mode === "tolerance" ? `±${tolerances.r1}% each` : mode === "vout" ? format(result.vout, "V") : mode === "vin" ? format(vin, "V") : format(circuit[mode], "Ω");
