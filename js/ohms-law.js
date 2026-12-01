@@ -365,8 +365,9 @@
   function syncControls() {
     const available = sourceModes[primarySourceKind()];
     for (const button of document.querySelectorAll("[data-mode]")) {
-      button.disabled = !available.includes(button.dataset.mode);
-      button.setAttribute("aria-pressed", String(button.dataset.mode === state.mode));
+      const mode = button.dataset.mode;
+      button.disabled = mode !== "voltage" && !available.includes(mode);
+      button.setAttribute("aria-pressed", String(mode === state.mode));
     }
     byId("voltageField").hidden = state.mode === "voltage";
     byId("currentField").hidden = state.mode === "current";
@@ -1131,6 +1132,7 @@
   for (const button of document.querySelectorAll("[data-mode]")) button.addEventListener("click", () => {
     const next = button.dataset.mode;
     if (button.disabled || next === state.mode) return;
+    if (next === "voltage") return changeSourceType("current");
     keepSolvedInput(result);
     draft.clear();
     state.mode = next;
