@@ -1139,7 +1139,8 @@
       byId("circuitCancelSearch").hidden = !searching || byId("pairCancel").hidden;
       byId("circuitToolbar").classList.toggle("is-active", !byId("circuitCancelSearch").hidden);
       const feedback = searching ? !byId("pairError").hidden ? byId("pairError") : !resistorCatalog ? byId("pairCatalogStatus") : byId("pairComparisonCopyStatus").textContent ? byId("pairComparisonCopyStatus") : pairSpec || !byId("pairCancel").hidden ? byId("pairStatus") : null : !byId("inputError").hidden ? byId("inputError") : automatic ? byId("designStatus") : null;
-      const message = feedback?.textContent || "", output = byId("schematicFeedback");
+      const notices = [...byId("liveSchematic").querySelectorAll("[data-search-notice]")].map(notice => notice.textContent);
+      const message = [feedback?.textContent, ...notices].filter(Boolean).join(" "), output = byId("schematicFeedback");
       output.hidden = !message;
       if (output.textContent !== message) output.textContent = message;
       output.classList.toggle("bad", feedback === byId("inputError") || feedback === byId("pairError"));
@@ -1234,7 +1235,7 @@
     }
 
     function loadIds(prefix = "") {
-      return prefix === "pair" ? { type: "pairLoadType", value: "pairLoadCurrent", tolerance: "pairLoadCurrentTolerance", resistance: "pairRl" } : { type: "loadType", value: "loadCurrent", tolerance: "loadCurrentTolerance", resistance: "rl" };
+      return prefix === "pair" ? { type: "pairLoadType", value: "pairLoadCurrent", tolerance: "pairLoadCurrentTolerance", resistance: "pairRl", resistanceTolerance: "pairLoadTol" } : { type: "loadType", value: "loadCurrent", tolerance: "loadCurrentTolerance", resistance: "rl", resistanceTolerance: "tolRl" };
     }
 
     function readLoad(prefix = "", fields = null, solving = false, validate = true) {
@@ -1261,11 +1262,17 @@
       const ids = loadIds(prefix), current = byId(ids.type).value === "current";
       byId(ids.value).closest(".rating-fields").hidden = !current;
       byId(ids.resistance).closest(".field").hidden = current;
-      byId(prefix ? "pairLoadTol" : "tolRl").closest(".field").hidden = current;
+      byId(ids.resistanceTolerance).closest(".field").hidden = current;
     }
 
     function loadText(circuit) {
       return DividerCurrentLoad.enabled(circuit) ? currentText(circuit.iload) : circuit.rl === null ? "Open" : format(circuit.rl, "Ω");
+    }
+
+    function loadToleranceText(circuit) {
+      if (DividerCurrentLoad.enabled(circuit)) return `±${currentText(circuit.iloadTolerance)}`;
+      const tolerance = byId(loadIds(byId("solveFor").value === "pairs" ? "pair" : "").resistanceTolerance).valueAsNumber;
+      return Number.isFinite(tolerance) ? `±${percent(tolerance)}` : "—";
     }
 
     function currentText(value) { return Number.isFinite(value) ? `${Number((value / 1e-6).toPrecision(6))} µA` : "—"; }
@@ -2302,7 +2309,8 @@
       schematicShape(group, "rect", { x, y, width, height, rx: 6, fill: "#142535", stroke: "#2b4152" });
       schematicValue(group, x + width - 8, y + height / 2, content, width - 16, height, SOLVE_ROLES[roles[roleKey]].color).setAttribute("text-anchor", "end");
       schematicRole(group, roleKey, roles);
-      if (editKey) schematicEditable(group, editKey, `${roleKey === "vin" ? "VTOP" : "VMID"} ${focus === "tolerance" ? "tolerance" : "value"}`, focus);
+      const name = { vin: "VTOP", vout: "VMID", rl: "load" }[roleKey];
+      if (editKey) schematicEditable(group, editKey, `${name} ${focus === "tolerance" ? "tolerance" : "value"}`, focus);
       return group;
     }
 
@@ -2604,13 +2612,12 @@
       }
       schematicEditable(load, "load-type", "load model", "type");
       const loadInfo = schematicShape(drawing, "g", { "data-schematic-info": "load" });
-      schematicInfoBox(loadInfo, loadX + 36, loadY - 42, 148, hasLoad ? 118 : 78);
+      schematicInfoBox(loadInfo, loadX + 36, loadY - 42, 148, 126);
       const type = schematicPill(loadInfo, loadX + 44, loadY - 38, currentLoad ? "IL" : "RL", SOLVE_ROLES[roles.rl].color, 72, null, true); schematicEditable(type.pill, "load-type", "load model", "type");
       const loadValue = schematicValue(loadInfo, loadX + 48, loadY + 12, state ? loadText(model) : "—", 124, 32, "#a8bece"); loadValue.id = "schematicLoadValue";
-      if (hasLoad) {
-        const tolerance = schematicValue(loadInfo, loadX + 48, loadY + 52, currentLoad ? `±${currentText(model.iloadTolerance)}` : `±${percent(state.tolerances.rl)}`, 124, 30, "#a8bece");
-        schematicEditable(tolerance, "load", "load tolerance", "tolerance");
-      }
+      schematicText(loadInfo, loadX + 48, loadY + 41, "Tolerance", 12, "#a8bece");
+      const tolerance = schematicValue(loadInfo, loadX + 48, loadY + 63, loadToleranceText(model), 124, 28, "#a8bece", "loadTolerance");
+      schematicEditable(tolerance, "load", "load tolerance", "tolerance");
       schematicEditable(loadValue, "load", "load value");
       schematicShape(drawing, "path", { d: `M${mainX} ${mid}H${readoutX + 210}`, fill: "none", stroke: netColor, "stroke-width": mode === "vout" ? 4 : 3, "data-output-net": "VMID", "data-wire-net": "VMID" });
       for (const x of [mainX, loadX]) schematicShape(drawing, "circle", { cx: x, cy: mid, r: 5, fill: netColor, "data-wire-junction": "", "data-wire-net": "VMID" });
@@ -2639,6 +2646,18 @@
         start = end; lines++;
       }
       return { text, lines };
+    }
+
+    function renderPairCatalogNotices(parent, x, y, width, compact) {
+      const lineHeight = compact ? 20 : 17;
+      for (const message of pairCatalogNotices()) {
+        const notice = schematicShape(parent, "g", { "data-search-notice": "", "aria-hidden": "true" });
+        const { lines } = schematicTableText(notice, x + 10, y + lineHeight, message, width - 20, compact ? 15 : 13, "#c6e3ff", null, lineHeight);
+        const height = lines * lineHeight + 12;
+        notice.prepend(schematicShape(notice, "rect", { x, y, width, height, rx: 8, fill: "#172b3a", stroke: "#54768f" }));
+        y += height + 8;
+      }
+      return y;
     }
 
     function mobileDisclosure(parent, key, label, x, y, width, expanded) {
@@ -2734,13 +2753,14 @@
         }
       }
       const info = schematicShape(drawing, "g", { "data-schematic-info": "load" });
-      schematicInfoBox(info, 0, y, width, hasLoad ? 128 : 68);
+      schematicInfoBox(info, 0, y, width, 128);
       const type = schematicShape(info, "g", { class: "schematic-field" });
       schematicShape(type, "rect", { x: 12, y: y + 10, width: 72, height: 44, rx: 6, fill: "#1e3547", stroke: "#6a8ca5" });
       schematicText(type, 24, y + 39, current ? "IL ▾" : "RL ▾", 18, SOLVE_ROLES[roles.rl].color); schematicEditable(type, "load-type", "load model", "type");
       const value = schematicField(info, width - 156, y + 10, loadText(model), "loadValue", null, "rl", roles, "load", "value", 144, 44); value.querySelector("text").id = "schematicLoadValue";
-      if (hasLoad) { schematicText(info, 12, y + 98, "Tolerance", 12, "#a8bece"); schematicField(info, width - 156, y + 70, current ? `±${currentText(model.iloadTolerance)}` : `±${percent(state?.tolerances.rl)}`, "loadTolerance", null, "rl", roles, "load", "tolerance", 144, 44); }
-      y += (hasLoad ? 128 : 68) + 12;
+      schematicText(info, 12, y + 98, "Tolerance", 12, "#a8bece");
+      schematicField(info, width - 156, y + 70, loadToleranceText(model), "loadTolerance", null, "rl", roles, "load", "tolerance", 144, 44);
+      y += 140;
       y = mobileDisclosure(drawing, "conditions", "Operating conditions", 0, y, width, mobileConditionsExpanded);
       // Keep conditions and their native selectors in the SVG; collapse them on phones.
       const conditions = schematicShape(drawing, "g", { "data-mobile-conditions": "", ...(!mobileConditionsExpanded ? { display: "none" } : {}) });
@@ -3680,11 +3700,12 @@
         const controls = schematicShape(partsGroup, "g", { "data-schematic-controls": "", "data-circuit-search-controls": "" });
         const buttonWidth = besideFrame ? tabWidth - 12 : compact ? Math.min(460, drawingWidth) : 460, buttonX = besideFrame ? parseFloat(picker.style.left) : drawingX + (drawingWidth - buttonWidth) / 2;
         const button = schematicShape(controls, "g", { id: "schematicDesignSearch", "data-search-layout": besideFrame ? "tabs" : "below" });
-        schematicShape(button, "rect", { x: buttonX, y: top, width: buttonWidth, height: besideFrame ? 72 : 50, rx: 12, fill: "#462b32", stroke: "#ff8e8e" });
+        const buttonHeight = besideFrame ? 72 : 50;
+        schematicShape(button, "rect", { x: buttonX, y: top, width: buttonWidth, height: buttonHeight, rx: 12, fill: "#462b32", stroke: "#ff8e8e" });
         schematicText(button, buttonX + buttonWidth / 2, top + 31, "Find Design Solutions", Math.min(18, (buttonWidth - 24) / (21 * 0.62)), "#ff8e8e").setAttribute("text-anchor", "middle");
         schematicEditable(button, "search-run", "Find Design Solutions");
+        controlsBottom = Math.max(frameBottom, renderPairCatalogNotices(controls, buttonX, top + buttonHeight + 8, buttonWidth, compact));
         if (besideFrame) partsGroup.prepend(controls);
-        else controlsBottom = top + 58;
       }
       const analysisTop = compact ? mobileDisclosure(partsGroup, "analysis", "Parts list", 16, controlsBottom + 16, viewportWidth - 32, mobileAnalysisExpanded) : 16;
       const detailsY = compact ? analysisTop + 12 : controlsBottom + 22;
@@ -3977,11 +3998,13 @@
     function openQuickField(node) {
       const key = node.dataset.schematicEdit, focus = node.dataset.editFocus, tolerance = focus === "tolerance";
       const ids = loadIds(byId("solveFor").value === "pairs" ? "pair" : ""), current = byId(ids.type).value === "current";
-      const id = key === "load-type" ? ids.type : key === "load" && current ? tolerance ? ids.tolerance : ids.value : key === "design-title" ? "circuitTitle" : { source: tolerance ? "tolVin" : "vin", target: tolerance ? "targetError" : "targetVout", load: tolerance ? "tolRl" : "rl" }[key];
+      const loadField = current ? tolerance ? ids.tolerance : ids.value : tolerance ? ids.resistanceTolerance : ids.resistance;
+      const id = key === "load-type" ? ids.type : key === "design-title" ? "circuitTitle" : { source: tolerance ? "tolVin" : "vin", target: tolerance ? "targetError" : "targetVout", load: loadField }[key];
       if (!id) return;
       const field = byId(id), unit = key === "design-title" || key === "load-type" ? "" : key === "load" && current ? "µA" : tolerance ? "%" : key === "load" ? byId("rlUnit").selectedOptions[0].textContent : "V";
       byId(key === "design-title" ? "schematicEditTitle" : "schematicEditValue").value = field.value;
-      schematicEditContext = { key, focus, mode: byId("solveFor").value, quickField: { id, unit, select: key === "load-type", absoluteCurrent: key === "load" && current && tolerance, text: key === "design-title", label: key === "design-title" ? "Design title" : key === "load-type" ? "Load model" : key, original: field.value } };
+      const label = key === "design-title" ? "Design title" : key === "load-type" ? "Load model" : key === "load" && tolerance ? `${current ? "IL" : "RL"} tolerance` : key;
+      schematicEditContext = { key, focus, mode: byId("solveFor").value, quickField: { id, unit, select: key === "load-type", absoluteCurrent: key === "load" && current && tolerance, text: key === "design-title", label, original: field.value } };
       openInlinePartEditor(node);
     }
 
@@ -3995,7 +4018,8 @@
           const value = input.value.trim(); if (!value || value.length > 80) throw new Error("Use 1–80 characters."); field.value = value;
         } else {
           const value = input.value.trim(), number = Number(value), optional = config.id === "rl";
-          if ((!value && !optional) || value && (!Number.isFinite(number) || config.id === "rl" && number <= 0 || config.absoluteCurrent && number < 0 || ["tolVin", "tolRl", "targetError"].includes(config.id) && (number < 0 || config.id !== "targetError" && number >= 100))) throw new Error("Enter a valid value.");
+          if ((!value && !optional) || value && (!Number.isFinite(number) || config.id === "rl" && number <= 0 || config.absoluteCurrent && number < 0 || ["tolVin", "targetError"].includes(config.id) && (number < 0 || config.id === "tolVin" && number >= 100))) throw new Error("Enter a valid value.");
+          if (["tolRl", "pairLoadTol"].includes(config.id) && (number < 0 || number > 99.999)) throw new Error("Enter a tolerance from 0% to 99.999%.");
           field.value = value;
         }
         closeSchematicEditor(false); field.dispatchEvent(new Event("input", { bubbles: true })); focusSchematicEditorTarget(context);
@@ -4115,7 +4139,7 @@
       if (schematicEditContext?.inline) closeSchematicEditor(false);
       const key = node.dataset.schematicEdit, focus = node.dataset.editFocus, locks = schematicEditLocks(key);
       if (key === "load-type") { openQuickField(byId("liveSchematic").querySelector('[data-schematic-info="load"] [data-schematic-edit="load-type"]') || node); return; }
-      if (key === "load" && byId(loadIds(byId("solveFor").value === "pairs" ? "pair" : "").type).value === "current") { if (!(focus === "value" && locks.value)) openQuickField(node); return; }
+      if (key === "load" && (focus === "tolerance" || byId(loadIds(byId("solveFor").value === "pairs" ? "pair" : "").type).value === "current")) { if (!(focus === "value" && locks.value)) openQuickField(node); return; }
       if (key === "design-title") { openQuickField(node); return; }
       if (key === "search-run") { findPairsFromSchematic({ key, focus }); return; }
       const recommendation = focus === "value" && calculatedResistancePart(key);
@@ -4148,7 +4172,7 @@
       byId("schematicEditConnectionField").hidden = kind !== "arm";
       if (kind === "arm") { byId("schematicEditConnection").querySelector('[value="mixed"]').disabled = typeof state.networks[key].connection !== "object"; byId("schematicEditConnection").value = connectionLabel(state.networks[key].connection); }
       byId("schematicEditToleranceField").hidden = !["source", "target", "load"].includes(kind);
-      byId("schematicEditTolerance").value = kind === "part" ? part.tolerance : kind === "source" ? state.tolerances.vin : kind === "target" ? state.allowedErrorPct : state.tolerances.rl;
+      byId("schematicEditTolerance").value = kind === "part" ? part.tolerance : kind === "source" ? state.tolerances.vin : kind === "target" ? state.allowedErrorPct : byId("tolRl").value;
       byId("schematicEditTolerance").readOnly = locks.tolerance;
       byId("schematicEditTolerance").labels[0].textContent = kind === "target" ? "Allowed VMID error · ± (%)" : "Tolerance · ± (%)";
       if (kind === "target") byId("schematicEditTolerance").removeAttribute("max");
@@ -4284,7 +4308,8 @@
         const draft = schematicEditDraft(context);
         if (["arm", "target"].includes(context.kind)) fixChosenAutomaticValues();
         byId("vin").value = draft.circuit.vin; byId("tolVin").value = draft.tolerances.vin;
-        writeLoad(draft.circuit); byId("tolRl").value = draft.tolerances.rl;
+        writeLoad(draft.circuit);
+        if (context.kind === "load") byId("tolRl").value = draft.tolerances.rl;
         for (const [index, arm] of ARMS.entries()) {
           byId(arm).value = draft.circuit[arm] / Number(byId(`${arm}Unit`).value);
           if (draft.networks[arm]) { byId(`${arm}Connection`).value = connectionLabel(draft.networks[arm].connection); if (typeof draft.networks[arm].connection !== "object") { delete byId(`${arm}Parts`).dataset.topology; byId(`${arm}Connection`).querySelector('[value="mixed"]').disabled = true; } }
@@ -4545,6 +4570,15 @@
       return pairView;
     }
 
+    function pairCatalogSelection(field = byId) {
+      return {
+        toleranceTop: Number(field("pairTolTop").value), toleranceBot: Number(field("pairTolBot").value),
+        familyTop: field("pairFamilyTop").value, familyBot: field("pairFamilyBot").value,
+        packageTop: field("pairPackageTop").value, packageBot: field("pairPackageBot").value,
+        tcrPpm: Number(field("pairTcr").value)
+      };
+    }
+
     function readPairSpec(fields = null) {
       const field = id => fields?.[id] || byId(id);
       for (const input of fields ? Object.values(fields) : byId("pairForm").querySelectorAll("input")) input.removeAttribute("aria-invalid");
@@ -4553,11 +4587,9 @@
       const spec = {
         vin: read("pairVin", "VTOP"), target: read("pairVmid", "Target VMID"),
         sourceTolerance: tolerance("pairSourceTol", "VTOP tolerance"), errorPct: tolerance("pairErrorPct", "Allowed VMID error"),
-        toleranceTop: Number(field("pairTolTop").value), toleranceBot: Number(field("pairTolBot").value),
-        familyTop: field("pairFamilyTop").value, familyBot: field("pairFamilyBot").value,
-        packageTop: field("pairPackageTop").value, packageBot: field("pairPackageBot").value,
+        ...pairCatalogSelection(field),
         minOhms: read("pairMinR", "Minimum resistance", false, true), maxOhms: read("pairMaxR", "Maximum resistance", false, true),
-        temperatureC: read("pairTemperature", "Selection ambient"), tcrPpm: Number(field("pairTcr").value),
+        temperatureC: read("pairTemperature", "Selection ambient"),
         ...readLoad("pair", fields), maxStress: read("pairMaxStress", "Maximum stress", false, true),
         maxPower: read("pairMaxPower", "Maximum total power", true, false, 0.001),
         environment: JSON.parse(JSON.stringify(environmentSettings))
@@ -4577,11 +4609,74 @@
       return spec;
     }
 
+    function combinationPartSpec(spec, side, settings = {}) {
+      return { ...spec, [`family${side}`]: settings.family ?? spec[`family${side}`], [`package${side}`]: settings.package ?? spec[`package${side}`], [`tolerance${side}`]: settings.tolerancePct ?? spec[`tolerance${side}`], tcrPpm: settings.tcrPpm ?? spec.tcrPpm };
+    }
+
     function combinationPartPool(spec, arm, part) {
-      const side = arm === "r1" ? "Top" : "Bot", settings = part.settings || {};
-      const options = { ...spec, [`family${side}`]: settings.family ?? spec[`family${side}`], [`package${side}`]: settings.package ?? spec[`package${side}`], [`tolerance${side}`]: settings.tolerancePct ?? spec[`tolerance${side}`], tcrPpm: settings.tcrPpm ?? spec.tcrPpm };
-      const pool = catalogPairParts(options, side);
+      const side = arm === "r1" ? "Top" : "Bot";
+      const pool = catalogPairParts(combinationPartSpec(spec, side, part.settings), side);
       return spec.valuePolicy === "fixed" && !part.automatic && Number.isFinite(part.resistance) ? pool.filter(candidate => catalogSame(candidate.resistanceOhms, part.resistance)) : pool;
+    }
+
+    function pairCatalogFamilies(spec, side) {
+      const selected = spec[`family${side}`];
+      return resistorCatalog.families.filter(family => selected === "all" || selected === family.id);
+    }
+
+    function pairCatalogAmbient(spec) {
+      return spec.environment?.basis === "ambient-estimate" ? Math.max(spec.temperatureC, spec.environment.thermal.maxC) : spec.temperatureC;
+    }
+
+    function pairCatalogNotices() {
+      const selection = pairCatalogSelection(), notices = new Map();
+      const construction = byId("pairConstructionMode").value === "configured" ? pairConstruction || defaultPairConstruction() : null;
+      const fixedValues = byId("pairValuePolicy").value === "fixed";
+      const temperature = pairCatalogAmbient({ temperatureC: byId("pairTemperature").valueAsNumber, environment: environmentSettings });
+      const operatingTcr = environmentSettings.thermal.enabled ? environmentSettings.thermal.tcrPpm : undefined;
+      const min = byId("pairMinR").valueAsNumber, max = byId("pairMaxR").valueAsNumber;
+      for (const [arm, side, name] of [["r1", "Top", "RTOP"], ["r2", "Bot", "RBOT"]]) {
+        const parts = construction?.[arm].parts || [{ name }];
+        for (const part of parts) {
+          const report = message => {
+            if (!notices.has(message)) notices.set(message, []);
+            notices.get(message).push(part.name);
+          };
+          const spec = combinationPartSpec(selection, side, part.settings);
+          const families = pairCatalogFamilies(spec, side), familyName = families.length === 1 ? families[0].name : "the selected catalog families";
+          const size = spec[`package${side}`], tolerance = spec[`tolerance${side}`], tcr = spec.tcrPpm;
+          const packages = families.flatMap(family => family.packages.filter(pkg => pkg.case === size).map(pkg => ({ family, pkg })));
+          const hasGrade = ppm => packages.length ? packages.some(({ family, pkg }) => {
+            const options = parts2Options(family, size, temperature, ppm);
+            return options && pkg.limits.some(limit => limit.tcrCodes.includes(options.tcrCode));
+          }) : families.some(family => family.tcrCodes.some(code => code.ppm === ppm));
+          const gradeAvailable = hasGrade(tcr);
+          const hasTolerance = packages.length ? packages.some(({ pkg }) => pkg.limits.some(limit => limit.tolerancesPct.includes(tolerance))) : families.some(family => family.toleranceCodes.some(code => code.pct === tolerance));
+          const scope = packages.length ? `${size} parts in ${familyName}` : familyName;
+          if (!packages.length) report(`${size} footprint is unavailable in ${familyName}.`);
+          if (!gradeAvailable) report(`±${tcr} ppm/°C part TCR is unavailable for ${scope}.`);
+          if (!hasTolerance) report(`±${tolerance}% tolerance is unavailable for ${scope}.`);
+          if (Number.isFinite(operatingTcr) && operatingTcr !== tcr && !hasGrade(operatingTcr)) {
+            report(`${operatingTcr} ppm/°C is unavailable as a part grade for ${scope}. The operating allowance still applies to drift.`);
+          }
+          const matches = packages.flatMap(({ family, pkg }) => {
+            const options = parts2Options(family, size, temperature, tcr);
+            return options ? pkg.limits.filter(range => range.tcrCodes.includes(options.tcrCode) && range.tolerancesPct.includes(tolerance)).map(range => ({ family, range })) : [];
+          });
+          if (packages.length && gradeAvailable && hasTolerance && !matches.length) {
+            report(`No ${scope} combine ±${tolerance}% tolerance with ±${tcr} ppm/°C TCR.`);
+          }
+          const ratedFamilies = matches.length ? matches.map(({ family }) => family) : packages.map(({ family }) => family);
+          if (ratedFamilies.length && Number.isFinite(temperature) && !ratedFamilies.some(family => family.powerModes.some(mode => mode.id === family.defaults.mode && temperature >= mode.minimumAmbientC && temperature < mode.zeroAtC))) {
+            report(`${temperature} °C is outside the catalog rating range for the selected parts.`);
+          }
+          const fixed = construction && fixedValues && !part.automatic && Number.isFinite(part.resistance) ? part.resistance : null;
+          if (matches.length && min > 0 && max >= min && !matches.some(({ range }) => Math.max(min, range.minOhms, fixed ?? min) <= Math.min(max, range.maxOhms, fixed ?? max))) {
+            report(fixed === null ? `No matching ${size} parts cover ${format(min, "Ω")} to ${format(max, "Ω")}.` : `${format(fixed, "Ω")} is outside the allowed resistance range for the selected parts.`);
+          }
+        }
+      }
+      return [...notices].map(([message, names]) => `${names.join(", ")} · ${message}`);
     }
 
     function combinationNominal(spec, assignment) {
@@ -4735,9 +4830,9 @@
 
     function catalogPairParts(spec, side) {
       const parts = [];
-      for (const family of resistorCatalog.families) {
-        if (spec[`family${side}`] !== "all" && spec[`family${side}`] !== family.id) continue;
-        const options = parts2Options(family, spec[`package${side}`], spec.environment?.basis === "ambient-estimate" ? Math.max(spec.temperatureC, spec.environment.thermal.maxC) : spec.temperatureC, spec.tcrPpm);
+      const temperature = pairCatalogAmbient(spec);
+      for (const family of pairCatalogFamilies(spec, side)) {
+        const options = parts2Options(family, spec[`package${side}`], temperature, spec.tcrPpm);
         if (!options) continue;
         parts.push(...ResistorParts.enumerate(resistorCatalog, family.id, { ...options, minOhms: spec.minOhms, maxOhms: spec.maxOhms, tolerancePct: spec[`tolerance${side}`] }));
       }
@@ -5645,7 +5740,8 @@
       const pair = pairSelected, spec = pairSpec;
       catalogDesignVmid = spec.target;
       byId("vin").value = spec.vin; byId("tolVin").value = spec.sourceTolerance;
-      writeLoad(spec); byId("tolRl").value = spec.loadTolerance;
+      writeLoad(spec);
+      if (!DividerCurrentLoad.enabled(spec)) byId("tolRl").value = byId("pairLoadTol").value;
       if (pair.combination) {
         designGeneration++; automaticChoices.clear(); appliedCatalogParts.clear();
         for (const arm of ARMS) {
