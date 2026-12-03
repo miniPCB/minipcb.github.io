@@ -17,7 +17,7 @@
   const modes = { current: "Current", voltage: "Voltage", resistance: "Resistance" };
   const sourceModes = { voltage: ["current", "resistance"], current: ["voltage"] };
   const standardPrefixes = { µ: 1e-6, m: 1e-3, "": 1, k: 1e3, M: 1e6, G: 1e9 };
-  const prefixes = { f: 1e-15, n: 1e-9, ...standardPrefixes };
+  const prefixes = { f: 1e-15, p: 1e-12, n: 1e-9, ...standardPrefixes };
   const units = { voltage: "V", current: "A", resistance: "Ω" };
   const packages = ["0201", "0402", "0603", "0805", "1206", "1210", "2010", "2512"];
   const legacyPackages = ["Through-hole", "Other"];
@@ -281,7 +281,7 @@
   }
   function parseQuantity(text, unit, defaultPrefix) {
     const normalized = text.trim().replaceAll("μ", "µ").replaceAll("u", "µ").replace(/ohms?$/i, "Ω");
-    const match = normalized.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([fnµmkKMG]?)([VAΩ])?$/i);
+    const match = normalized.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([fpnµmkKMG]?)([VAΩ])?$/i);
     if (!match || match[3] && match[3].toUpperCase() !== unit) return null;
     const typedUnit = !!(match[2] || match[3]);
     const prefix = typedUnit ? match[2].replace("K", "k") : defaultPrefix;
