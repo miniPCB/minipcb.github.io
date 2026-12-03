@@ -27,6 +27,7 @@
   const leadLength = 20;
   const resistorBlockInset = 24;
   const schematicFieldHeight = 34, schematicReadoutSize = 25, quantityReadoutSize = 24;
+  const quantityPrecision = 5;
   const textMeasure = document.createElement("canvas").getContext("2d");
   const addedSourceCardHeight = 82;
   const fullSymbols = { width: 20, height: 52, radius: 2, stroke: 3, junction: 5, source: 30, ground: [20, 12, 4], groundPitch: 10 };
@@ -219,9 +220,15 @@
     return available.reverse().find(prefix => magnitude >= prefixes[prefix]) ?? smallest;
   }
   function inputPrefix(key, value, unit) {
-    const prefix = selectedPrefixes.get(key) ?? engineeringPrefix(value, unit);
-    const amount = value / prefixesFor(unit)[prefix];
-    return Number.isFinite(amount) && (amount !== 0 || !value) ? prefix : engineeringPrefix(value, unit);
+    return compactPrefix(value, unit, selectedPrefixes.get(key));
+  }
+
+  function compactPrefix(value, unit, prefix) {
+    if (prefix === undefined) return engineeringPrefix(value, unit);
+    if (value === null || value === 0) return prefix;
+    const amount = quantityAmount(Math.abs(value), prefix);
+    return /^\d+(?:\.\d+)?$/.test(amount) && amount.replace(".", "").length <= quantityPrecision && Number(amount) > 0
+      ? prefix : engineeringPrefix(value, unit);
   }
 
   function unitOptions(kind) {
@@ -229,8 +236,8 @@
     return Object.keys(prefixesFor(unit)).map(prefix => new Option(prefix + unit, prefix));
   }
 
-  function quantityAmount(value, prefix, precision = 5) {
-    return String(Number((value / prefixes[prefix]).toPrecision(precision)));
+  function quantityAmount(value, prefix) {
+    return String(Number((value / prefixes[prefix]).toPrecision(quantityPrecision)));
   }
 
   function format(value, unit) {
@@ -325,8 +332,8 @@
       input.setAttribute("aria-invalid", String(!parsed));
       if (commit && prefix !== undefined) {
         selectedPrefixes.set(key, prefix);
-        selector.value = prefix;
-        if (parsed) input.value = value / prefixes[prefix];
+        selector.value = inputPrefix(key, value, units[kind]);
+        if (parsed) input.value = value / prefixes[selector.value];
       }
       finishEdit(input, commit, value !== previous || prefixChanged);
     }
@@ -428,9 +435,12 @@
     if (scale < 1) label.setAttribute("font-size", Number(label.getAttribute("font-size")) * scale);
   }
 
-  function fitQuantity(amount, suffix, width, style) {
+  function quantityFits(width, style) {
     textMeasure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    const fits = value => textMeasure.measureText(value).width <= width;
+    return value => textMeasure.measureText(value).width <= width;
+  }
+
+  function fitQuantity(amount, suffix, fits) {
     if (fits(amount + suffix)) return amount + suffix;
     // Keep the sign, whole digits and exponent intact. Try scientific notation
     // when it leaves room for more significant digits.
@@ -457,7 +467,23 @@
       return;
     }
     const prefix = engineeringPrefix(value, unit);
-    label.textContent = fitQuantity(quantityAmount(value, prefix), ` ${prefix}${unit}`, width, getComputedStyle(label));
+    label.textContent = fitQuantity(quantityAmount(value, prefix), ` ${prefix}${unit}`, quantityFits(width, getComputedStyle(label)));
+  }
+
+  function editorTextFits(input) {
+    const style = getComputedStyle(input);
+    const width = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 1;
+    return quantityFits(width, style);
+  }
+
+  function replaceEditorSelection(input, insertion) {
+    return input.value.slice(0, input.selectionStart) + insertion + input.value.slice(input.selectionEnd);
+  }
+
+  function quantityDraftFits(input, text) {
+    const mantissa = text.trimStart().match(/^[+-]?[\d.]*/)[0];
+    const digitCount = mantissa.replace(/\D/g, "").replace(/^0+/, "").length;
+    return digitCount <= quantityPrecision && editorTextFits(input)(text);
   }
 
   function control(key, label) { return { "data-schematic-control": key, role: "button", tabindex: 0, "aria-label": label }; }
@@ -472,10 +498,10 @@
   }
 
   function resetSchematicInput(entry) {
-    const { input, selector, text, displayText, prefix, value } = entry;
+    const { input, selector, text, prefix, value } = entry;
     draft.delete(input);
-    const visibleText = document.activeElement === input ? text : displayText;
-    if (input.value !== visibleText) input.value = visibleText;
+    entry.pastedQuantity = undefined;
+    if (input.value !== text) input.value = text;
     if (selector && selector.value !== prefix) selector.value = prefix;
     if (value === null) input.setAttribute("aria-invalid", "true");
     else input.removeAttribute("aria-invalid");
@@ -484,8 +510,8 @@
   }
 
   function commitSchematicInput(entry, report = false) {
-    const { key, input, selector, text, displayText, prefix, kind, value, write, choose } = entry;
-    const unchanged = input.value === text || (!draft.has(input) && input.value === displayText);
+    const { key, input, selector, text, prefix, kind, value, write, choose, pastedQuantity } = entry;
+    const unchanged = input.value === text && !draft.has(input);
     if (unchanged && (!selector || selector.value === prefix)) {
       resetSchematicInput(entry);
       memory?.schedule();
@@ -500,9 +526,10 @@
       customTolerance.select();
       return;
     }
-    const amount = selector && unchanged && Number.isFinite(value) ? String(value / prefixes[prefix]) : input.value;
+    const source = pastedQuantity ?? (selector && unchanged && Number.isFinite(value) ? { value, prefix } : null);
+    const amount = source ? String(source.value / prefixes[source.prefix]) : input.value;
     const parsed = kind === "tolerance" ? parseTolerance(input.value)
-      : selector ? parseInputQuantity(amount, kind, selector.value)
+      : selector ? (pastedQuantity?.prefix === selector.value ? pastedQuantity : parseInputQuantity(amount, kind, selector.value))
       ?? (value === null && !input.value.trim() ? { value: null, prefix: selector.value } : null) : { value: input.value };
     if (!parsed) {
       if (report) {
@@ -554,6 +581,24 @@
           group.append(input, selector);
           object.append(group);
           entry.selector = selector;
+          input.addEventListener("beforeinput", event => {
+            if (event.inputType === "insertText" && event.data && !event.isComposing
+              && !quantityDraftFits(input, replaceEditorSelection(input, event.data))) event.preventDefault();
+          });
+          input.addEventListener("paste", event => {
+            const text = replaceEditorSelection(input, event.clipboardData.getData("text/plain"));
+            if (quantityDraftFits(input, text)) return;
+            event.preventDefault();
+            const parsed = parseInputQuantity(text, kind, selector.value);
+            if (!parsed) return;
+            const prefix = compactPrefix(parsed.value, units[kind], parsed.prefix);
+            entry.pastedQuantity = { value: parsed.value, prefix };
+            input.value = fitQuantity(quantityAmount(parsed.value, prefix), "", editorTextFits(input));
+            selector.value = prefix;
+            draft.add(input);
+            input.removeAttribute("aria-invalid");
+            input.setCustomValidity("");
+          });
           selector.addEventListener("change", () => commitSchematicInput(entry));
           selector.addEventListener("blur", event => {
             if (event.relatedTarget !== input && draft.has(input)) commitSchematicInput(entry);
@@ -563,10 +608,8 @@
         input.inputMode = "decimal";
         input.autocomplete = "off";
         input.spellcheck = false;
-        input.addEventListener("focus", () => {
-          if (!draft.has(input) && input.value !== entry.text) input.value = entry.text;
-        });
         input.addEventListener("input", () => {
+          entry.pastedQuantity = undefined;
           draft.add(input);
           input.removeAttribute("aria-invalid");
           input.setCustomValidity("");
@@ -595,7 +638,6 @@
       input.replaceChildren(...options);
     }
     const prefix = selector ? inputPrefix(key, value, units[kind]) : "";
-    const fieldText = selector && Number.isFinite(value) ? quantityAmount(value, prefix, 15) : String(value ?? "");
     if (!box.class) object.removeAttribute("class");
     for (const [attr, dimension] of Object.entries(box)) object.setAttribute(attr, dimension);
     input.setAttribute("aria-label", label);
@@ -604,14 +646,9 @@
     input.dataset.valueRole = role;
     if (selector) selector.dataset.valueRole = role;
     input.toggleAttribute("data-centered", !!centered);
-    let displayText = fieldText;
-    if (selector && Number.isFinite(value)) {
-      const style = getComputedStyle(input);
-      const width = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 1;
-      displayText = fitQuantity(quantityAmount(value, prefix), "", width, style);
-    }
-    input.title = displayText !== fieldText ? fieldText : "";
-    Object.assign(entry, { kind, value, write, choose, text: fieldText, displayText, prefix, seen: true });
+    const fieldText = selector && Number.isFinite(value)
+      ? fitQuantity(quantityAmount(value, prefix), "", editorTextFits(input)) : String(value ?? "");
+    Object.assign(entry, { kind, value, write, choose, text: fieldText, prefix, seen: true });
     if (!draft.has(input)) resetSchematicInput(entry);
   }
 

@@ -923,14 +923,16 @@
       const input = schematicInput(key);
       enterValue(key, `${longAmount} ${unit}`);
       const committed = get(key).value;
-      check(input.value === longAmount && win.getComputedStyle(input).fontSize === "24px",
-        `the ${key} editor keeps its font size and full value while focused`);
+      check(input.value === "-12.346" && input.scrollWidth === input.clientWidth && win.getComputedStyle(input).fontSize === "24px",
+        `the ${key} editor keeps its compact value and fixed font while focused`);
       input.blur();
-      const preview = input.value;
-      check(preview === "-12.346" && input.offsetWidth >= 130 && win.getComputedStyle(input).fontSize === "24px"
+      check(input.value === "-12.346" && input.offsetWidth >= 130 && win.getComputedStyle(input).fontSize === "24px"
         && get(key).value === committed, `the wider ${key} field shows five significant figures without changing the calculation`);
       input.focus();
-      check(input.value === longAmount, `focusing the ${key} field restores all editable digits`);
+      input.setSelectionRange(input.value.length, input.value.length);
+      const extraDigit = new win.InputEvent("beforeinput", { inputType: "insertText", data: "7", bubbles: true, cancelable: true });
+      check(input.value === "-12.346" && !input.dispatchEvent(extraDigit),
+        `focusing the ${key} field keeps its value visible and blocks a sixth significant digit`);
       input.blur();
     };
     for (const width of [1280, 390]) {
@@ -957,6 +959,26 @@
         && reading.x > panel.x && reading.x + reading.width < panel.x + panel.width && operatingTextFits(),
         `the voltmeter keeps its font size and unit inside its panel at ${width}px`);
     }
+    const currentField = schematicInput("current"), pasted = new win.DataTransfer();
+    const originalCurrent = get("current").value;
+    pasted.setData("text/plain", "-123456.7890123 µA");
+    const pasteCurrent = () => {
+      currentField.focus(); currentField.select();
+      currentField.dispatchEvent(new win.ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true }));
+    };
+    pasteCurrent();
+    check(currentField.value === "-123.46" && schematicUnit("current").value === "m" && get("current").value === originalCurrent,
+      "a long pasted quantity uses the multiplier while it remains an uncommitted draft");
+    keypress(currentField, "Escape");
+    check(currentField.value === "-12.346" && get("current").value === originalCurrent,
+      "Escape restores the previous compact quantity after a paste");
+    pasteCurrent(); keypress(currentField, "Enter");
+    check(currentField.value === "-123.46" && get("currentUnit").value === "m"
+      && Math.abs(Number(get("current").value) - -123.4567890123) < 1e-12,
+      "committing a pasted quantity keeps full calculation precision and synchronizes the compact multiplier");
+    enterValue("current", "-0.0000123456789 A");
+    check(currentField.value === "-12.346" && schematicUnit("current").value === "µ" && get("currentUnit").value === "µ",
+      "a small entered amount shifts to the microampere multiplier");
     enterValue("current", "-0.00000123456789012 fA");
     schematicInput("current").blur();
     check(/^-1\.23\d*e-6$/.test(schematicInput("current").value) && Number(get("current").value) < 0,
