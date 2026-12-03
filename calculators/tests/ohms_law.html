@@ -215,7 +215,7 @@
     const frameDialog = get("frameExportDialog");
     const requestImage = format => {
       fire(get("downloadCircuit"), "click");
-      frameDialog.querySelector(`[data-frame-format="${format}"]`).click();
+      get("frameExportDialog").querySelector(`[data-frame-format="${format}"]`).click();
     };
     const schematicConnections = text => {
       const neighbors = new Map(), flags = new Map();
@@ -917,6 +917,57 @@
     pickPackage(1, "0805");
     check(stress(1, "Pstress") === "102.86%" && entries().find(entry => entry.id === "legacy-power-rating").state.network.powerRating === .2,
       "changing an old footprint uses the reference without rewriting the saved rating");
+
+    const longAmount = "-12.345678901234";
+    const checkLongEditor = (key, unit) => {
+      const input = schematicInput(key);
+      enterValue(key, `${longAmount} ${unit}`);
+      const committed = get(key).value;
+      check(input.value === longAmount && win.getComputedStyle(input).fontSize === "24px",
+        `the ${key} editor keeps its font size and full value while focused`);
+      input.blur();
+      const preview = input.value;
+      check(preview === "-12.346" && input.offsetWidth >= 130 && win.getComputedStyle(input).fontSize === "24px"
+        && get(key).value === committed, `the wider ${key} field shows five significant figures without changing the calculation`);
+      input.focus();
+      check(input.value === longAmount, `focusing the ${key} field restores all editable digits`);
+      input.blur();
+    };
+    for (const width of [1280, 390]) {
+      frame.style.width = `${width}px`; await wait(250);
+      mode("current");
+      enterValue("resistance-1", "1 kΩ");
+      check(schematicInput("resistance-1").closest("foreignObject").getBBox().width === (width === 1280 ? 228 : 168),
+        `the resistor field keeps its width at ${width}px`);
+      checkLongEditor("voltage", "V");
+      const flowing = circuitQuantity("current");
+      check(flowing.textContent === "-12.346 mA" && operatingValue("voltage").textContent === "-12.346 V"
+        && flowing.getAttribute("font-size") === "24" && operatingTextFits(),
+        `the current readout and operating-point values fit at ${width}px`);
+      mode("resistance");
+      checkLongEditor("current", "mA");
+      chooseUnit("current", "µ");
+      check(Math.abs(Number(get("current").value) - Number(longAmount)) < 1e-12,
+        "changing the multiplier uses the full current value while the input shows five significant figures");
+      mode("voltage");
+      checkLongEditor("current", "mA");
+      const meterValue = query("[data-voltmeter-value]"), panel = query("[data-voltmeter-panel]").getBBox();
+      const reading = meterValue.getBBox();
+      check(meterValue.getAttribute("font-size") === "24" && meterValue.textContent === "-12.346 kV"
+        && reading.x > panel.x && reading.x + reading.width < panel.x + panel.width && operatingTextFits(),
+        `the voltmeter keeps its font size and unit inside its panel at ${width}px`);
+    }
+    enterValue("current", "-0.00000123456789012 fA");
+    schematicInput("current").blur();
+    check(/^-1\.23\d*e-6$/.test(schematicInput("current").value) && Number(get("current").value) < 0,
+      "the current preview preserves the sign and magnitude of a small value with scientific notation");
+    const meterValue = query("[data-voltmeter-value]");
+    downloaded = undefined;
+    requestImage("svg");
+    for (let attempt = 0; !downloaded && attempt < 40; attempt++) await wait(50);
+    const meterExport = new DOMParser().parseFromString(await downloaded.text(), "image/svg+xml").querySelector("[data-voltmeter-value]");
+    check(meterExport.textContent === meterValue.textContent && meterExport.getAttribute("font-size") === "24",
+      "a framed download preserves the fitted voltage reading at its fixed size");
     document.body.dataset.status = "PASS";
   } catch (error) {
     messages.push(`FAIL ${error.stack || error}`);

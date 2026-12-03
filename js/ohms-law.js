@@ -26,7 +26,8 @@
   // Match the voltage divider's full and compact schematic dimensions.
   const leadLength = 20;
   const resistorBlockInset = 24;
-  const schematicFieldHeight = 34, schematicReadoutSize = 25;
+  const schematicFieldHeight = 34, schematicReadoutSize = 25, quantityReadoutSize = 24;
+  const textMeasure = document.createElement("canvas").getContext("2d");
   const addedSourceCardHeight = 82;
   const fullSymbols = { width: 20, height: 52, radius: 2, stroke: 3, junction: 5, source: 30, ground: [20, 12, 4], groundPitch: 10 };
   const compactSymbols = { width: 14, height: 38, radius: 1, stroke: 2.5, junction: 4, source: 19, ground: [14, 9, 4], groundPitch: 7 };
@@ -228,10 +229,14 @@
     return Object.keys(prefixesFor(unit)).map(prefix => new Option(prefix + unit, prefix));
   }
 
+  function quantityAmount(value, prefix, precision = 5) {
+    return String(Number((value / prefixes[prefix]).toPrecision(precision)));
+  }
+
   function format(value, unit) {
     if (!Number.isFinite(value)) return "—";
     const prefix = engineeringPrefix(value, unit);
-    return `${Number((value / prefixes[prefix]).toPrecision(5))} ${prefix}${unit}`;
+    return `${quantityAmount(value, prefix)} ${prefix}${unit}`;
   }
 
   function displayValues() {
@@ -423,13 +428,43 @@
     if (scale < 1) label.setAttribute("font-size", Number(label.getAttribute("font-size")) * scale);
   }
 
+  function fitQuantity(amount, suffix, width, style) {
+    textMeasure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const fits = value => textMeasure.measureText(value).width <= width;
+    if (fits(amount + suffix)) return amount + suffix;
+    // Keep the sign, whole digits and exponent intact. Try scientific notation
+    // when it leaves room for more significant digits.
+    let best = `…${suffix}`, bestDigits = 0;
+    for (const notation of [amount, Number(amount).toExponential().replace("e+", "e")]) {
+      const [mantissa, exponent] = notation.split("e");
+      const ending = (exponent === undefined ? "" : `e${exponent}`) + suffix;
+      const decimal = mantissa.indexOf(".");
+      const minimum = decimal === -1 ? mantissa.length : decimal;
+      for (let length = mantissa.length; length >= minimum; length--) {
+        const clipped = mantissa.slice(0, length).replace(/\.$/, "");
+        if (!Number(clipped) || !fits(clipped + ending)) continue;
+        const digits = clipped.replace(/[.-]/g, "").replace(/^0+/, "").length;
+        if (digits > bestDigits) { best = clipped + ending; bestDigits = digits; }
+        break;
+      }
+    }
+    return best;
+  }
+
+  function setQuantityReadout(label, value, unit, width) {
+    if (!Number.isFinite(value)) {
+      label.textContent = "—";
+      return;
+    }
+    const prefix = engineeringPrefix(value, unit);
+    label.textContent = fitQuantity(quantityAmount(value, prefix), ` ${prefix}${unit}`, width, getComputedStyle(label));
+  }
+
   function control(key, label) { return { "data-schematic-control": key, role: "button", tabindex: 0, "aria-label": label }; }
 
-  function sizeSchematicInput(input) {
-    const select = input.tagName === "SELECT";
-    const content = select ? input.selectedOptions[0]?.textContent : input.value;
-    // Reserve room for padding and the native dropdown arrow.
-    const width = input.offsetWidth - (select ? 28 : 15);
+  function sizeSetting(input) {
+    const content = input.selectedOptions[0]?.textContent;
+    const width = input.offsetWidth - 28;
     const height = input.offsetHeight;
     if (width > 0 && height > 0) {
       input.style.fontSize = `${Math.min(Math.floor(height * .72), width / (Math.max(1, content?.length || 0) * .6))}px`;
@@ -437,20 +472,21 @@
   }
 
   function resetSchematicInput(entry) {
-    const { input, selector, text, prefix, value } = entry;
+    const { input, selector, text, displayText, prefix, value } = entry;
     draft.delete(input);
-    if (input.value !== text) input.value = text;
+    const visibleText = document.activeElement === input ? text : displayText;
+    if (input.value !== visibleText) input.value = visibleText;
     if (selector && selector.value !== prefix) selector.value = prefix;
     if (value === null) input.setAttribute("aria-invalid", "true");
     else input.removeAttribute("aria-invalid");
     input.setCustomValidity("");
-    sizeSchematicInput(input);
-    if (selector) sizeSchematicInput(selector);
+    if (!selector) sizeSetting(input);
   }
 
   function commitSchematicInput(entry, report = false) {
-    const { key, input, selector, text, prefix, kind, value, write, choose } = entry;
-    if (input.value === text && (!selector || selector.value === prefix)) {
+    const { key, input, selector, text, displayText, prefix, kind, value, write, choose } = entry;
+    const unchanged = input.value === text || (!draft.has(input) && input.value === displayText);
+    if (unchanged && (!selector || selector.value === prefix)) {
       resetSchematicInput(entry);
       memory?.schedule();
       return;
@@ -464,8 +500,9 @@
       customTolerance.select();
       return;
     }
+    const amount = selector && unchanged && Number.isFinite(value) ? String(value / prefixes[prefix]) : input.value;
     const parsed = kind === "tolerance" ? parseTolerance(input.value)
-      : selector ? parseInputQuantity(input.value, kind, selector.value)
+      : selector ? parseInputQuantity(amount, kind, selector.value)
       ?? (value === null && !input.value.trim() ? { value: null, prefix: selector.value } : null) : { value: input.value };
     if (!parsed) {
       if (report) {
@@ -510,6 +547,7 @@
         if (units[kind]) {
           const group = document.createElement("div"), selector = document.createElement("select");
           group.className = "schematic-quantity";
+          group.classList.toggle("resistance-quantity", kind === "resistance");
           selector.className = "schematic-input";
           selector.dataset.schematicUnit = key;
           selector.append(...unitOptions(kind));
@@ -525,14 +563,16 @@
         input.inputMode = "decimal";
         input.autocomplete = "off";
         input.spellcheck = false;
+        input.addEventListener("focus", () => {
+          if (!draft.has(input) && input.value !== entry.text) input.value = entry.text;
+        });
         input.addEventListener("input", () => {
           draft.add(input);
           input.removeAttribute("aria-invalid");
           input.setCustomValidity("");
-          sizeSchematicInput(input);
         });
         input.addEventListener("blur", event => {
-          if (!entry.selector || event.relatedTarget !== entry.selector) commitSchematicInput(entry);
+          if (event.relatedTarget !== entry.selector || !draft.has(input)) commitSchematicInput(entry);
         });
         input.addEventListener("keydown", event => {
           if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
@@ -555,8 +595,7 @@
       input.replaceChildren(...options);
     }
     const prefix = selector ? inputPrefix(key, value, units[kind]) : "";
-    const fieldText = selector && Number.isFinite(value) ? String(Number((value / prefixes[prefix]).toPrecision(15))) : String(value ?? "");
-    Object.assign(entry, { kind, value, write, choose, text: fieldText, prefix, seen: true });
+    const fieldText = selector && Number.isFinite(value) ? quantityAmount(value, prefix, 15) : String(value ?? "");
     if (!box.class) object.removeAttribute("class");
     for (const [attr, dimension] of Object.entries(box)) object.setAttribute(attr, dimension);
     input.setAttribute("aria-label", label);
@@ -565,8 +604,15 @@
     input.dataset.valueRole = role;
     if (selector) selector.dataset.valueRole = role;
     input.toggleAttribute("data-centered", !!centered);
+    let displayText = fieldText;
+    if (selector && Number.isFinite(value)) {
+      const style = getComputedStyle(input);
+      const width = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 1;
+      displayText = fitQuantity(quantityAmount(value, prefix), "", width, style);
+    }
+    input.title = displayText !== fieldText ? fieldText : "";
+    Object.assign(entry, { kind, value, write, choose, text: fieldText, displayText, prefix, seen: true });
     if (!draft.has(input)) resetSchematicInput(entry);
-    else sizeSchematicInput(input);
   }
 
   function drawQuantityField(readout, kind, box, centered = false) {
@@ -631,11 +677,13 @@
       fill: "#142535", stroke: "#39586f", "stroke-width": 1 });
   }
 
-  function drawInfoField(host, x, y, width, content, fill, attributes) {
+  function drawInfoField(host, x, y, width, content, fill, attributes, unit) {
     const box = { x, y, width, height: schematicFieldHeight, class: "component-field" };
     svg(host, "rect", { x, y, width, height: box.height, rx: 6, fill: "#172c3d", stroke: "#39586f", "stroke-width": 1 });
-    const readout = text(host, x + 9, y + box.height / 2, content, schematicReadoutSize, fill, { ...attributes, "dominant-baseline": "central" });
-    fitReadoutText(readout, width - 18, box.height - 6);
+    const readout = text(host, x + 9, y + box.height / 2, unit ? "" : content, unit ? quantityReadoutSize : schematicReadoutSize,
+      fill, { ...attributes, "dominant-baseline": "central" });
+    if (unit) setQuantityReadout(readout, content, unit, width - 18);
+    else fitReadoutText(readout, width - 18, box.height - 6);
     return { readout, box };
   }
 
@@ -666,10 +714,10 @@
       const readingSize = compact ? 12 : 13, settingGap = 12, settingWidth = (fieldWidth - settingGap) / 2;
       const setting = (field, left, rowY, fieldSize, content, value, fill, extra = {}) => {
         const row = drawInfoField(info, left, rowY, fieldSize, content, fill,
-          { [`data-resistor-${field}`]: node.id, "data-network-context": node.id, ...extra });
+          { [`data-resistor-${field}`]: node.id, "data-network-context": node.id, ...extra }, field === "value" ? "Ω" : undefined);
         return { ...row, value };
       };
-      const resistance = setting("value", valueX, cardY + 40, fieldWidth, format(value, "Ω"), value, fill, { "data-value-role": role });
+      const resistance = setting("value", valueX, cardY + 40, fieldWidth, value, value, fill, { "data-value-role": role });
       const settingsY = cardY + 84;
       const tolerance = setting("tolerance", valueX, settingsY, settingWidth, node.tolerance === null ? "—" : `±${node.tolerance}%`,
         node.tolerance, node.tolerance === null ? color.missing : "#c6d7e5");
@@ -746,10 +794,10 @@
       svg(meter, "circle", { cx: x, cy: y, r: radius, fill: "none", stroke: "#39586f", "stroke-width": 2.5 });
     }
     const height = schematicFieldHeight;
-    const value = text(meter, x, y, reading, schematicReadoutSize, color[role], { "data-circuit-quantity": "current",
+    const value = text(meter, x, y, "", quantityReadoutSize, color[role], { "data-circuit-quantity": "current",
       "data-value-role": role, "data-current-value": "", "text-anchor": "middle",
       "dominant-baseline": "central", "font-weight": 700 });
-    fitReadoutText(value, fieldWidth, height - 6);
+    setQuantityReadout(value, current, "A", fieldWidth);
     drawQuantityField(value, "current", { x: x - fieldWidth / 2, y: y - height / 2, width: fieldWidth, height }, true);
   }
 
@@ -768,9 +816,9 @@
     svg(meter, "rect", { x: x - panelHalfWidth, y: y - panelHalfHeight, width: 2 * panelHalfWidth, height: 2 * panelHalfHeight,
       rx: 8, fill: "#12354b", stroke: "#39586f", "stroke-width": 1, "data-voltmeter-panel": "" });
     text(meter, x, y - 11, "Load voltage", 12, "#75d5ff", { "text-anchor": "middle" });
-    const value = text(meter, x, y + 11, reading, 24, color.calculated, { "data-circuit-quantity": "voltage",
+    const value = text(meter, x, y + 11, "", quantityReadoutSize, color.calculated, { "data-circuit-quantity": "voltage",
       "data-value-role": "calculated", "data-voltmeter-value": "", "text-anchor": "middle", "dominant-baseline": "central", "font-weight": 700 });
-    fitReadoutText(value, 2 * panelHalfWidth - 16, 26);
+    setQuantityReadout(value, voltage, "V", 2 * panelHalfWidth - 16);
   }
 
   function drawSourceSymbol(host, source, x, y, top, bottom, symbols, topColor) {
@@ -806,7 +854,7 @@
     drawInfoBox(info, cardX, cardY, cardWidth, addedSourceCardHeight, "source-info-box");
     text(info, cardX + 12, cardY + 28, key, compact ? 15 : 18, fill, { "font-weight": 700 });
     const { readout, box } = drawInfoField(info, cardX + 12, cardY + 40, cardWidth - 24,
-      format(source.value, units[source.kind]), fill, { "data-added-source-value": key });
+      source.value, fill, { "data-added-source-value": key }, units[source.kind]);
     drawField(readout, box,
       { key, label: `${key} ${sourceKind(source).toLowerCase()}`, kind: source.kind, value: source.value,
         write(next) { source.value = next; selectAddedSource(key); } });
@@ -832,8 +880,8 @@
     const columnWidth = compact ? 252 : 312, box = layout(state.network, columnWidth, compact ? 250 : 260);
     const series = sources().filter(source => source.kind === "voltage");
     const parallel = sources().filter(source => source.kind === "current");
-    const railLeft = compact ? 63 : 81, sourceCardWidth = compact ? 152 : 168;
-    const currentFieldWidth = compact ? 106 : 116, voltagePanelHalfWidth = compact ? 55 : 60;
+    const railLeft = compact ? 63 : 81, sourceCardWidth = compact ? 228 : 244;
+    const currentFieldWidth = compact ? 200 : 216, voltagePanelHalfWidth = currentFieldWidth / 2;
     const flowRadius = currentFieldWidth / 2 + 18;
     const instrumentClearance = compact ? 26 : 32;
     const branchWidth = symbols.source + 8 + sourceCardWidth + 32;
@@ -910,8 +958,8 @@
     drawLabel(info, "source", "source label", sourceLabel, labelX, cardY + 28,
       { size: sourceTitleSize, fill: sourceColor, target: "source", maxWidth: fieldWidth + 10 });
     const fieldY = cardY + 40 + extraHeadingHeight;
-    const quantity = drawInfoField(info, labelX, fieldY, fieldWidth, format(sourceValue, units[kind]), sourceColor,
-      { "data-circuit-quantity": kind, "data-value-role": sourceRole });
+    const quantity = drawInfoField(info, labelX, fieldY, fieldWidth, sourceValue, sourceColor,
+      { "data-circuit-quantity": kind, "data-value-role": sourceRole }, units[kind]);
     drawQuantityField(quantity.readout, kind, quantity.box);
     const tolerance = sourceTolerance(), toleranceKey = `${kind}Tolerance`;
     const toleranceField = drawInfoField(info, labelX, fieldY + 44, fieldWidth, `±${tolerance}%`, "#c6d7e5",
@@ -951,7 +999,7 @@
       const rowY = tileY + 25;
       const heading = text(tile, labelX, rowY, label, 18, accent, { "dominant-baseline": "central" });
       const role = field === "power" && Number.isFinite(values.power) ? "derived" : valueRole(values[field], field === state.mode);
-      const value = text(tile, valueX, rowY, format(values[field], unit), 36, accent, {
+      const value = text(tile, valueX, rowY, "", 34, accent, {
         "data-operating-value": field, "data-value-role": role, "text-anchor": "end", "dominant-baseline": "central", "font-weight": 700
       });
       const interval = rangeText(result.ranges?.[field], unit);
@@ -959,7 +1007,7 @@
         "data-operating-range": field, "aria-label": `Tolerance range ${interval === "—" ? "unavailable" : interval}`,
         "text-anchor": "end", "dominant-baseline": "central", "font-weight": 600
       });
-      fitReadoutText(value, textWidth - heading.getBBox().width - 12, 42);
+      setQuantityReadout(value, values[field], unit, textWidth - heading.getBBox().width - 12);
       fitReadoutText(range, textWidth, 28);
     });
     const legend = svg(artwork, "g", { transform: `translate(16 ${legendY})`, "data-solve-legend": "", role: "group",
