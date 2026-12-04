@@ -1232,6 +1232,7 @@ const createLedMemory = (function (root) {
       if (title.textContent !== heading) title.textContent = heading;
       if (body.textContent !== message) body.textContent = message;
     }
+    return !prompt.hidden;
   }
 
   function refresh() {
@@ -1255,8 +1256,10 @@ const createLedMemory = (function (root) {
     for (const id of ["ltspiceDownload", "markdownDownload"]) byId(id).disabled = Boolean(result.error);
     const prompt = byId("designPrompt");
     const off = result.turnOnVoltage !== undefined;
-    updateOverCurrentPrompt();
+    const overCurrent = updateOverCurrentPrompt();
     byId("lowCurrentPrompt").hidden = !(off || (Number.isFinite(result.current) && result.current < 1e-3));
+    // Give the overcurrent warning priority and ignore rounding noise at the advisory threshold.
+    byId("highCurrentPrompt").hidden = overCurrent || !(result.current > 0.01 * (1 + 1e-12));
     prompt.hidden = !off && result.targetVf === undefined;
     if (!prompt.hidden) {
       const title = byId("designPromptTitle"), message = byId("designPromptText");

@@ -24,6 +24,7 @@
     await loaded;
     const win = frame.contentWindow, doc = win.document;
     const get = id => doc.getElementById(id), query = selector => doc.querySelector(selector);
+    const highCurrent = get("highCurrentPrompt");
     const partsList = get("partsListRows");
     const ledDescription = id => [...partsList.rows].find(row => row.cells[0].textContent === `D${id}`).cells[2].textContent;
     const field = key => query(`[data-field="${key}"]`).textContent;
@@ -171,6 +172,17 @@
       "a valid current just below the threshold shows the low-current advisory");
     change(target, "1 mA");
     check(get("lowCurrentPrompt").hidden, "the low-current notice clears at the threshold");
+    change(target, "9.99 mA");
+    check(highCurrent.hidden, "the high-current advisory stays hidden below its threshold");
+    change(target, "10 mA");
+    check(highCurrent.hidden, "the high-current advisory stays hidden at the threshold");
+    mode("current");
+    check(field("current") === "10 mA" && highCurrent.hidden, "inverting the circuit at the threshold keeps the advisory hidden");
+    mode("voltage");
+    change(target, "10.01 mA");
+    check(!highCurrent.hidden && highCurrent.textContent.includes("Indicators often need less than 10 mA")
+      && highCurrent.textContent.includes("Higher currents are common for lighting LEDs"),
+      "the high-current advisory distinguishes indication from lighting above the threshold");
     change(target, "20 mA");
     mode("resistance"); change(get("voltage"), "9 V");
     check(get("resistance-1").readOnly && field("resistance") === "195 Ω", "Find Resistance uses the voltage available above the LED string drop");
@@ -193,7 +205,7 @@
       "removing a series resistor removes its schematic fields and recalculates");
     change(get("voltage"), "4 V");
     check(!get("calculationStatus").hidden && get("ltspiceDownload").disabled && field("resistance") === "—", "insufficient voltage headroom clears impossible resistance results");
-    check(get("designPromptTitle").textContent === "LEDs are off" && !get("designPrompt").hidden && !get("lowCurrentPrompt").hidden,
+    check(get("designPromptTitle").textContent === "LEDs are off" && !get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && highCurrent.hidden,
       "Find Resistance can show both notices when the supply is below turn-on");
     change(get("voltage"), "9 V");
     mode("current");
@@ -322,6 +334,7 @@
     check(field("current") === "350 mA", "Find Current inverts the mixed LED string model");
     mode("resistance");
     check(field("resistance") === "4 Ω", "Find Resistance recovers the mixed LED string’s series resistance");
+    check(!highCurrent.hidden && get("overCurrentPrompt").hidden, "a valid lighting design gets the informational advisory in Find Resistance");
     get("markdownDownload").click();
     const partReport = await downloaded.blob.text();
     check(partReport.includes("XPGDWT-01-0000-00LDV") && partReport.includes("| Vf at 350 mA | 2.7 V |")
@@ -405,7 +418,8 @@
     change(tolerance, "0"); change(target, "25 mA");
     check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds D1"), "Find Voltage warns when the target exceeds a rated LED limit");
     mode("current");
-    check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds D1"), "Find Current warns when the solved current exceeds the limit");
+    check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds D1") && highCurrent.hidden,
+      "in Find Current the actual overcurrent warning takes priority over the advisory");
     mode("resistance");
     change(supply, "1 V");
     check(!get("designPrompt").hidden && !overCurrent.hidden && overCurrent.textContent.includes("target current"),
