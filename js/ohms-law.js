@@ -31,6 +31,8 @@
   const resistorBlockInset = 24;
   const schematicFieldHeight = 34, schematicReadoutSize = 25, quantityReadoutSize = 24;
   const quantityPrecision = 5;
+  const elementaryCharge = 1.602176634e-19; // Coulombs, exact in SI.
+  const electronCountFormat = new Intl.NumberFormat("en-US", { maximumSignificantDigits: quantityPrecision });
   const textMeasure = document.createElement("canvas").getContext("2d");
   const addedSourceCardHeight = 82;
   const fullSymbols = { width: 20, height: 52, radius: 2, stroke: 3, junction: 5, source: 30, ground: [20, 12, 4], groundPitch: 10 };
@@ -467,7 +469,7 @@
     return best;
   }
 
-  function powerNotation(reading) {
+  function typesetScientificNotation(reading) {
     return reading.replace(/e(\+|-)?(\d+)/g, (_, sign, digits) => {
       const exponent = (sign === "-" ? "⁻" : "") + [...digits].map(digit => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit]).join("");
       return `\u2009×\u200910${exponent}`;
@@ -476,7 +478,7 @@
 
   function powerRangeNotation(range) {
     const shared = range.match(/^(\S+)e([+-]?\d+) W to (\S+)e\2 W$/);
-    return powerNotation(shared ? `(${shared[1]} to ${shared[3]})e${shared[2]} W` : range);
+    return typesetScientificNotation(shared ? `(${shared[1]} to ${shared[3]})e${shared[2]} W` : range);
   }
 
   function setQuantityReadout(label, value, unit, width) {
@@ -486,7 +488,7 @@
     }
     const prefix = engineeringPrefix(value);
     label.textContent = fitQuantity(quantityAmount(value, prefix), ` ${prefix}${unit}`,
-      quantityFits(width, getComputedStyle(label)), unit === "W" ? powerNotation : undefined);
+      quantityFits(width, getComputedStyle(label)), unit === "W" ? typesetScientificNotation : undefined);
   }
 
   function editorTextFits(input) {
@@ -966,7 +968,11 @@
     const loopHeight = Math.max(box.height, 2 * (flowRadius + 15), sourceStackHeight);
     const bottom = y + loopHeight, networkY = y + (loopHeight - box.height) / 2;
     const tileHeight = 82, tileGap = 7, tileTop = bottom + leadLength + 2 * symbols.groundPitch + 13;
-    const legendY = tileTop + 2 * tileHeight + tileGap + 11, height = legendY + 39;
+    const legendY = tileTop + 2 * tileHeight + tileGap + 11;
+    const packageNote = "Resistor packages use standard EIA inch-based codes.";
+    const noteSize = 14 / scale, noteY = legendY + 28 + 6 / scale, noteLineHeight = noteSize * 1.25;
+    const noteLines = wrapLabel(packageNote, Math.max(1, Math.floor((width - 32) / (noteSize * .65))));
+    const height = Math.ceil(noteY + noteLineHeight * noteLines.length + 6 / scale);
     const x = naturalWidth - rightPadding - box.width / 2 + offset, sourceX = sourceLeft + offset, sourceY = (y + bottom) / 2;
     const values = displayValues(), kind = primarySourceKind();
     const sourceValue = state[kind], sourceRole = valueRole(sourceValue, false);
@@ -1072,6 +1078,10 @@
       svg(legend, "rect", { x, y: 0, width: badgeWidth, height: 28, rx: 8, fill: background });
       text(legend, x + 12, 19, label, 14, color[role]);
     }
+    const note = svg(artwork, "g", { "data-package-note": "", role: "group", "aria-label": packageNote });
+    noteLines.forEach((line, index) => {
+      text(note, 16, noteY + index * noteLineHeight, line, noteSize, color.muted, { "dominant-baseline": "hanging" });
+    });
     for (const [key, entry] of schematicInputs) {
       if (entry.seen) continue;
       resetSchematicInput(entry);
@@ -1147,12 +1157,36 @@
     for (const details of existing.values()) details.remove();
   }
 
+  function renderElectronFlow() {
+    const footer = byId("electronFlow");
+    footer.hidden = !Number.isFinite(result.current);
+    if (footer.hidden) return;
+
+    const current = Math.abs(result.current), rate = current / elementaryCharge;
+    let count;
+    if (rate === 0 || (rate >= 0.001 && rate < 1e6)) {
+      count = electronCountFormat.format(rate);
+    } else {
+      // Keep very large rates representable by shifting the exponent before division.
+      const shift = Number.isFinite(rate) ? 0 : 19;
+      const scaled = current / (elementaryCharge * 10 ** shift);
+      const [coefficient, exponent] = Number(scaled.toPrecision(quantityPrecision)).toExponential().split("e");
+      count = typesetScientificNotation(`${coefficient}e${Number(exponent) + shift}`);
+    }
+
+    const path = state.network.children ? "resistor network" : "resistor";
+    const particle = count === "1" ? "electron" : "electrons";
+    const timing = rate > 0 && rate < 1 ? "every second on average" : "every second";
+    byId("electronCount").textContent = count;
+    byId("electronFlowDescription").textContent = `${particle} moving through the ${path} ${timing}.`;
+  }
+
   function refresh() {
     result = analyze();
     const status = byId("calculationStatus");
     status.hidden = !result.error; status.textContent = result.error || "";
     for (const id of ["ltspiceDownload", "markdownDownload"]) byId(id).disabled = Boolean(result.error);
-    drawCircuit(); renderCharacteristics();
+    drawCircuit(); renderCharacteristics(); renderElectronFlow();
     memory?.schedule();
   }
 

@@ -251,6 +251,9 @@
     };
 
     check(field("current") === "12 mA" && field("power") === "144 mW", "default circuit calculates current and power");
+    check(!get("electronFlow").hidden && get("electronCount").textContent === "7.4898\u2009×\u200910¹⁶"
+      && get("electronFlowDescription").textContent === "electrons moving through the resistor every second.",
+      "the footer converts the default load current into an electron rate");
     check(sourceCardMatches("voltage") && sourceCard("voltage").contains(annotation("source"))
       && schematicInput("voltage").closest("foreignObject").classList.contains("component-field")
       && schematicInput("tolerance-voltage").closest("foreignObject").classList.contains("component-field"),
@@ -332,7 +335,7 @@
       && Math.min(...intervals) >= 20 && Math.max(...intervals) - Math.min(...intervals) < 1
       && !get("schematic").textContent.includes("Range at fixed"), "the desktop cards use consistent type sizes and show ranges without a caption");
     check(solveLegendMatches(), "the schematic legend contains only the two tinted solve-role badges");
-    check(!get("schematic").textContent.includes("Nominal stress · package reference limits"), "the schematic footer ends with the solve legend");
+    check(!get("schematic").textContent.includes("Nominal stress · package reference limits"), "the footer omits the old stress caption");
     check(schematicInput("voltage").tagName === "INPUT" && schematicInput("voltage").value === "12"
       && schematicUnit("voltage").selectedOptions[0].textContent === "V" && !schematicInput("current") && !schematicUnit("current"),
       "the known voltage has a numeric field and a unit selector while calculated current is read-only");
@@ -464,6 +467,8 @@
     rightClick(annotation("part-1").querySelector("text")); useMenu("parallel");
     check(part(3) && field("resistance") === "1.6667 kΩ" && field("current") === "6 mA", "adding a parallel resistor to one part produces a mixed circuit");
     check(readings(1).slice(1, 4).join() === "4 V,2 mA,8 mW" && readings(2).slice(1, 4).join() === "6 V,6 mA,36 mW" && readings(3).slice(1, 4).join() === "4 V,4 mA,16 mW", "mixed-circuit readings obey voltage, current and power conservation");
+    check(get("electronCount").textContent === "3.7449\u2009×\u200910¹⁶" && get("electronFlowDescription").textContent.includes("the resistor network"),
+      "the footer uses total load current when resistor branches carry different currents");
     check([1, 2, 3].map(resistorPower).join() === "8 mW,36 mW,16 mW" && operatingValue("power").textContent === "60 mW",
       "mixed-circuit blocks report distinct powers that sum to the total");
     check([1, 2, 3].map(id => stress(id, "Pstress")).join() === "5.71%,25.71%,11.43%"
@@ -527,6 +532,7 @@
     check(!get("calculationStatus").hidden && get("calculationStatus").textContent.includes("nonzero") && field("resistance") === "—", "impossible inverse requests clear prior results and explain the problem");
     check(operatingFields.every(key => operatingRange(key) === "—" && field(`${key}Range`) === "—"),
       "all intervals clear with an unsolved circuit");
+    check(get("electronFlow").hidden, "an unsolved circuit hides the previous electron rate");
     check(get("ltspiceDownload").disabled && get("markdownDownload").disabled, "an incomplete circuit cannot produce a simulation or measurement report");
     check(field("voltage") === "10 V" && field("current") === "0 A" && resistorIds.every(id => hasRole(resistorValue(id), "calculated")),
       "an unsolved network leaves the available inputs visible and all calculated values marked");
@@ -1031,11 +1037,18 @@
     enterValue("resistance-1", "1 mΩ"); enterValue("current", "12 rA");
     pickTolerance("current", "0"); pickTolerance(1, "5");
     const powerNotation = "1.44\u2009×\u200910⁻⁵⁵ W", powerBounds = "(1.368 to 1.512)\u2009×\u200910⁻⁵⁵ W";
+    const packageNoteText = note => [...note.children].map(line => line.textContent).join(" ");
     for (const width of [1280, 390, 320]) {
       frame.style.width = `${width}px`; await wait(250);
       check(operatingValue("power").textContent === powerNotation && operatingValue("power").getAttribute("font-size") === "34"
         && operatingRange("power") === powerBounds && operatingTextFits(),
         `the power tile shows readable scientific notation and a shared range exponent at ${width}px`);
+      const note = query("[data-package-note]"), bounds = note.getBoundingClientRect();
+      const keys = query("[data-solve-legend]").getBoundingClientRect(), artwork = get("schematic").getBoundingClientRect();
+      const renderedSize = Number(note.firstElementChild.getAttribute("font-size")) * get("schematic").getScreenCTM().a;
+      check(packageNoteText(note) === "Resistor packages use standard EIA inch-based codes."
+        && bounds.top >= keys.bottom && bounds.right < artwork.right && bounds.bottom < artwork.bottom && renderedSize >= 13.5,
+        `the package code note fits below the solve keys at ${width}px`);
     }
     downloaded = undefined;
     requestImage("svg");
@@ -1044,6 +1057,23 @@
     check(powerExport.querySelector('[data-operating-value="power"]').textContent === powerNotation
       && powerExport.querySelector('[data-operating-range="power"]').textContent === powerBounds,
       "the exported power tile retains its exponent typography");
+    check(packageNoteText(powerExport.querySelector("[data-package-note]")) === packageNoteText(query("[data-package-note]")),
+      "the framed SVG includes the package code note");
+
+    enterValue("current", "-50 zA");
+    const footer = get("electronFlow");
+    check(get("electronCount").textContent === "0.31208" && get("electronFlowDescription").textContent.endsWith("every second on average."),
+      "a sub-electron rate stays positive for reverse current and is described as an average");
+    check(footer.getBoundingClientRect().top >= get("schematicViewport").getBoundingClientRect().bottom
+      && footer.scrollWidth <= footer.clientWidth && win.getComputedStyle(footer).fontSize === "16px",
+      "the electron footer wraps below the compact diagram at a readable size");
+    enterValue("current", "1.602176634e-19 A");
+    check(get("electronCount").textContent === "1" && get("electronFlowDescription").textContent === "electron moving through the resistor every second.",
+      "the elementary charge per second gives a singular electron count");
+    enterValue("current", "0 A");
+    check(!footer.hidden && get("electronCount").textContent === "0", "zero current shows zero net electrons per second");
+    enterValue("resistance-1", "1e-300 Ω"); enterValue("current", "1e300 A");
+    check(get("electronCount").textContent === "6.2415\u2009×\u200910³¹⁸", "an extreme finite current keeps a finite formatted electron count");
     document.body.dataset.status = "PASS";
   } catch (error) {
     messages.push(`FAIL ${error.stack || error}`);
