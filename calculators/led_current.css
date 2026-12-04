@@ -77,6 +77,12 @@ input, select { width: 100%; }
 #schematic .quantity [aria-invalid="true"] { border-color: var(--missing); color: var(--missing); }
 #schematic .quantity :focus, .schematic-tolerance:focus, .schematic-color:focus { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .schematic-tolerance { color: #c6d7e5; font-size: 20px; }
+.resistor-tolerance, .resistor-footprint {
+  appearance: none; padding: 2px 18px 2px 9px; font-size: 23px;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 12px center, right 8px center; background-size: 4px 4px; background-repeat: no-repeat;
+}
+.resistor-footprint { color: var(--known); }
 .schematic-color { padding: 2px 0 2px 3px; font-size: 18px; }
 .schematic-device { position: relative; height: 100%; }
 .schematic-device-label {
@@ -90,12 +96,13 @@ input, select { width: 100%; }
   transform: translateY(-70%) rotate(45deg);
 }
 #schematic[data-compact] :is(.quantity input, .quantity select, .schematic-tolerance, .schematic-color, .schematic-device-label) { font-size: 16px; }
+#schematic[data-compact] :is(.resistor-tolerance, .resistor-footprint) { padding: 2px 11px 2px 4px; background-position: right 7px center, right 3px center; }
 #schematic [data-editor-readout] { visibility: hidden; }
 .part-trigger, .symbol-hit { cursor: pointer; }
 .part-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) > rect[data-editor-only] { stroke: var(--accent); fill: #54d2ff12; }
-.resistance-choice { cursor: pointer; }
-.resistance-choice > rect { stroke: #6a8ca5; }
-.resistance-choice:is(:hover, :focus-visible, [aria-expanded="true"]) > rect { stroke: var(--accent); }
+.resistance-choice, .resistor-rating { cursor: pointer; }
+.resistance-choice:is(:hover, :focus-visible, [aria-expanded="true"]) > rect,
+.resistor-rating:is(:hover, :focus-visible) > rect { stroke: var(--accent); }
 .symbol-hit:is(:hover, :focus-visible, [aria-expanded="true"]) { fill: #54d2ff19; }
 .component-dialog { width: min(410px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 16px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: #152634; color: var(--text); }
 .component-dialog::backdrop { background: #07101bb8; }
@@ -124,20 +131,30 @@ h2, h3 { margin: 0; font-size: 1rem; font-weight: 600; }
   .parts-list td[data-label="PN"] { white-space: normal; }
   .parts-list td::before { content: attr(data-label); display: block; color: var(--muted); font: .85rem/1.4 system-ui, sans-serif; }
 }
-.resistor-suggestions {
-  position: fixed; z-index: 17; width: min(300px, calc(100vw - 24px)); max-height: calc(100dvh - 24px);
-  overflow: auto; padding: 6px; border: 1px solid #6a8ca5; border-radius: 6px;
-  background: #142535; box-shadow: 0 12px 30px #0008;
+.resistor-inline { color: var(--known); }
+.resistor-inline[data-calculated] { color: var(--calculated); }
+#schematic .resistor-inline .quantity { display: flex; gap: 3px; height: var(--resistor-control-height); }
+#schematic .resistor-inline .quantity :is(input, select, button) {
+  height: 100%; margin: 0; padding: 2px 5px; border: 1px solid #75d5ff; border-radius: 6px;
+  background: #1e3547; color: inherit; font: var(--resistor-value-size)/1 var(--mono);
 }
-.resistor-suggestions :is(p, h3) { margin: 4px; color: var(--muted); font: 13px system-ui, sans-serif; }
-.resistor-suggestions [role="group"] + [role="group"] { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
-.resistor-suggestions button {
-  display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; width: 100%; padding: 4px 6px;
-  border: 0; border-radius: 4px; background: transparent; color: #c6e3ff; text-align: left; font: 16px/1.25 var(--mono);
+#schematic .resistor-inline .quantity input { width: 0; flex: 1; }
+#schematic .resistor-inline .quantity select { flex: 0 0 68px; width: 68px; }
+#schematic .resistor-inline .quantity button { min-height: 0; }
+.schematic-nearby { margin-top: 4px; padding: 4px; border: 1px solid #6a8ca5; border-radius: 6px; background: #142535; color: #c6e3ff; font: 13px var(--mono); }
+.schematic-nearby-label { padding: 2px 3px 5px; color: var(--muted); font: 11px system-ui, sans-serif; }
+.schematic-nearby button {
+  display: flex; justify-content: space-between; gap: 4px; width: 100%; min-height: 0; padding: 5px 3px;
+  border: 0; border-radius: 3px; background: transparent; color: inherit; font: inherit;
 }
-.resistor-suggestions button:is(:hover, :focus-visible) { background: #24445a; }
-.resistor-suggestions button small { color: var(--muted); font-size: 12px; }
-.resistor-suggestions button small:last-child { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.schematic-nearby button:hover, .schematic-nearby button[aria-selected="true"] { background: #24445a; }
+.schematic-nearby small { color: var(--muted); font-size: 11px; }
+.schematic-nearby-more { margin-top: 4px; padding: 2px; min-height: 0; border: 0; background: #142535; color: #75d5ff; font: 11px system-ui, sans-serif; }
+.resistor-inline-error { margin: 4px 0 0; padding: 6px; border-radius: 5px; background: #502b35; color: #ffd1d1; font: 12px system-ui, sans-serif; }
+.resistor-dialog-fields, #resistorRatingReference { margin-top: 12px; }
+.resistor-rating-table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.resistor-rating-table :is(th, td) { padding: 5px; border-bottom: 1px solid var(--border); text-align: left; }
+.resistor-rating-table tr[aria-current="true"] { color: var(--accent); }
 
 @media (max-width: 780px) {
   .workspace { padding: 16px 12px 76px; grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -147,6 +164,10 @@ h2, h3 { margin: 0; font-size: 1rem; font-weight: 600; }
   .mode-choice { align-items: center; border-right: 1px solid var(--border); border-bottom-width: 3px; border-radius: 8px 8px 0 0; padding: 8px 4px; text-align: center; }
   .mode-choice[aria-pressed="true"] { border-right-color: var(--accent); border-bottom-color: var(--panel); }
   .diagram { border-radius: 0 0 14px 14px; }
+  .schematic-nearby button, .schematic-nearby-more { min-height: 44px; }
+  .schematic-nearby-more { font-size: 14px; }
+  #schematic .resistor-inline .quantity select { flex-basis: 76px; width: 76px; }
+  #schematic .resistor-inline .quantity button { min-width: 44px; font-size: 16px; }
 }
 @media (max-width: 560px) {
   .tool-nav { flex-wrap: wrap; }

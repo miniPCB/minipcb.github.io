@@ -136,6 +136,16 @@ not add a permission or confirmation step to an authorized task.
   and compute nearest suggestions in ohms without applying a multiplier twice.
 - Let known/calculated roles determine editability in every mode. Preserve the
   selected mode and other physical parts when editing one resistor.
+- Use the Voltage Divider resistor card as the reference across calculators. Put the
+  resistance value above side-by-side Tolerance and Footprint controls, with nominal
+  Pstress and Vstress below. Open ratings and design limits from the stress readouts.
+  Retain each calculator's supported families and electrical settings.
+- Open the inline Nearest catalog values list from each resistor value in every solve
+  mode. Use up to six distinct values from the selected footprint and eligible grades,
+  ordered by distance in ohms, with the percentage difference at the right. Update the
+  list while the user types and support keyboard and touch selection. Adopt a known
+  value within the current mode. For a calculated value, ask which quantity to solve
+  after adoption and preserve the other physical resistor values.
 - Do not restore Find RL/IL as a calculator mode. Resistor and current loads,
   including their tolerances, remain known inputs in the other modes.
 - Keep the parts list below the circuit frame at every viewport width, including

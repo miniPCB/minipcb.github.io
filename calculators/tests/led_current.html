@@ -257,11 +257,15 @@
 
     for (const width of [390, 320]) {
       frame.style.width = `${width}px`; await wait(160);
+      query('[data-resistance-choice="2"]').dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
       const input = get("resistance-2"), box = input.getBoundingClientRect();
       check(doc.documentElement.scrollWidth <= frame.clientWidth && box.right <= frame.clientWidth && box.height >= 44
-        && win.getComputedStyle(input).fontSize === "16px", `the circuit and editable fields fit at ${width}px`);
+        && win.getComputedStyle(input).fontSize === "28px", `the circuit and editable fields fit at ${width}px`);
+      pressMenuKey("Escape");
       const resistorTolerance = get("tolerance-2").getBoundingClientRect();
-      check(resistorTolerance.height >= 44 && resistorTolerance.right <= frame.clientWidth, `the resistor tolerance fits at ${width}px`);
+      const resistorFootprint = get("footprint-2").getBoundingClientRect();
+      check(resistorTolerance.height >= 44 && resistorFootprint.height >= 44 && resistorTolerance.right <= resistorFootprint.left
+        && resistorFootprint.right <= frame.clientWidth, `the side-by-side resistor controls fit at ${width}px`);
       const color = query('#schematic [data-led-color="2"]');
       check(color.getBoundingClientRect().height >= 44 && color.getBoundingClientRect().right <= frame.clientWidth, `the color dropdown fits at ${width}px`);
       symbol(2).scrollIntoView({ block: "center" }); await wait(40);
@@ -437,32 +441,71 @@
     mode("current"); change(tolerance, "0");
     change(get("resistance-1"), "100 Ω"); change(get("resistance-2"), "100 Ω");
     change(supply, "8.06 V");
+    const chooser = () => query('[data-resistance-choice="2"]');
+    const openChooser = () => chooser().dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    const suggestions = get("resistor-nearby-2"), resistanceInput = get("resistance-2"), footprint = get("footprint-2");
+    const inline = resistanceInput.closest(".resistor-inline"), confirmation = get("calculatedResistanceDialog");
+    const editorOpen = () => resistanceInput.getBoundingClientRect().width > 0;
+    const stress = metric => query(`[data-rating-part="2"][data-stress-metric="${metric}"]`);
+    const referenceStress = partsList.rows[1].cells[3].textContent;
+    change(footprint, "0603");
+    check(footprint.value === "0603" && get("footprint-1").value === "0805" && field("resistance") === "200 Ω"
+      && partsList.rows[1].cells[2].textContent.includes("0603 reference") && partsList.rows[1].cells[3].textContent !== referenceStress,
+      "the schematic footprint changes one resistor’s reference ratings while preserving its electrical value");
+    openChooser();
+    resistanceInput.value = "1k0";
+    resistanceInput.dispatchEvent(new win.Event("input", { bubbles: true }));
+    check(suggestions.children.length === 6 && suggestions.firstElementChild.dataset.resistance === "1000"
+      && Array.from(suggestions.children).every(button => button.title.startsWith("TNPW0603")),
+      "Find Current updates the six nearest values from the selected footprint as the designer types");
+    pressMenuKey("ArrowDown");
+    check(resistanceInput.getAttribute("aria-activedescendant") === suggestions.firstElementChild.id, "arrow keys select an inline catalog value");
+    pressMenuKey("Enter");
+    check(!confirmation.open && !editorOpen() && field("voltage") === "8.06 V" && field("resistance") === "1.1 kΩ"
+      && partsList.rows[1].cells[1].textContent.startsWith("TNPW0603"), "Find Current adopts the catalog part directly and keeps the entered voltage");
+    mode("voltage"); change(target, "20 mA");
+    openChooser();
+    const available = [...suggestions.children].find(button => button.dataset.resistance !== "1000");
+    available.click();
+    check(!confirmation.open && query('[data-mode="voltage"]').getAttribute("aria-pressed") === "true"
+      && field("current") === "20 mA" && Number(resistanceInput.value) !== 1,
+      "Find Voltage adopts a nearby part and retains the target current");
+    openChooser();
+    inline.querySelector(".schematic-nearby-more").click();
+    check(get("resistorOptions").open && get("resistorOptionFamily").value === "tnpw" && get("resistorOptionFootprint").value === "0603",
+      "Options displays the assigned catalog family and footprint");
+    change(get("resistorOptionFootprint"), "0805");
+    get("resistorOptionsSave").click();
+    check(!get("resistorOptions").open && footprint.value === "0805" && partsList.rows[1].cells[1].textContent.startsWith("TNPW0805"),
+      "changing the footprint in Options retains a valid family assignment");
+    mode("current");
+    change(get("resistance-2"), "100 Ω"); change(supply, "8.06 V");
     mode("resistance"); change(target, "20 mA");
     check([...partsList.parentElement.tHead.rows[0].cells].map(cell => cell.textContent).join(",") ===
       "Ref Des,PN,Description,Pstress,Vstress", "the parts list has a single part-number column");
     check(partsList.rows[1].cells[1].textContent === "—" && partsList.rows[1].cells[2].textContent.includes("101.5 Ω"),
       "a noncatalog resistance displays a dash for its part number");
-    const chooser = () => query('[data-resistance-choice="2"]');
     chooser().scrollIntoView({ block: "center" });
     await wait(40);
     chooser().focus();
     pressMenuKey("Enter");
-    const suggestions = get("resistorSuggestions"), confirmation = get("calculatedResistanceDialog"), bounds = suggestions.getBoundingClientRect();
+    const bounds = suggestions.getBoundingClientRect();
     const nearby = [...suggestions.querySelectorAll("button")];
-    check(!suggestions.hidden && doc.activeElement === nearby[0] && bounds.left >= 0 && bounds.right <= doc.documentElement.clientWidth
-      && bounds.top >= 0 && bounds.bottom <= doc.documentElement.clientHeight
-      && nearby.length > 0 && nearby.every(button => button.textContent.includes("TNPW0805")),
-      "the calculated resistor opens a keyboard-accessible TNPW picker on a phone");
-    const tnpw = nearby.find(button => button.dataset.resistance === "102" && button.textContent.includes("TNPW"));
+    check(editorOpen() && doc.activeElement === resistanceInput && resistanceInput.readOnly
+      && bounds.left >= 0 && bounds.right <= doc.documentElement.clientWidth
+      && nearby.length === 6 && nearby.every(button => button.title.startsWith("TNPW0805")),
+      "the calculated resistor opens the inline TNPW listbox within the phone width");
+    const tnpw = nearby.find(button => button.dataset.resistance === "102");
     tnpw.click();
     check(confirmation.open && get("resistance-2").value === "101.5", "a suggested resistor waits for the designer to choose a solve mode");
     get("calculatedResistanceCancel").click();
     await wait(40);
-    check(!confirmation.open && !suggestions.hidden && doc.activeElement === tnpw && get("resistance-2").value === "101.5",
+    check(!confirmation.open && editorOpen() && doc.activeElement === resistanceInput
+      && resistanceInput.getAttribute("aria-activedescendant") === tnpw.id && resistanceInput.value === "101.5",
       "cancel returns to the same suggestion and preserves the calculated value");
     tnpw.click();
     query('[data-resistance-solve="voltage"]').click();
-    check(!confirmation.open && suggestions.hidden && field("voltage") === "8.07 V" && field("current") === "20 mA"
+    check(!confirmation.open && !editorOpen() && field("voltage") === "8.07 V" && field("current") === "20 mA"
       && get("resistance-1").value === "101.5" && get("resistance-2").value === "102",
       "Find Voltage adopts the selected resistor while preserving target current and the other series value");
 
@@ -485,15 +528,30 @@
       "stress columns use actual resistor ratings, the TNPW 0805 reference, or a dash when unassessed");
 
     mode("resistance");
-    chooser().dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    openChooser();
     const alternative = [...suggestions.querySelectorAll("button")].find(button => button.dataset.resistance !== "102");
     alternative.click();
     query('[data-resistance-solve="current"]').click();
     check(field("voltage") === "8.07 V" && field("current") !== "20 mA" && get("resistance-2").value === alternative.dataset.resistance
       && partsList.rows[1].cells[1].textContent.startsWith("TNPW0805"), "Find Current retains the supply and recalculates with the adopted resistor");
 
+    const previousStress = stress("p").querySelector("[data-stress-value]").textContent;
+    stress("p").dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    check(get("resistorRatings").open && get("resistorRatingsTitle").textContent === "R2 0805 ratings"
+      && get("resistorReferenceRows").querySelector('[aria-current="true"]').cells[0].textContent === "0805",
+      "the stress readout opens the resistor’s ratings and highlights its footprint");
+    change(get("resistorPowerLimit"), "50");
+    get("resistorRatingsForm").querySelector('[type="submit"]').click();
+    const updatedStress = stress("p").querySelector("[data-stress-value]").textContent;
+    check(!get("resistorRatings").open && Math.abs(parseFloat(updatedStress) - 2 * parseFloat(previousStress)) < 0.02
+      && updatedStress === partsList.rows[1].cells[3].textContent, "applying the shared power limit updates the card and BOM together");
+    change(footprint, "0603");
+    const recalledStress = stress("p").querySelector("[data-stress-value]").textContent;
+
     await wait(1150);
     const legacy = JSON.parse(localStorage.getItem(key));
+    const rated = legacy.entries.find(entry => entry.state.resistorLimits?.power === 50 && entry.state.resistors[1]?.footprint === "0603");
+    check(rated, "memory retains footprint selections and shared design limits");
     const legacyResistor = legacy.entries.find(entry => entry.id === saved.id).state.resistors[0];
     legacyResistor.tolerance = 10;
     legacyResistor.catalog = { familyId: "vishay-eh-m55342", mpn: "M55342E06B150DRTS", case: "0805",
@@ -504,9 +562,14 @@
     await reloaded;
     const reopened = frame.contentDocument;
     const recalledTolerance = reopened.getElementById("tolerance-1");
-    const recall = reopened.querySelector(`[data-memory-restore="${saved.id}"]`);
     if (!reopened.getElementById("calculatorMemory").open) reopened.querySelector("#calculatorMemory summary").click();
-    recall.click();
+    await frame.contentWindow.resistorCatalogReady;
+    reopened.querySelector(`[data-memory-restore="${rated.id}"]`).click();
+    await wait(60);
+    check(reopened.getElementById("footprint-2").value === "0603"
+      && reopened.querySelector('[data-rating-part="2"][data-stress-metric="p"] [data-stress-value]').textContent === recalledStress,
+      "recall restores the footprint and its design-limit stress");
+    reopened.querySelector(`[data-memory-restore="${saved.id}"]`).click();
     await wait(60);
     check(recalledTolerance.value === "10" && recalledTolerance.selectedOptions[0].disabled,
       "an older memory retains its resistor tolerance without offering it as a preset");
