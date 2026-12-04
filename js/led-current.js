@@ -1996,14 +1996,16 @@ const createLedMemory = (function (root) {
     for (const [index, led] of state.leds.entries()) {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
       const { part } = led;
-      const value = formatVf(voltage), footprint = part?.package ?? "—";
+      const footprint = part?.package ?? "—", color = presets[led.device].label;
       const sizeCode = /^(\d{4})(?: SMD)?$/i.exec(footprint)?.[1];
       const bomFootprint = sizeCode ? `LED${sizeCode}` : part ? `LED ${footprint}` : footprint;
-      const description = ["LED", presets[led.device].label];
-      if (part?.peakWavelengthNm) description.push(`${part.peakWavelengthNm} nm`);
-      if (Number.isFinite(voltage)) description.push(`${result.current === 0 ? "Drop" : "Vf"} ${value}`);
+      const wavelength = part?.peakWavelengthNm ? `${part.peakWavelengthNm} nm` : "";
+      const bomValue = led.device === "infrared" && wavelength ? wavelength : color;
+      const description = ["LED", color];
+      if (wavelength) description.push(wavelength);
+      if (Number.isFinite(voltage)) description.push(`${result.current === 0 ? "Drop" : "Vf"} ${formatVf(voltage)}`);
       if (part) description.push(footprint);
-      append([`D${led.id}`, "1", value, "—", bomFootprint, part?.partNumber ?? "—",
+      append([`D${led.id}`, "1", bomValue, "—", bomFootprint, part?.partNumber ?? "—",
         description.join(", "), "—", "—", part ? "Applied" : "Unassigned"]);
     }
     const content = rows.map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n";

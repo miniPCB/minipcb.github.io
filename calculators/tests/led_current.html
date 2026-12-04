@@ -455,10 +455,14 @@
       && partsList.rows[0].cells[2].textContent === "5.1 kΩ, ±0.5%, 0402 reference, ±25 ppm/°C",
       "an exact catalog match describes the temperature coefficient in the displayed part number");
     change(device(2), "vishay-tsal6200");
-    const [, ...packageRows] = (await copyBom()).map(row => row.split("\t"));
-    const footprints = Object.fromEntries(packageRows.map(row => [row[0], row[4]]));
-    check(footprints.R1 === "R0402" && footprints.D1 === "LED0402" && footprints.D2 === "LED 5 mm through-hole",
+    const [, ...deviceRows] = (await copyBom()).map(row => row.split("\t"));
+    const components = Object.fromEntries(deviceRows.map(row => [row[0], row]));
+    check(components.R1[4] === "R0402" && components.D1[4] === "LED0402" && components.D2[4] === "LED 5 mm through-hole",
       "Copy BOM prefixes size codes and retains the full named LED package");
+    check(components.D1[2] === "Orange" && components.D2[2] === "940 nm",
+      "Copy BOM uses color for visible LEDs and peak wavelength for catalog infrared LEDs");
+    change(device(2), "infrared");
+    check((await copyBom()).some(row => row.startsWith("D2\t1\tInfrared\t")), "a generic infrared LED uses its color label in the BOM");
     change(device(2), "red");
     change(get("footprint-1"), "0805"); change(r1Tolerance, "1");
     change(get("resistance-1"), "100 Ω"); change(get("resistance-2"), "100 Ω");
