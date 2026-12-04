@@ -1,0 +1,1083 @@
+/* Browser-local calculation history. The page adapter owns circuit serialization. */
+const createLedMemory = (function (root) {
+  "use strict";
+  function create(adapter) {
+    const key = adapter.storageKey || "minipcb-divider-memory-v1", limit = 50, delay = 1000;
+    const defaultTitle = (adapter.defaultTitle || "Voltage Divider").toLowerCase();
+    const get = id => document.getElementById(id), panel = get("calculatorMemory"), list = get("memoryList");
+    const menu = get("memoryMenu"), summary = panel.querySelector("summary"), body = get("memoryBody"), workspace = get("calculatorWorkspace"), resizer = get("memoryResize");
+    let entries = [], active = null, pending = null, timer = null, restoring = false, persistent = true, ignored = null;
+    let auto = true, expanded = false, paneWidth = 300, drag = null;
+    let menuEntry = null, menuOrigin = null, press = null, suppressClickUntil = 0, pointerActive = false, groupsDirty = false, groupTimer = null;
+    let original = null, originalSignature = null, originalSettings = null, descriptions = new WeakMap(), nameEdit = null;
+    const expandedEntries = new Set(), groupExpansion = new Map();
+    const clone = value => JSON.parse(JSON.stringify(value));
+    const signature = state => JSON.stringify(state);
+    function reflectSummary() {
+      const error = get("memoryStatus").dataset.error, message = error ? get("memoryStatus").textContent : "";
+      summary.toggleAttribute("data-error", !!error);
+      summary.setAttribute("aria-label", `${expanded ? "Collapse" : "Expand"} memory${message ? ": " + message : ""}`);
+      summary.title = message || "Memory actions: right-click, Shift+F10 or long press";
+    }
+    const status = (message, error = false) => {
+      const output = get("memoryStatus");
+      output.textContent = persistent ? message : "Browser storage is unavailable. Memory lasts for this visit.";
+      if (error || !persistent) output.dataset.error = "true"; else delete output.dataset.error;
+      reflectSummary(); fitHeight();
+    };
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) || "null");
+      if ([1, 2].includes(saved?.version) && Array.isArray(saved.entries)) {
+        entries = saved.entries.filter(entry => typeof entry.id === "string" && typeof entry.title === "string" && typeof entry.summary === "string" && Number.isFinite(Date.parse(entry.savedAt)) && entry.state && typeof entry.state === "object").slice(0, limit);
+        original = saved.original?.version === 1 ? saved.original : entries.at(-1)?.state || null;
+        originalSignature = original ? signature(original) : null;
+        auto = saved.auto !== false; expanded = saved.expanded === true;
+        if (Number.isFinite(saved.paneWidth)) paneWidth = Math.max(220, Math.min(520, saved.paneWidth));
+      }
+    } catch (_) { /* Invalid or inaccessible stored history must not stop the calculator. */ }
+
+    function describe(entry) {
+      if (descriptions.has(entry)) return descriptions.get(entry);
+      const changes = [], initial = signature(entry.state) === originalSignature;
+      try {
+        const current = adapter.describe(entry.state);
+        originalSettings ||= adapter.describe(original);
+        const prior = new Map(originalSettings.fields.map(field => [field.id, field])), priorParts = new Map(originalSettings.parts.map(part => [part.name, part]));
+        if (initial) {
+          for (const field of current.fields.filter(field => ["vtop", "vmid"].includes(field.id))) changes.push({ text: `${field.label}: ${field.value}` });
+          for (const part of current.parts) changes.push({ text: `${part.name}: ${part.summary}` });
+          for (const field of current.fields.filter(field => !["vtop", "vmid"].includes(field.id))) changes.push({ text: `${field.label}: ${field.value}` });
+        } else {
+          for (const field of current.fields) {
+            const before = prior.get(field.id);
+            if (!before || before.value !== field.value) changes.push({ text: `${field.label}: ${before ? before.value + " → " : ""}${field.value}` });
+          }
+          for (const part of current.parts) {
+            const before = priorParts.get(part.name);
+            if (!before) changes.push({ text: `Added ${part.name}: ${part.summary}` });
+            else for (const [key, field] of Object.entries(part.values)) {
+              const old = before.values[key];
+              if (field.active !== false && (!old || old.active === false || old.value !== field.value)) changes.push({ text: `${part.name} ${field.label}: ${old && old.active !== false ? old.value + " → " : ""}${field.value}` });
+            }
+          }
+          const names = new Set(current.parts.map(part => part.name));
+          for (const part of originalSettings.parts) if (!names.has(part.name)) changes.push({ text: `Removed ${part.name}` });
+        }
+      } catch (_) { /* Older or damaged snapshots remain available for validated recall. */ }
+      const description = { initial, changes: changes.length ? changes : [{ text: initial ? entry.summary : "No electrical settings differ from the original state." }] };
+      descriptions.set(entry, description); return description;
+    }
+    // Names and descriptions are metadata; neither changes snapshot identity.
+    function localStamp(savedAt) {
+      const date = new Date(savedAt), pad = value => String(value).padStart(2, "0");
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
+    const entryName = entry => typeof entry.name === "string" && entry.name.trim() ? entry.name : (describe(entry).initial ? "Original · " : "") + localStamp(entry.savedAt);
+    // Grouping is presentation only. Every member retains its independent snapshot.
+    function groupedEntries() {
+      const groups = new Map(); let session = null;
+      for (const entry of [...entries].reverse().sort((a, b) => Date.parse(a.savedAt) - Date.parse(b.savedAt))) {
+        const value = adapter.circuitTitle ? adapter.circuitTitle(entry.state) : Array.isArray(entry.state.controls) ? entry.state.controls.find(row => Array.isArray(row) && row[0] === "circuitTitle")?.[1] : "";
+        const title = typeof value === "string" && value.trim().toLowerCase() !== defaultTitle ? value.trim() : "";
+        const name = typeof entry.name === "string" && !/^(?:Original · )?\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(entry.name) ? entry.name.trim() : "";
+        const time = Date.parse(entry.savedAt), day = localStamp(entry.savedAt).slice(0, 10); let group;
+        if (title) {
+          const key = "title:" + title.toLowerCase();
+          if (!groups.has(key)) groups.set(key, { key, label: title, entries: [] });
+          group = groups.get(key); session = null;
+        } else {
+          if (!session || session.day !== day || time - session.time > 5 * 60 * 1000 || name && session.label && name.toLowerCase() !== session.label.toLowerCase()) {
+            const key = "time:" + entry.id; session = { key, label: "", day, entries: [] }; groups.set(key, session);
+          }
+          group = session; if (name) group.label = name;
+        }
+        group.entries.push(entry); group.time = time;
+      }
+      return [...groups.values()].sort((a, b) => b.time - a.time || entries.indexOf(a.entries.at(-1)) - entries.indexOf(b.entries.at(-1)));
+    }
+    function groupLabel(group) {
+      if (group.label) return group.label;
+      const first = localStamp(group.entries[0].savedAt), last = localStamp(group.entries.at(-1).savedAt);
+      return `${first.slice(0, 10)} · ${first.slice(11, 16)}${first.slice(11, 16) !== last.slice(11, 16) ? "–" + last.slice(11, 16) : ""}`;
+    }
+    function trim() {
+      const baseline = entries.find(entry => signature(entry.state) === originalSignature);
+      entries = entries.slice(0, limit);
+      if (baseline && !entries.includes(baseline)) entries[limit - 1] = baseline;
+    }
+    // Keep the reference even if its row is deleted or older variants are pruned.
+    const stored = () => JSON.stringify({ version: 2, auto, expanded, paneWidth, original, entries });
+
+    function fitHeight() {
+      list.style.maxHeight = expanded ? `${Math.max(0, panel.getBoundingClientRect().bottom - list.getBoundingClientRect().top - 12)}px` : "none";
+    }
+    function setPaneWidth(value) {
+      paneWidth = Math.max(220, Math.min(520, Math.round(value)));
+      workspace.style.setProperty("--memory-width", paneWidth + "px");
+      resizer.setAttribute("aria-valuenow", String(paneWidth)); resizer.setAttribute("aria-valuetext", paneWidth + " pixels");
+      fitHeight();
+      panel.dispatchEvent(new CustomEvent("memoryresize"));
+    }
+    function setExpanded(value, focus = false) {
+      const changed = expanded !== value, focusedInside = body.contains(document.activeElement) || document.activeElement === resizer;
+      expanded = value; panel.open = value; body.inert = !value; body.setAttribute("aria-hidden", String(!value));
+      summary.setAttribute("aria-expanded", String(value)); reflectSummary();
+      if (!value) closeMenu();
+      if (!value && drag) { const id = drag.id; drag = null; workspace.classList.remove("memory-resizing"); if (resizer.hasPointerCapture(id)) resizer.releasePointerCapture(id); }
+      if (!value && (focus || focusedInside)) summary.focus({ preventScroll: true });
+      if (changed) persist();
+      fitHeight();
+    }
+
+    function persist(protectedEntry = null) {
+      try {
+        // Keep storage bounded even when a saved network has many physical parts.
+        let data = stored();
+        while (data.length > 1500000 && entries.length > 1) {
+          const index = entries.findLastIndex((entry, index) => index > 0 && entry !== protectedEntry && signature(entry.state) !== originalSignature);
+          if (index < 0) break;
+          entries.splice(index, 1); data = stored();
+        }
+        localStorage.setItem(key, data); persistent = true;
+      } catch (_) { persistent = false; status("Browser storage is unavailable. Memory lasts for this visit."); }
+    }
+    function render() {
+      if (nameEdit) return;
+      groupsDirty = false;
+      const scrollTop = list.scrollTop;
+      const focused = list.contains(document.activeElement) ? document.activeElement : null, focusedEntry = focused?.closest("[data-memory-id]")?.dataset.memoryId;
+      const focusClass = ["memory-restore", "memory-rename", "memory-expand"].find(name => focused?.classList.contains(name)), focusedGroup = focused?.matches(".memory-group-heading") ? focused.parentNode.dataset.memoryGroup : null;
+      get("memoryCount").textContent = String(entries.length);
+      for (const id of expandedEntries) if (!entries.some(entry => entry.id === id)) expandedEntries.delete(id);
+      const groups = groupedEntries(), keys = new Set(groups.map(group => group.key));
+      for (const key of groupExpansion.keys()) if (!keys.has(key)) groupExpansion.delete(key);
+      list.replaceChildren();
+      for (const [index, group] of groups.entries()) {
+        const section = document.createElement("li"); section.className = "memory-group";
+        const details = document.createElement("details"); details.dataset.memoryGroup = group.key;
+        let open = groupExpansion.get(group.key) ?? (index === 0 || group.entries.some(entry => entry.id === active)); details.open = open;
+        const heading = document.createElement("summary"); heading.className = "memory-group-heading";
+        const title = document.createElement("span"); title.textContent = groupLabel(group);
+        const count = document.createElement("span"); count.className = "memory-group-count"; count.textContent = String(group.entries.length); heading.append(title, count);
+        heading.setAttribute("aria-label", `${title.textContent}; ${group.entries.length} saved calculation${group.entries.length === 1 ? "" : "s"}`);
+        heading.title = `${localStamp(group.entries[0].savedAt)} → ${localStamp(group.entries.at(-1).savedAt)}`;
+        const members = document.createElement("ol"); members.className = "memory-group-list"; members.setAttribute("aria-label", title.textContent + " calculations");
+        details.append(heading, members); section.append(details); list.append(section);
+        details.addEventListener("toggle", () => { if (open === details.open) return; open = details.open; groupExpansion.set(group.key, open); fitHeight(); });
+        for (const entry of [...group.entries].reverse()) {
+          const description = describe(entry);
+          const row = document.createElement("li"); row.className = "memory-entry"; row.dataset.memoryId = entry.id;
+          row.setAttribute("aria-current", String(active === entry.id));
+          const heading = document.createElement("div"); heading.className = "memory-entry-heading"; heading.append(nameButton(entry));
+          const changes = document.createElement("ul"); changes.className = "memory-changes"; changes.id = "memoryChanges-" + entry.id; changes.hidden = !expandedEntries.has(entry.id);
+          for (const change of description.changes) { const item = document.createElement("li"); item.textContent = change.text; changes.append(item); }
+          const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "memory-expand"; toggle.disabled = restoring;
+          toggle.setAttribute("aria-controls", changes.id); toggle.setAttribute("aria-expanded", String(!changes.hidden)); labelChangeToggle(entry, toggle);
+          toggle.append(actionIcon("m9 5 7 7-7 7"));
+          const edit = document.createElement("button"); edit.type = "button"; edit.className = "memory-rename"; edit.disabled = restoring;
+          labelRename(entry, edit); edit.append(actionIcon("M16 3l5 5L8 21H3v-5L16 3ZM14 5l5 5"));
+          heading.append(edit, toggle); row.append(heading, changes);
+          members.append(row);
+        }
+      }
+      fitHeight(); list.scrollTop = scrollTop;
+      if (focusedEntry && focusClass) list.querySelector(`[data-memory-id="${CSS.escape(focusedEntry)}"] .${focusClass}`)?.focus({ preventScroll: true });
+      else if (focusedGroup) list.querySelector(`[data-memory-group="${CSS.escape(focusedGroup)}"] > summary`)?.focus({ preventScroll: true });
+    }
+    function refreshGroups() {
+      groupsDirty = true; clearTimeout(groupTimer);
+      if (!pointerActive) groupTimer = setTimeout(() => { if (groupsDirty && !pointerActive && !nameEdit) render(); }, 0);
+    }
+    function actionIcon(pathData) {
+      const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg"); icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("aria-hidden", "true");
+      const path = document.createElementNS(icon.namespaceURI, "path"); path.setAttribute("d", pathData); icon.append(path); return icon;
+    }
+    function labelRename(entry, button) { button.setAttribute("aria-label", "Rename memory: " + entryName(entry)); button.title = "Rename"; }
+    function nameButton(entry) {
+      const button = document.createElement("button"); button.type = "button"; button.className = "memory-restore";
+      button.dataset.memoryRestore = entry.id; button.disabled = restoring;
+      button.setAttribute("aria-label", `Restore ${entryName(entry)}; ${entry.summary}; saved ${new Date(entry.savedAt).toLocaleString()}`);
+      button.setAttribute("aria-haspopup", "menu"); button.setAttribute("aria-controls", "memoryMenu");
+      button.title = `${new Date(entry.savedAt).toLocaleString()} · Right-click for actions; F2 to rename`;
+      const title = document.createElement("strong"); title.textContent = entryName(entry); button.append(title); return button;
+    }
+    function labelChangeToggle(entry, button) {
+      const label = `${button.getAttribute("aria-expanded") === "true" ? "Hide" : "Show"} ${describe(entry).initial ? "original settings" : "changes from original"}: ${entryName(entry)}`;
+      button.setAttribute("aria-label", label); button.title = label;
+    }
+    function rename(id) {
+      const entry = entries.find(entry => entry.id === id), button = list.querySelector(`[data-memory-restore="${CSS.escape(id)}"]`);
+      if (!entry || !button || restoring) return;
+      setExpanded(true);
+      cancel();
+      const input = document.createElement("input"), edit = button.parentNode.querySelector(".memory-rename"); edit.disabled = true;
+      input.className = "memory-name-input"; input.type = "text"; input.maxLength = 100; input.value = entryName(entry).slice(0, 100); input.setAttribute("aria-label", "Memory name");
+      nameEdit = input; button.replaceWith(input); input.focus({ preventScroll: true }); input.select();
+      const finish = (commit, focus) => {
+        if (nameEdit !== input) return;
+        if (commit && !input.value.trim() && focus) { status("Enter a memory name.", true); return; }
+        if (commit && input.value.trim()) { entry.name = input.value.trim().slice(0, 100); persist(entry); }
+        const group = groupedEntries().find(group => group.entries.some(item => item.id === id)); if (group) groupExpansion.set(group.key, true);
+        nameEdit = null; const replacement = nameButton(entry); input.replaceWith(replacement);
+        edit.disabled = false; labelRename(entry, edit);
+        labelChangeToggle(entry, replacement.parentNode.querySelector(".memory-expand"));
+        if (focus) replacement.focus({ preventScroll: true });
+        status(commit ? "Memory name updated." : "Rename cancelled.");
+        if (focus) render(); else refreshGroups();
+        fitHeight(); schedule();
+      };
+      input.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(event.key === "Enter", true); } });
+      input.addEventListener("blur", () => finish(true, false));
+    }
+    function cancel() { clearTimeout(timer); timer = null; pending = null; }
+    function capture() { try { return adapter.capture(); } catch (_) { return null; } }
+    function save(candidate = capture(), announce = false) {
+      cancel();
+      if (!candidate) { if (announce) status("Finish a valid calculation or input edit first.", true); return null; }
+      const fingerprint = signature(candidate.state), existing = entries.find(entry => signature(entry.state) === fingerprint);
+      if (existing) { active = existing.id; render(); if (announce) status("This calculation is already saved."); return existing; }
+      const entry = { ...clone(candidate), id: root.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`, savedAt: new Date().toISOString() };
+      if (!original) { original = clone(entry.state); originalSignature = signature(original); originalSettings = null; descriptions = new WeakMap(); }
+      ignored = null;
+      entries.unshift(entry); trim(); active = entry.id; persist(); render();
+      if (persistent) status(announce ? "Calculation saved in this browser." : "Saved.");
+      return entry;
+    }
+    function schedule() {
+      if (restoring || nameEdit) return;
+      const candidate = capture();
+      if (!candidate) { cancel(); return; }
+      const fingerprint = signature(candidate.state), existing = entries.find(entry => signature(entry.state) === fingerprint);
+      if (fingerprint === ignored) { cancel(); return; }
+      ignored = null;
+      const nextActive = existing?.id || null;
+      if (active !== nextActive) { active = nextActive; render(); }
+      if (existing || !auto) { cancel(); return; }
+      if (pending?.fingerprint === fingerprint) return;
+      cancel(); pending = { fingerprint };
+      timer = setTimeout(() => {
+        const current = capture();
+        if (current && signature(current.state) === fingerprint) save(current);
+        else cancel();
+      }, delay);
+    }
+    async function restore(id) {
+      if (restoring) return;
+      const entry = entries.find(item => item.id === id); if (!entry) return;
+      setExpanded(true);
+      if (auto) save(capture()); else cancel();
+      restoring = true; render();
+      try {
+        const result = await adapter.restore(clone(entry.state));
+        active = entry.id; status(result?.message || "Calculation restored and recalculated.");
+        const group = groupedEntries().find(group => group.entries.some(item => item.id === id)); if (group) groupExpansion.set(group.key, true);
+      } catch (error) { status(`Could not restore this calculation: ${error.message}`, true); }
+      finally {
+        restoring = false; render();
+        list.querySelector(`[data-memory-restore="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      }
+    }
+    list.addEventListener("click", event => {
+      const edit = event.target.closest(".memory-rename");
+      if (edit) { rename(edit.closest("[data-memory-id]").dataset.memoryId); return; }
+      const toggle = event.target.closest(".memory-expand");
+      if (toggle) {
+        const id = toggle.closest("[data-memory-id]").dataset.memoryId, entry = entries.find(entry => entry.id === id);
+        const open = !expandedEntries.has(id); if (open) expandedEntries.add(id); else expandedEntries.delete(id);
+        get(toggle.getAttribute("aria-controls")).hidden = !open; toggle.setAttribute("aria-expanded", String(open)); labelChangeToggle(entry, toggle); fitHeight(); return;
+      }
+      const button = event.target.closest("[data-memory-restore]");
+      if (button) restore(button.dataset.memoryRestore);
+    });
+    function closeMenu(focus = false) {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      if (focus) (menuOrigin && list.querySelector(`[data-memory-restore="${CSS.escape(menuOrigin)}"]`) || summary).focus({ preventScroll: true });
+    }
+    function openMenu(target, x, y) {
+      if (restoring) return;
+      const row = target.closest("[data-memory-id]"); menuEntry = row?.dataset.memoryId || null; menuOrigin = menuEntry;
+      const entry = entries.find(item => item.id === menuEntry), info = get("memoryMenuInfo");
+      info.hidden = !entry; info.textContent = entry ? new Date(entry.savedAt).toLocaleString() : "";
+      for (const action of ["restore", "rename", "delete"]) menu.querySelector(`[data-memory-action="${action}"]`).hidden = !entry;
+      get("memoryClear").hidden = !entries.length;
+      get("memoryAuto").setAttribute("aria-checked", String(auto));
+      menu.hidden = false;
+      menu.style.left = Math.max(12, Math.min(x, innerWidth - menu.offsetWidth - 12)) + "px";
+      menu.style.top = Math.max(12, Math.min(y, innerHeight - menu.offsetHeight - 12)) + "px";
+      menu.querySelector("button:not([hidden])").focus({ preventScroll: true });
+    }
+    panel.addEventListener("contextmenu", event => { event.preventDefault(); event.stopPropagation(); openMenu(event.target, event.clientX, event.clientY); });
+    panel.addEventListener("keydown", event => {
+      if (event.key === "F2" && !event.target.matches("input")) { const id = event.target.closest("[data-memory-id]")?.dataset.memoryId; if (id) { event.preventDefault(); rename(id); } return; }
+      if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") {
+        event.preventDefault(); const box = event.target.getBoundingClientRect(); openMenu(event.target, box.left + 8, box.bottom);
+      }
+    });
+    menu.addEventListener("click", event => {
+      const action = event.target.closest("[data-memory-action]")?.dataset.memoryAction, id = menuEntry;
+      if (!action) return;
+      closeMenu();
+      if (action === "restore") { restore(id); return; }
+      if (action === "rename") { rename(id); return; }
+      if (action === "save") save(capture(), true);
+      else if (action === "auto") { auto = !auto; get("memoryAuto").setAttribute("aria-checked", String(auto)); cancel(); persist(); if (auto) schedule(); status(auto ? "Autosave on." : "Autosave off."); }
+      else if (action === "delete") {
+        if (active === id) ignored = signature(capture()?.state);
+        entries = entries.filter(entry => entry.id !== id); persist(); render(); status("Saved calculation deleted.");
+      } else if (action === "clear") { cancel(); ignored = signature(capture()?.state); entries = []; active = null; original = null; originalSignature = null; originalSettings = null; descriptions = new WeakMap(); persist(); render(); status("Memory cleared."); }
+      (menuOrigin && list.querySelector(`[data-memory-restore="${CSS.escape(menuOrigin)}"]`) || summary).focus({ preventScroll: true });
+    });
+    document.addEventListener("keydown", event => {
+      if (menu.hidden) {
+        if (event.key === "Escape" && expanded && !event.defaultPrevented && !nameEdit && adapter.canCollapse?.() !== false) { event.preventDefault(); setExpanded(false, true); }
+        return;
+      }
+      const items = [...menu.querySelectorAll("button:not([hidden])")], index = items.indexOf(document.activeElement);
+      const next = { ArrowDown: (index + 1) % items.length, ArrowUp: (index + items.length - 1) % items.length, Home: 0, End: items.length - 1 }[event.key];
+      if (next !== undefined) { event.preventDefault(); items[next].focus(); }
+      else if (event.key === "Escape" || event.key === "Tab") { if (event.key === "Escape") event.preventDefault(); closeMenu(true); }
+    });
+    document.addEventListener("pointerdown", event => { if (!menu.contains(event.target)) closeMenu(); });
+    document.addEventListener("pointerdown", () => { suppressClickUntil = 0; pointerActive = true; }, true);
+    const releasePointer = () => { pointerActive = false; if (groupsDirty) refreshGroups(); };
+    document.addEventListener("pointerup", releasePointer, true); document.addEventListener("pointercancel", releasePointer, true);
+    document.addEventListener("scroll", () => closeMenu(), true);
+    root.addEventListener("resize", () => { closeMenu(); fitHeight(); });
+    resizer.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || innerWidth <= 780 || !expanded) return;
+      event.preventDefault(); event.stopPropagation(); closeMenu();
+      drag = { id: event.pointerId, x: event.clientX, width: paneWidth };
+      resizer.setPointerCapture(event.pointerId); workspace.classList.add("memory-resizing");
+    });
+    resizer.addEventListener("pointermove", event => { if (drag?.id === event.pointerId) setPaneWidth(drag.width + event.clientX - drag.x); });
+    const finishResize = event => {
+      if (drag?.id !== event.pointerId) return;
+      drag = null; workspace.classList.remove("memory-resizing"); persist(); fitHeight();
+    };
+    resizer.addEventListener("pointerup", finishResize); resizer.addEventListener("pointercancel", finishResize); resizer.addEventListener("lostpointercapture", finishResize);
+    resizer.addEventListener("keydown", event => {
+      const value = { ArrowLeft: paneWidth - 20, ArrowRight: paneWidth + 20, Home: 220, End: 520 }[event.key];
+      if (value === undefined) return;
+      event.preventDefault(); event.stopPropagation(); setPaneWidth(value); persist();
+    });
+    // Long press exposes the same secondary actions without adding mobile buttons.
+    const cancelPress = () => { if (press) clearTimeout(press.timer); press = null; };
+    panel.addEventListener("pointerdown", event => {
+      if (event.pointerType !== "touch" || event.target === resizer) return;
+      cancelPress(); const { clientX: x, clientY: y, target } = event;
+      press = { x, y, timer: setTimeout(() => { suppressClickUntil = performance.now() + 1000; openMenu(target, x, y); press = null; }, 550) };
+    });
+    panel.addEventListener("pointermove", event => { if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress(); });
+    panel.addEventListener("pointercancel", cancelPress);
+    panel.addEventListener("pointerup", () => {
+      cancelPress();
+      if (!menu.hidden && performance.now() < suppressClickUntil) setTimeout(() => { if (!menu.hidden) menu.querySelector("button:not([hidden])").focus({ preventScroll: true }); }, 0);
+    });
+    document.addEventListener("click", event => { if (event.detail && performance.now() < suppressClickUntil) { event.preventDefault(); event.stopPropagation(); } }, true);
+    panel.hidden = false; setExpanded(expanded); get("memoryAuto").setAttribute("aria-checked", String(auto));
+    get("memoryClose").addEventListener("click", () => setExpanded(false, true));
+    panel.addEventListener("toggle", () => {
+      if (expanded === panel.open) return; // Ignore the queued initialization toggle.
+      closeMenu(); setExpanded(panel.open);
+    });
+    const flush = () => { if (auto && pending && !restoring) save(capture()); };
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
+    root.addEventListener("pagehide", flush);
+    setPaneWidth(paneWidth); render(); if (auto) save(capture()); else schedule(); fitHeight();
+    return { schedule, save: () => save(capture(), true), restore, flush, get entries() { return clone(entries); }, get restoring() { return restoring; } };
+  }
+  return create;
+})(globalThis);
+
+(function () {
+  "use strict";
+
+  const lowCurrent = 0.005, highCurrent = 0.02;
+  // Illustrative indicator LEDs. Enter part-specific values from its I–V curve.
+  const presets = {
+    red: { label: "Red", low: 1.8, high: 2 },
+    yellow: { label: "Yellow", low: 1.9, high: 2.4 },
+    green: { label: "Green", low: 2, high: 2.4 },
+    blue: { label: "Blue", low: 2.9, high: 3.3 },
+    white: { label: "White", low: 2.9, high: 3.2 }
+  };
+
+  function create(id) {
+    return { id, device: "red", low: presets.red.low, high: presets.red.high, spread: 0 };
+  }
+
+  function valid(led) {
+    return led && Number.isSafeInteger(led.id) && led.id > 0 && Object.hasOwn(presets, led.device)
+      && Number.isFinite(led.low) && led.low > 0 && Number.isFinite(led.high) && led.high > led.low
+      && Number.isFinite(led.spread) && led.spread >= 0 && led.spread < led.low
+      && Number.isFinite((led.high - led.low) / (highCurrent - lowCurrent));
+  }
+
+  function curve(led, offset = 0) {
+    const low = led.low + offset * led.spread;
+    const upperSlope = (led.high - led.low) / (highCurrent - lowCurrent);
+    const knee = Math.max(0, low - lowCurrent * upperSlope);
+    return { low, knee, lowerSlope: knee > 0 ? upperSlope : low / lowCurrent, upperSlope };
+  }
+
+  function dropAt({ low, knee, lowerSlope, upperSlope }, current) {
+    return current <= lowCurrent ? knee + current * lowerSlope : low + (current - lowCurrent) * upperSlope;
+  }
+
+  function string(leds, offset = 0) {
+    const curves = leds.map(led => curve(led, offset));
+    const sum = property => curves.reduce((total, diode) => total + diode[property], 0);
+    const knee = sum("knee"), low = sum("low"), lowerSlope = sum("lowerSlope"), upperSlope = sum("upperSlope");
+    const combined = { low, knee, lowerSlope, upperSlope };
+    return {
+      finite: [knee, low, lowerSlope, upperSlope].every(Number.isFinite),
+      voltageAt(current) { return current ? dropAt(combined, current) : 0; },
+      currentAt(voltage, resistance) {
+        if (voltage <= knee) return 0;
+        const crossover = low + lowCurrent * resistance;
+        return voltage <= crossover ? (voltage - knee) / (resistance + lowerSlope)
+          : lowCurrent + (voltage - crossover) / (resistance + upperSlope);
+      },
+      dropsAt(current, voltage) {
+        // With the string off, share the terminal voltage in proportion to each model knee.
+        if (!current) return curves.map(diode => knee > 0 ? voltage * (diode.knee / knee) : 0);
+        return curves.map(diode => dropAt(diode, current));
+      }
+    };
+  }
+
+  function solve({ mode, voltage, current, resistors, leds, tolerance }) {
+    if (mode !== "voltage" && !(Number.isFinite(voltage) && voltage >= 0)) return { error: "Enter a nonnegative supply voltage." };
+    if (mode !== "current" && !(Number.isFinite(current) && current >= 0)) return { error: "Enter a nonnegative target LED current." };
+    const invalid = leds.find(led => !valid(led));
+    if (invalid) return { error: `For D${invalid.id}, enter a positive Vf at 5 mA, a higher Vf at 20 mA, and a variation smaller than the 5 mA voltage.` };
+    const validTolerance = value => Number.isFinite(value) && value >= 0 && value < 100;
+    if (!validTolerance(tolerance) || resistors.some(part => !validTolerance(part.tolerance))) return { error: "Enter tolerances from 0% up to, but below, 100%." };
+    if (resistors.some(part => !(Number.isFinite(part.value) && part.value > 0))) return { error: "Enter a positive resistance for each resistor." };
+
+    const add = values => values.reduce((total, value) => total + value, 0);
+    const nominal = add(resistors.map(part => part.value));
+    const model = string(leds);
+    if (!model.finite || !Number.isFinite(nominal)) return { error: "These values exceed the calculator’s numeric range." };
+    let values = resistors.map(part => part.value), resistance = nominal;
+    if (mode === "resistance") {
+      resistance = (voltage - model.voltageAt(current)) / current;
+      if (!(current > 0 && resistance > 0 && Number.isFinite(resistance))) {
+        return { error: "Enter a positive target current and a supply voltage above the string’s forward voltage at that current." };
+      }
+      values = values.map(value => resistance * (value / nominal));
+      if (values.some(value => !(value > 0))) return { error: "The solved resistor values exceed the calculator’s numeric range." };
+    } else if (mode === "current") current = model.currentAt(voltage, resistance);
+    else voltage = current * resistance + model.voltageAt(current);
+
+    const power = voltage * current;
+    const ledDrops = model.dropsAt(current, voltage);
+    if (![voltage, current, power, ...ledDrops].every(Number.isFinite)) return { error: "This operating point exceeds the calculator’s numeric range." };
+    const rRange = [-1, 1].map(sign => add(values.map((value, index) => value * (1 + sign * resistors[index].tolerance / 100))));
+    const drivenByCurrent = mode === "voltage", drive = drivenByCurrent ? current : voltage;
+    const limits = [-1, 1].map(sign => drive * (1 + sign * tolerance / 100));
+    const corners = [-1, 1].flatMap(offset => {
+      const edge = string(leds, offset);
+      return rRange.flatMap(ohms => limits.map(input => {
+        const amps = drivenByCurrent ? input : edge.currentAt(input, ohms);
+        const volts = drivenByCurrent ? input * ohms + edge.voltageAt(input) : input;
+        return { voltage: volts, current: amps, power: volts * amps };
+      }));
+    });
+    const ranges = { resistance: rRange };
+    for (const key of ["voltage", "current", "power"]) {
+      const readings = corners.map(corner => corner[key]);
+      ranges[key] = [Math.min(...readings), Math.max(...readings)];
+    }
+    return { voltage, current, resistance, power, ranges, values, ledDrops };
+  }
+
+  const byId = id => document.getElementById(id);
+  const schematic = byId("schematic"), compact = matchMedia("(max-width: 780px)");
+  let state = { version: 1, mode: "current", voltage: 5, current: 0.02, tolerance: 0,
+    leds: [create(1)], resistors: [{ id: 1, value: 150, tolerance: 1 }] };
+  let nextLed = 2, nextResistor = 2, result, logo, build, memory;
+  const drafts = new Set();
+
+  const prefixes = {
+    q: 1e-30, r: 1e-27, y: 1e-24, z: 1e-21, a: 1e-18, f: 1e-15, p: 1e-12, n: 1e-9, µ: 1e-6, m: 1e-3,
+    "": 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18, Z: 1e21, Y: 1e24, R: 1e27, Q: 1e30
+  };
+  const prefixOrder = Object.keys(prefixes);
+  const fixedChoices = { V: ["f", "k"], A: ["f", "k"], Ω: ["µ", "G"] };
+
+  function scaled(value) {
+    const magnitude = Number(Math.abs(value).toPrecision(5));
+    const prefix = magnitude >= 1e33 ? "" : prefixOrder.findLast(key => magnitude >= prefixes[key]) ?? "";
+    const precision = (value / prefixes[prefix]).toPrecision(5), number = Number(precision);
+    return { prefix, amount: Number.isFinite(number) ? String(number) : precision };
+  }
+
+  function format(value, unit) {
+    if (!Number.isFinite(value)) return "—";
+    const { amount, prefix } = scaled(value);
+    const display = amount.replace(/e([+-]?)(\d+)/, (_, sign, digits) =>
+      `\u2009×\u200910${sign === "-" ? "⁻" : ""}${[...digits].map(digit => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit]).join("")}`);
+    return `${display} ${prefix}${unit}`;
+  }
+
+  function parseQuantity(text, unit, defaultPrefix) {
+    const input = text.trim().replaceAll("μ", "µ").replaceAll("u", "µ").replace(/ohms?$/i, "Ω");
+    const match = input.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([a-zµΩ]{0,2})$/i);
+    if (!match) return null;
+    const suffix = match[2];
+    const written = suffix.slice(-1).toUpperCase() === unit ? suffix.slice(0, -1) : suffix;
+    const prefix = suffix ? written.replace("K", "k") : defaultPrefix;
+    const value = Number(match[1]) * prefixes[prefix];
+    return Number.isFinite(value) ? value : null;
+  }
+
+  function quantityField(host, id, label, unit, write) {
+    const field = byId("quantityTemplate").content.firstElementChild.cloneNode(true);
+    const caption = field.querySelector("label"), input = field.querySelector("input"), select = field.querySelector("select");
+    const [minimum, maximum] = fixedChoices[unit];
+    const choices = prefixOrder.slice(prefixOrder.indexOf(minimum), prefixOrder.indexOf(maximum) + 1);
+    let prefix, value, displayed, activeChoice;
+    input.id = id; caption.htmlFor = id; caption.textContent = label;
+    select.setAttribute("aria-label", `${label} unit`);
+    host.append(field);
+
+    const commit = () => {
+      if (input.readOnly) return;
+      drafts.delete(input);
+      if (input.value === displayed && Number.isFinite(value)) { memory?.schedule(); return; }
+      write(parseQuantity(input.value, unit, prefix));
+      refresh();
+    };
+    input.addEventListener("input", () => drafts.add(input));
+    input.addEventListener("change", commit);
+    input.addEventListener("blur", () => { if (drafts.has(input)) commit(); });
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter") input.blur();
+      if (event.key === "Escape") {
+        input.value = displayed; drafts.delete(input); memory?.schedule();
+      }
+    });
+    select.addEventListener("change", () => {
+      const chosen = select.value;
+      const next = input.value === displayed && Number.isFinite(value)
+        ? (value / prefixes[prefix]) * prefixes[chosen] : parseQuantity(input.value, unit, chosen);
+      write(Number.isFinite(next) ? next : null);
+      refresh();
+    });
+    return {
+      input,
+      update(next, calculated = false) {
+        value = next;
+        const validValue = Number.isFinite(value);
+        const quantity = validValue ? scaled(value) : { amount: calculated ? "—" : input.value, prefix: prefix ?? "" };
+        prefix = quantity.prefix;
+        displayed = quantity.amount;
+        input.readOnly = calculated;
+        select.disabled = calculated;
+        input.setAttribute("aria-invalid", String(!validValue && !calculated));
+        if (input.value !== displayed) input.value = displayed;
+        const extended = choices.includes(prefix) ? "" : prefix;
+        if (activeChoice !== extended) {
+          select.replaceChildren(...prefixOrder.filter(key => choices.includes(key) || key === extended).map(key => new Option(key + unit, key)));
+          activeChoice = extended;
+        }
+        select.value = prefix;
+      }
+    };
+  }
+
+  const voltageField = quantityField(byId("voltageField"), "voltage", "Supply voltage", "V", value => { state.voltage = value; });
+  const currentField = quantityField(byId("currentField"), "targetCurrent", "LED current", "A", value => { state.current = value; });
+  const driveTolerance = byId("driveTolerance"), driveToleranceLabel = byId("driveToleranceLabel");
+  const ledList = byId("ledList"), resistorList = byId("resistorList");
+  let ledCards = [], resistorCards = [];
+
+  function trackNumber(input, write) {
+    const update = event => {
+      if (event.type === "input") drafts.add(input);
+      else drafts.delete(input);
+      write(Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : null);
+      refresh();
+    };
+    input.addEventListener("input", update);
+    input.addEventListener("change", update);
+    input.addEventListener("blur", event => { if (drafts.has(input)) update(event); });
+  }
+
+  function ledEditors() {
+    for (const input of ledList.querySelectorAll("input")) drafts.delete(input);
+    ledList.replaceChildren();
+    ledCards = state.leds.map((led, index) => {
+      const card = byId("ledTemplate").content.firstElementChild.cloneNode(true);
+      card.dataset.ledEditor = led.id;
+      card.querySelector("h3").textContent = `D${led.id}`;
+      const remove = card.querySelector("[data-remove]"), device = card.querySelector("[data-device]");
+      remove.disabled = state.leds.length === 1;
+      remove.setAttribute("aria-label", `Remove LED D${led.id}`);
+      remove.addEventListener("click", () => {
+        state.leds.splice(index, 1);
+        ledEditors(); refresh();
+        (ledCards[Math.min(index, ledCards.length - 1)]?.querySelector("select") || byId("addLed")).focus();
+      });
+      device.replaceChildren(...Object.entries(presets).map(([key, preset]) => new Option(preset.label, key)));
+      device.value = led.device;
+      const modelFields = [...card.querySelectorAll("[data-led-field]")];
+      device.addEventListener("change", () => {
+        led.device = device.value;
+        const preset = presets[led.device];
+        led.low = preset.low; led.high = preset.high;
+        for (const input of modelFields) input.value = led[input.dataset.ledField];
+        refresh();
+      });
+      for (const input of modelFields) {
+        const name = input.dataset.ledField;
+        input.value = led[name];
+        trackNumber(input, value => { led[name] = value; });
+      }
+      ledList.append(card);
+      return card;
+    });
+  }
+
+  function resistorEditors() {
+    for (const input of resistorList.querySelectorAll("input")) drafts.delete(input);
+    resistorList.replaceChildren();
+    resistorCards = state.resistors.map((part, index) => {
+      const card = byId("resistorTemplate").content.firstElementChild.cloneNode(true);
+      card.dataset.resistorEditor = part.id;
+      const name = `R${part.id}`;
+      card.querySelector("h3").textContent = name;
+      const remove = card.querySelector("[data-remove]"), tolerance = card.querySelector("[data-tolerance]");
+      remove.disabled = state.resistors.length === 1;
+      remove.setAttribute("aria-label", `Remove resistor ${name}`);
+      remove.addEventListener("click", () => {
+        state.resistors.splice(index, 1);
+        resistorEditors(); refresh();
+        byId("addResistor").focus();
+      });
+      tolerance.value = part.tolerance;
+      trackNumber(tolerance, value => { part.tolerance = value; });
+      const value = quantityField(card.querySelector("[data-resistance]"), `resistance-${part.id}`, `${name} resistance`, "Ω", next => { part.value = next; });
+      resistorList.append(card);
+      return { card, value };
+    });
+  }
+
+  trackNumber(driveTolerance, value => { state.tolerance = value; });
+  byId("addLed").addEventListener("click", () => {
+    state.leds.push(create(nextLed++));
+    ledEditors(); refresh(); ledCards.at(-1).querySelector("select").focus();
+  });
+  byId("addResistor").addEventListener("click", () => {
+    state.resistors.push({ id: nextResistor++, value: 150, tolerance: 1 });
+    resistorEditors(); refresh();
+    const field = resistorCards.at(-1).value.input;
+    (field.readOnly ? resistorCards.at(-1).card.querySelector("[data-tolerance]") : field).focus();
+  });
+  for (const button of document.querySelectorAll("[data-mode]")) button.addEventListener("click", () => {
+    if (state.mode === button.dataset.mode) return;
+    if (!result.error) {
+      state.voltage = result.voltage;
+      state.current = result.current;
+      if (state.mode === "resistance") state.resistors.forEach((part, index) => { part.value = result.values[index]; });
+    }
+    state.mode = button.dataset.mode;
+    refresh();
+  });
+
+  function refresh() {
+    result = solve(state);
+    const status = byId("calculationStatus"), solving = state.mode;
+    status.hidden = !result.error;
+    status.textContent = result.error || "";
+    for (const button of document.querySelectorAll("[data-mode]")) button.setAttribute("aria-pressed", String(button.dataset.mode === solving));
+    voltageField.update(solving === "voltage" ? result.voltage : state.voltage, solving === "voltage");
+    currentField.update(solving === "current" ? result.current : state.current, solving === "current");
+    driveToleranceLabel.textContent = solving === "voltage" ? "Current tolerance (%)" : "Supply tolerance (%)";
+    byId("resistanceHelp").hidden = solving !== "resistance";
+    for (const [index, card] of ledCards.entries()) {
+      const drop = result.ledDrops?.[index];
+      card.querySelector("[data-reading]").textContent = `Forward drop ${format(drop, "V")} · Power ${format(drop * result.current, "W")}`;
+    }
+    for (const [index, { card, value }] of resistorCards.entries()) {
+      value.update(solving === "resistance" ? result.values?.[index] : state.resistors[index].value, solving === "resistance");
+      const drop = result.current * result.values?.[index];
+      card.querySelector("[data-reading]").textContent = `Voltage drop ${format(drop, "V")} · Dissipation ${format(drop * result.current, "W")}`;
+    }
+    for (const id of ["ltspiceDownload", "markdownDownload"]) byId(id).disabled = Boolean(result.error);
+    drawCircuit();
+    renderCharacteristics();
+    memory?.schedule();
+  }
+
+  const colors = { net: "#54d2ff", known: "#6ee7ac", calculated: "#ff8e8e", missing: "#ffcf73", muted: "#a8bece" };
+  const lead = 20;
+  const quantities = [
+    ["voltage", "Supply voltage", "V", "#75d5ff", "#12354b"],
+    ["current", "LED current", "A", "#81e6b8", "#143d35"],
+    ["resistance", "Limiting resistance", "Ω", "#ffd083", "#44331c"],
+    ["power", "Total power", "W", "#d0acff", "#2c2348"]
+  ];
+
+  function svg(host, name, attrs, content) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (content !== undefined) node.textContent = content;
+    host.append(node);
+    return node;
+  }
+
+  function line(host, x1, y1, x2, y2, stroke = colors.net) {
+    svg(host, "line", { x1, y1, x2, y2, stroke });
+  }
+
+  function text(host, x, y, content, size, fill, attrs = {}) {
+    return svg(host, "text", { x, y, fill, "font-size": size, "font-family": "Consolas, monospace", ...attrs }, content);
+  }
+
+  function fit(node, width) {
+    const length = node.getComputedTextLength();
+    if (length > width) node.setAttribute("font-size", +node.getAttribute("font-size") * width / length);
+  }
+
+  function panel(host, x, y, width, height, fill = "#142535") {
+    svg(host, "rect", { x, y, width, height, rx: 8, fill, stroke: "#39586f", "stroke-width": 1 });
+  }
+
+  function valueColor(value, key) {
+    if (!Number.isFinite(value)) return colors.missing;
+    return state.mode === key ? colors.calculated : colors.known;
+  }
+
+  function visibleValue(key) {
+    return result[key] ?? (state.mode === key ? undefined : state[key]);
+  }
+
+  function drawSupply(host, x, y, top, bottom, narrow) {
+    const radius = narrow ? 17 : 28, voltage = visibleValue("voltage"), fill = valueColor(voltage, "voltage");
+    line(host, x, top, x, y - radius - lead, state.mode === "voltage" ? colors.calculated : colors.net);
+    line(host, x, y - radius - lead, x, y - radius, fill);
+    line(host, x, y + radius, x, y + radius + lead, fill);
+    line(host, x, y + radius + lead, x, bottom);
+    svg(host, "circle", { cx: x, cy: y, r: radius, fill: "#13202c", stroke: fill });
+    text(host, x, y - 3, "+", 15, fill, { "text-anchor": "middle" });
+    text(host, x, y + 12, "−", 15, fill, { "text-anchor": "middle" });
+    const left = x + radius + 9, width = narrow ? 111 : 153;
+    panel(host, left, y - 36, width, 72);
+    text(host, left + 9, y - 12, "VDC", 15, fill);
+    fit(text(host, left + 9, y + 19, format(voltage, "V"), narrow ? 21 : 24, fill, { "data-supply-value": "" }), width - 18);
+  }
+
+  function drawCurrent(host, x, y, radius) {
+    const current = visibleValue("current"), fill = valueColor(current, "current");
+    const group = svg(host, "g", { "data-current-indicator": "", "aria-label": `LED current ${format(current, "A")}. Clockwise is positive.` });
+    if (result.current > 0) {
+      const gap = 10, arcTop = y - Math.sqrt(radius ** 2 - gap ** 2);
+      const defs = svg(group, "defs", {});
+      const marker = svg(defs, "marker", { id: "ledArrow", orient: "auto", markerUnits: "userSpaceOnUse", markerWidth: 14,
+        markerHeight: 14, refX: 12, refY: 7, viewBox: "0 0 14 14" });
+      svg(marker, "path", { d: "M2 2L12 7L2 12", fill: "none", stroke: fill, "stroke-width": 2.5, "stroke-linejoin": "round" });
+      svg(group, "path", { d: `M${x + gap} ${arcTop}A${radius} ${radius} 0 1 1 ${x - gap} ${arcTop}`, fill: "none", stroke: fill, "marker-end": "url(#ledArrow)" });
+    } else svg(group, "circle", { cx: x, cy: y, r: radius, fill: "none", stroke: "#39586f" });
+    fit(text(group, x, y, format(current, "A"), 23, fill, { "text-anchor": "middle", "dominant-baseline": "central", "font-weight": 700 }), 2 * radius - 14);
+  }
+
+  function drawComponent(host, { id, caption, voltage, power, fill, diode }, x, width, top, rowHeight, narrow, topColor) {
+    const y = top + rowHeight / 2, half = diode ? 10 : narrow ? 19 : 26;
+    const group = svg(host, "g", { [diode ? "data-led" : "data-resistor"]: id });
+    line(group, x, top, x, y - half - lead, topColor);
+    line(group, x, y - half - lead, x, y - half, fill);
+    if (diode) {
+      svg(group, "path", { d: `M${x - 11} ${y - 10}h22L${x} ${y + 10}Z`, fill: "#13202c", stroke: fill });
+      line(group, x - 11, y + 10, x + 11, y + 10, fill);
+      svg(group, "path", { d: `M${x - 14} ${y - 3}l-12 -12m0 6v-6h6M${x - 14} ${y + 8}l-12 -12m0 6v-6h6`,
+        fill: "none", stroke: fill, "stroke-width": 1.7 });
+    } else {
+      const bodyWidth = narrow ? 14 : 20;
+      svg(group, "rect", { x: x - bodyWidth / 2, y: y - half, width: bodyWidth, height: 2 * half, rx: 2, fill: "#13202c", stroke: fill });
+    }
+    line(group, x, y + half, x, y + half + lead, fill);
+    line(group, x, y + half + lead, x, top + rowHeight);
+    const left = x + 24, cardWidth = width - left - 16;
+    panel(group, left, y - 41, cardWidth, 82);
+    fit(text(group, left + 10, y - 18, caption, 18, fill, { "font-weight": 700 }), cardWidth - 20);
+    fit(text(group, left + 10, y + 6, `${diode ? "Vf" : "Drop"} ${format(voltage, "V")}`, 17, colors.calculated,
+      { "data-component-drop": "" }), cardWidth - 20);
+    fit(text(group, left + 10, y + 29, `Power ${format(power, "W")}`, 16, colors.muted), cardWidth - 20);
+  }
+
+  function drawCircuit() {
+    const narrow = compact.matches, width = narrow ? 548 : 940;
+    const xLeft = narrow ? 40 : 80, xRight = narrow ? 330 : 604, top = narrow ? 106 : 126, row = narrow ? 98 : 112;
+    const components = state.resistors.map((part, index) => {
+      const resistance = result.values?.[index] ?? (state.mode === "resistance" ? undefined : part.value);
+      const voltage = result.current * result.values?.[index];
+      return { id: part.id, caption: `R${part.id} · ${format(resistance, "Ω")}`, voltage,
+        power: voltage * result.current, fill: valueColor(resistance, "resistance") };
+    }).concat(state.leds.map((led, index) => {
+      const voltage = result.ledDrops?.[index];
+      return { id: led.id, caption: `D${led.id} · ${presets[led.device].label}`, voltage,
+        power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true };
+    }));
+    const loopHeight = Math.max(2 * row, components.length * row), bottom = top + loopHeight;
+    const tilesTop = bottom + 40, tileHeight = narrow ? 76 : 82, footer = tilesTop + tileHeight * 2 + 16;
+    const height = footer + 44, title = "LED Current";
+    schematic.replaceChildren();
+    schematic.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    schematic.setAttribute("width", width);
+    schematic.setAttribute("height", height);
+    schematic.setAttribute("aria-label", `${title}. Supply ${format(visibleValue("voltage"), "V")}. Current ${format(visibleValue("current"), "A")}.`);
+    svg(schematic, "rect", { x: 1, y: 1, width: width - 2, height: height - 2, rx: 12, fill: "#101823", stroke: "#39586f" });
+    svg(schematic, "image", { x: 16, y: 13, width: 112, height: 36, href: logo || "../logo.png", "data-circuit-logo": "" });
+    const stamp = build ? svg(schematic, "a", { href: `https://github.com/miniPCB/minipcb.github.io/commit/${build.commit}`,
+      target: "_blank", rel: "noopener noreferrer", "data-build-commit": build.commit, "data-built-at": build.builtAt }) : schematic;
+    text(stamp, 16, 64, build ? `${build.builtAt.slice(0, 19).replace("T", " ")} UTC · ${build.commit.slice(0, 7)}` : "Unpublished source", 11, colors.muted,
+      { "data-circuit-build-label": "" });
+    text(schematic, width / 2, top - 16, title, narrow ? 23 : 34, "#eaf6ff", { "text-anchor": "middle", "font-weight": 600 });
+
+    const circuit = svg(schematic, "g", { "stroke-width": narrow ? 2.5 : 3, "stroke-linecap": "round" });
+    const topColor = state.mode === "voltage" ? colors.calculated : colors.net, center = (top + bottom) / 2;
+    line(circuit, xLeft, top, xRight, top, topColor); line(circuit, xLeft, bottom, xRight, bottom);
+    drawSupply(circuit, xLeft, center, top, bottom, narrow);
+    drawCurrent(circuit, narrow ? 233 : 421, center, narrow ? 49 : 84);
+    components.forEach((component, index) => drawComponent(circuit, component, xRight, width, top + index * row, row, narrow,
+      index ? colors.net : topColor));
+    svg(circuit, "circle", { cx: xLeft, cy: bottom, r: narrow ? 4 : 5, fill: colors.net });
+    line(circuit, xLeft, bottom, xLeft, bottom + lead);
+    for (const [index, size] of [18, 11, 4].entries()) line(circuit, xLeft - size, bottom + lead + index * 7, xLeft + size, bottom + lead + index * 7);
+
+    const tileWidth = (width - 42) / 2;
+    for (const [index, [key, label, unit, accent, background]] of quantities.entries()) {
+      const x = 16 + (index % 2) * (tileWidth + 10), y = tilesTop + Math.floor(index / 2) * (tileHeight + 7);
+      const tile = svg(schematic, "g", { "data-operating-point": key });
+      svg(tile, "rect", { x, y, width: tileWidth, height: tileHeight, rx: 8, fill: background });
+      svg(tile, "rect", { x, y: y + 9, width: 4, height: tileHeight - 18, rx: 2, fill: accent });
+      text(tile, x + 12, y + 19, label, narrow ? 15 : 17, accent);
+      fit(text(tile, x + tileWidth - 12, y + 46, format(visibleValue(key), unit), narrow ? 29 : 32, accent,
+        { "data-operating-value": key, "text-anchor": "end", "font-weight": 700 }), tileWidth - 24);
+      fit(text(tile, x + tileWidth - 12, y + tileHeight - 10, formatRange(result.ranges?.[key], unit), narrow ? 16 : 18, accent,
+        { "data-operating-range": key, "text-anchor": "end" }), tileWidth - 24);
+    }
+    for (const [x, label, fill, background, size] of [[16, "Known", colors.known, "#173b31", 83], [107, "Calculated", colors.calculated, "#462b32", 110]]) {
+      svg(schematic, "rect", { x, y: footer, width: size, height: 28, rx: 8, fill: background });
+      text(schematic, x + 10, footer + 19, label, 14, fill);
+    }
+  }
+
+  function formatRange(range, unit) {
+    if (!range?.every(Number.isFinite)) return "—";
+    return `${format(range[0], unit)} to ${format(range[1], unit)}`;
+  }
+
+  function characteristicRows() {
+    const rows = quantities.map(([key, label, unit]) => [label, format(visibleValue(key), unit), key]);
+    for (const [key, label, unit] of quantities) rows.push([`${label} range`, formatRange(result.ranges?.[key], unit), `${key}Range`]);
+    const drop = result.ledDrops?.reduce((sum, value) => sum + value, 0);
+    rows.push(["LED string drop", format(drop, "V"), "ledDrop"], ["Resistor voltage drop", format(result.current * result.resistance, "V"), "resistorDrop"],
+      ["LED power", format(drop * result.current, "W"), "ledPower"],
+      ["Resistor power", format(result.current * (result.current * result.resistance), "W"), "resistorPower"]);
+    return rows;
+  }
+
+  function partMeasurements() {
+    const resistors = state.resistors.map((part, index) => {
+      const voltage = result.current * result.values?.[index];
+      return [`R${part.id}`, [["Resistance", format(result.values?.[index], "Ω")], ["Tolerance", `±${part.tolerance ?? "—"}%`],
+        ["Voltage drop", format(voltage, "V")], ["Power", format(voltage * result.current, "W")]]];
+    });
+    const leds = state.leds.map((led, index) => {
+      const voltage = result.ledDrops?.[index];
+      return [`D${led.id} · ${presets[led.device].label}`, [["Vf at 5 mA", format(led.low, "V")], ["Vf at 20 mA", format(led.high, "V")],
+        ["Vf variation", `±${format(led.spread, "V")}`], ["Voltage drop", format(voltage, "V")], ["Power", format(voltage * result.current, "W")]]];
+    });
+    return [...resistors, ...leds];
+  }
+
+  function fillTable(body, rows) {
+    body.replaceChildren();
+    for (const [label, value, key] of rows) {
+      const row = body.insertRow(), heading = document.createElement("th");
+      heading.scope = "row"; heading.textContent = label; row.append(heading);
+      const cell = row.insertCell(); cell.textContent = value;
+      if (key) cell.dataset.field = key;
+    }
+  }
+
+  function renderCharacteristics() {
+    fillTable(byId("characteristicsTable").tBodies[0], characteristicRows());
+    const report = byId("partCharacteristics");
+    const existing = new Map([...report.children].map(details => [details.dataset.partReport, details]));
+    for (const [name, rows] of partMeasurements()) {
+      let details = existing.get(name);
+      existing.delete(name);
+      if (!details) {
+        details = document.createElement("details");
+        details.dataset.partReport = name;
+        const summary = document.createElement("summary"), table = document.createElement("table");
+        summary.textContent = name;
+        table.setAttribute("aria-label", `${name} measurements`);
+        table.createTBody(); details.append(summary, table); report.append(details);
+      }
+      fillTable(details.lastElementChild.tBodies[0], rows);
+    }
+    for (const details of existing.values()) details.remove();
+  }
+
+  const memoryPanel = byId("calculatorMemory"), drawer = byId("characteristicsDrawer"), tab = byId("characteristicsToggle");
+  function closeOverlappingDrawers() {
+    return memoryPanel.offsetWidth + drawer.offsetWidth + 96 > document.documentElement.clientWidth;
+  }
+
+  function openCharacteristics(open, focus = false) {
+    if (open && closeOverlappingDrawers()) memoryPanel.open = false;
+    drawer.classList.toggle("is-open", open);
+    drawer.inert = !open;
+    drawer.setAttribute("aria-hidden", String(!open));
+    tab.setAttribute("aria-expanded", String(open));
+    if (focus) tab.focus({ preventScroll: true });
+  }
+
+  tab.addEventListener("click", () => openCharacteristics(drawer.inert));
+  byId("characteristicsClose").addEventListener("click", () => openCharacteristics(false, true));
+  memoryPanel.addEventListener("toggle", () => { if (memoryPanel.open && closeOverlappingDrawers()) openCharacteristics(false); });
+  const adjustDrawers = () => {
+    document.documentElement.style.setProperty("--nav-height", `${byId("toolNav").offsetHeight}px`);
+    if (memoryPanel.open && closeOverlappingDrawers()) openCharacteristics(false);
+  };
+  new ResizeObserver(adjustDrawers).observe(byId("toolNav"));
+  memoryPanel.addEventListener("memoryresize", adjustDrawers);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.defaultPrevented && !drawer.inert && !memoryPanel.open && byId("memoryMenu").hidden) {
+      event.preventDefault(); openCharacteristics(false, true);
+    }
+  });
+  byId("copyCharacteristics").addEventListener("click", async () => {
+    const rows = [["Characteristic", "Value"], ...characteristicRows(), ...partMeasurements().flatMap(([name, measurements]) => [[name, ""], ...measurements])];
+    const content = rows.map(([label, value]) => `${label}\t${value}`).join("\n"), fallback = byId("copyFallback");
+    try {
+      await navigator.clipboard.writeText(content);
+      fallback.hidden = true;
+      byId("copyStatus").textContent = "Circuit characteristics copied.";
+    } catch (_) {
+      fallback.value = content; fallback.hidden = false; fallback.select(); fallback.focus();
+      byId("copyStatus").textContent = "Copy the selected measurements to your clipboard.";
+    }
+  });
+
+  function spiceNetlist() {
+    const lines = ["* miniPCB LED Current - nominal forward model", `V1 SUPPLY 0 DC ${result.voltage}`];
+    let from = "SUPPLY";
+    for (const [index, part] of state.resistors.entries()) {
+      const to = `N${index + 1}`;
+      lines.push(`R${part.id} ${from} ${to} ${result.values[index]}`);
+      from = to;
+    }
+    // The large parallel resistors give the off-state behavioral sources a DC path.
+    for (const [index, led] of state.leds.entries()) {
+      const to = index === state.leds.length - 1 ? "0" : `D${led.id}_K`;
+      const { low, knee, lowerSlope, upperSlope } = curve(led), voltage = `V(${from},${to})`;
+      lines.push(`BD${led.id} ${from} ${to} I=if(${voltage}>${low},${lowCurrent}+(${voltage}-${low})/${upperSlope},max(0,(${voltage}-${knee})/${lowerSlope}))`);
+      lines.push(`RLEAK${led.id} ${from} ${to} 1e12`);
+      from = to;
+    }
+    return [...lines, ".op", `.meas op LED_current_A PARAM I(R${state.resistors[0].id})`, ".end", ""].join("\n");
+  }
+
+  const modeName = { current: "Find Current", voltage: "Find Voltage", resistance: "Find Resistance" };
+  function markdownReport() {
+    const table = rows => [["Measurement", "Value"], ["---", "---"], ...rows]
+      .map(([label, value]) => `| ${label} | ${value} |`).join("\n");
+    const stamp = build ? `Calculator build ${build.builtAt} · [${build.commit}](https://github.com/miniPCB/minipcb.github.io/commit/${build.commit})`
+      : "Calculator build unpublished";
+    return ["# LED Current", stamp, `Solve mode · ${modeName[state.mode]}`, "## Circuit characteristics", table(characteristicRows()),
+      "## Component measurements", ...partMeasurements().flatMap(([name, rows]) => [`### ${name}`, table(rows)]),
+      "## Model", "Each LED uses its two forward-voltage points. The range includes resistor and drive tolerances and the entered forward-voltage variation.",
+      "## LTspice netlist", `\`\`\`spice\n${spiceNetlist()}\`\`\``, ""].join("\n\n");
+  }
+
+  function download(content, filename, type) {
+    const url = URL.createObjectURL(new Blob([content], { type })), link = document.createElement("a");
+    link.href = url; link.download = filename; link.hidden = true;
+    document.body.append(link);
+    try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
+  }
+
+  byId("ltspiceDownload").addEventListener("click", () => {
+    if (!result.error) download(spiceNetlist(), "LED-Current.cir", "text/plain;charset=utf-8");
+  });
+  byId("markdownDownload").addEventListener("click", () => {
+    if (!result.error) download(markdownReport(), "LED-Current.md", "text/markdown;charset=utf-8");
+  });
+  const logoReady = fetch("../logo.png").then(response => {
+    if (!response.ok) return null;
+    return response.blob();
+  }).then(blob => blob && new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob);
+  })).then(data => { logo = data; drawCircuit(); }).catch(() => {});
+
+  byId("downloadCircuit").addEventListener("click", async () => {
+    const status = byId("exportStatus"), copy = schematic.cloneNode(true);
+    status.hidden = true;
+    await logoReady;
+    if (!logo) {
+      status.textContent = "The miniPCB logo could not be embedded in the circuit image.";
+      status.hidden = false;
+      return;
+    }
+    copy.removeAttribute("id");
+    copy.querySelector("[data-circuit-logo]").setAttribute("href", logo);
+    download(new XMLSerializer().serializeToString(copy), "LED-Current.svg", "image/svg+xml;charset=utf-8");
+  });
+
+  function describe(snapshot) {
+    const fields = [{ id: "mode", label: "Solve mode", value: modeName[snapshot.mode] },
+      { id: "tolerance", label: "Drive tolerance", value: `±${snapshot.tolerance}%` }];
+    if (snapshot.mode !== "voltage") fields.push({ id: "voltage", label: "Supply voltage", value: format(snapshot.voltage, "V") });
+    if (snapshot.mode !== "current") fields.push({ id: "current", label: "Target LED current", value: format(snapshot.current, "A") });
+    const parts = snapshot.resistors.map(part => {
+      const resistance = format(part.value, "Ω"), tolerance = `±${part.tolerance}%`;
+      return { name: `R${part.id}`, summary: `${resistance}, ${tolerance}`,
+        values: { resistance: { label: "resistance", value: resistance }, tolerance: { label: "tolerance", value: tolerance } } };
+    });
+    for (const led of snapshot.leds) {
+      const device = presets[led.device].label, low = format(led.low, "V"), high = format(led.high, "V"), spread = `±${format(led.spread, "V")}`;
+      parts.push({ name: `D${led.id}`, summary: `${device}, ${low} at 5 mA, ${high} at 20 mA, ${spread}`,
+        values: { device: { label: "device", value: device }, low: { label: "Vf at 5 mA", value: low },
+          high: { label: "Vf at 20 mA", value: high }, variation: { label: "Vf variation", value: spread } } });
+    }
+    return { fields, parts };
+  }
+
+  function restore(snapshot) {
+    const unique = entries => entries.every(entry => Number.isSafeInteger(entry?.id) && entry.id > 0)
+      && new Set(entries.map(entry => entry.id)).size === entries.length;
+    if (snapshot?.version !== 1 || !Object.hasOwn(modeName, snapshot.mode)
+      || !Array.isArray(snapshot.leds) || !snapshot.leds.length || !unique(snapshot.leds)
+      || !Array.isArray(snapshot.resistors) || !snapshot.resistors.length || !unique(snapshot.resistors) || solve(snapshot).error) {
+      throw new Error("The saved LED circuit is invalid.");
+    }
+    state = snapshot;
+    drafts.clear();
+    nextLed = Math.max(nextLed, ...state.leds.map(led => led.id + 1));
+    nextResistor = Math.max(nextResistor, ...state.resistors.map(part => part.id + 1));
+    driveTolerance.value = state.tolerance;
+    ledEditors(); resistorEditors(); refresh();
+  }
+
+  ledEditors(); resistorEditors(); refresh();
+  memory = createLedMemory({
+    storageKey: "minipcb-led-current-memory-v1", defaultTitle: "LED Current", circuitTitle: () => "", describe, restore,
+    capture: () => result.error || drafts.size ? null : { title: "LED Current",
+      summary: `${format(result.voltage, "V")} · ${format(result.current, "A")} · ${format(result.resistance, "Ω")}`, state }
+  });
+  compact.addEventListener("change", drawCircuit);
+  fetch("build.json", { cache: "no-cache" }).then(response => response.ok ? response.json() : null).then(metadata => {
+    if (metadata && /^[a-f0-9]{40}$/i.test(metadata.commit) && typeof metadata.builtAt === "string" && Number.isFinite(Date.parse(metadata.builtAt))) {
+      build = { commit: metadata.commit.toLowerCase(), builtAt: new Date(metadata.builtAt).toISOString() };
+      drawCircuit();
+    }
+  }).catch(() => {});
+})();

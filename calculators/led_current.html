@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Find the supply voltage, LED current, or limiting resistance for a series LED string with editable forward-voltage curves.">
+  <title>LED Current Calculator | miniPCB</title>
+  <link rel="icon" href="../favicon.png" type="image/png">
+  <link rel="stylesheet" href="led_current.css">
+  <script src="../js/led-current.js" defer></script>
+</head>
+<body>
+  <nav id="toolNav" class="tool-nav" aria-label="Tool navigation">
+    <a href="../tools.html">Tools</a><span aria-hidden="true">/</span><span aria-current="page">LED Current</span>
+    <div class="exports">
+      <button id="ltspiceDownload" type="button" aria-label="Download LTspice netlist">LTspice ↓</button>
+      <button id="markdownDownload" type="button" aria-label="Download Markdown report">Markdown ↓</button>
+      <button id="downloadCircuit" type="button" aria-label="Download circuit SVG">SVG ↓</button>
+    </div>
+  </nav>
+
+  <main id="calculatorWorkspace" class="workspace">
+    <nav class="mode-picker" aria-label="Solve for">
+      <button class="mode-choice" type="button" data-mode="current" aria-pressed="true" aria-controls="schematic"><strong>Find Current</strong><span>Given V, R</span></button>
+      <button class="mode-choice" type="button" data-mode="voltage" aria-pressed="false" aria-controls="schematic"><strong>Find Voltage</strong><span>Given I, R</span></button>
+      <button class="mode-choice" type="button" data-mode="resistance" aria-pressed="false" aria-controls="schematic"><strong>Find Resistance</strong><span>Given V, I</span></button>
+    </nav>
+
+    <section class="diagram" aria-label="LED circuit workspace">
+      <div class="schematic-viewport">
+        <svg id="schematic" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Series LED circuit"></svg>
+      </div>
+      <p id="calculationStatus" class="notice" role="status" hidden></p>
+      <p id="exportStatus" class="notice" role="status" hidden></p>
+      <div class="drive-settings">
+        <div id="voltageField"></div>
+        <div id="currentField"></div>
+        <label class="field"><span id="driveToleranceLabel">Supply tolerance (%)</span><input id="driveTolerance" type="number" min="0" max="99.9999" step="any" value="0"></label>
+      </div>
+
+      <section class="component-settings" aria-labelledby="ledHeading">
+        <div class="section-bar"><h2 id="ledHeading">Series LEDs</h2><button id="addLed" type="button">＋ Add LED</button></div>
+        <div id="ledList" class="component-list"></div>
+        <details class="model-details">
+          <summary>Forward-voltage model</summary>
+          <p>Each LED uses a piecewise-linear forward curve fitted to its voltages at 5 mA and 20 mA. Color presets are starting points. Enter the values from your LED’s datasheet and use the variation field to shift its curve for the calculated bounds.</p>
+          <p>Below the modeled turn-on voltage, the string is off. For operation outside the reference currents, the calculator extrapolates the curve. Check the device’s current and temperature ratings for your design.</p>
+        </details>
+      </section>
+
+      <section class="component-settings" aria-labelledby="resistorHeading">
+        <div class="section-bar"><h2 id="resistorHeading">Series resistors</h2><button id="addResistor" type="button">＋ Add resistor</button></div>
+        <p id="resistanceHelp" class="hint" hidden>Find Resistance scales the existing resistor values proportionally.</p>
+        <div id="resistorList" class="component-list"></div>
+      </section>
+    </section>
+    <details id="calculatorMemory" class="calculator-memory" hidden>
+      <summary class="edge-tab" aria-controls="memoryBody" aria-haspopup="menu" title="Memory actions: right-click, Shift+F10 or long press">
+        <svg class="memory-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        <span>Memory</span><span id="memoryCount">0</span>
+      </summary>
+      <div id="memoryBody" class="memory-body" role="region" aria-labelledby="memoryHeading">
+        <header class="drawer-header"><h2 id="memoryHeading">Memory</h2><button id="memoryClose" class="close" type="button" aria-label="Close calculation memory">×</button></header>
+        <p id="memoryStatus" class="memory-status" role="status"></p>
+        <ol id="memoryList" class="memory-list" aria-label="Saved calculations"></ol>
+      </div>
+      <div id="memoryResize" role="separator" tabindex="0" aria-label="Memory pane width" aria-orientation="vertical" aria-controls="calculatorMemory" aria-valuemin="220" aria-valuemax="520" aria-valuenow="300"></div>
+    </details>
+  </main>
+
+  <button id="characteristicsToggle" class="edge-tab characteristics-tab" type="button" aria-expanded="false" aria-controls="characteristicsDrawer">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+    <span>Circuit characteristics</span>
+  </button>
+  <aside id="characteristicsDrawer" class="characteristics-drawer" aria-labelledby="characteristicsHeading" aria-hidden="true" inert>
+    <header class="drawer-header">
+      <h2 id="characteristicsHeading">Circuit characteristics</h2>
+      <button id="copyCharacteristics" type="button" aria-label="Copy characteristics for Excel">Copy</button>
+      <button id="characteristicsClose" class="close" type="button" aria-label="Close circuit characteristics">×</button>
+    </header>
+    <div class="characteristics-scroll" tabindex="0" role="region" aria-label="Circuit measurements">
+      <p id="copyStatus" class="sr-only" role="status"></p>
+      <textarea id="copyFallback" aria-label="Circuit characteristics to copy" rows="6" readonly hidden></textarea>
+      <table id="characteristicsTable" aria-label="Circuit totals and ranges"><tbody></tbody></table>
+      <div id="partCharacteristics"></div>
+    </div>
+  </aside>
+
+  <div id="memoryMenu" class="memory-menu" role="menu" aria-label="Memory actions" hidden>
+    <p id="memoryMenuInfo" hidden></p>
+    <button type="button" role="menuitem" data-memory-action="restore">Restore calculation</button>
+    <button type="button" role="menuitem" data-memory-action="rename">Rename</button>
+    <button id="memorySave" type="button" role="menuitem" data-memory-action="save">Save now</button>
+    <button id="memoryAuto" type="button" role="menuitemcheckbox" aria-checked="true" data-memory-action="auto">Autosave</button>
+    <button type="button" role="menuitem" data-memory-action="delete">Delete calculation</button>
+    <button id="memoryClear" type="button" role="menuitem" data-memory-action="clear">Clear memory</button>
+  </div>
+
+  <template id="quantityTemplate">
+    <div class="field"><label></label><div class="quantity"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false"><select></select></div></div>
+  </template>
+  <template id="ledTemplate">
+    <article class="component-card">
+      <header class="section-bar"><h3></h3><button type="button" data-remove>Remove</button></header>
+      <div class="led-fields">
+        <label class="field">Device<select data-device></select></label>
+        <label class="field">Vf at 5 mA (V)<input type="number" min="0" step="any" data-led-field="low"></label>
+        <label class="field">Vf at 20 mA (V)<input type="number" min="0" step="any" data-led-field="high"></label>
+        <label class="field">Vf variation (± V)<input type="number" min="0" step="any" data-led-field="spread"></label>
+      </div>
+      <output class="part-reading" data-reading></output>
+    </article>
+  </template>
+  <template id="resistorTemplate">
+    <article class="component-card">
+      <header class="section-bar"><h3></h3><button type="button" data-remove>Remove</button></header>
+      <div class="resistor-fields">
+        <div data-resistance></div>
+        <label class="field">Tolerance (%)<input type="number" min="0" max="99.9999" step="any" data-tolerance></label>
+      </div>
+      <output class="part-reading" data-reading></output>
+    </article>
+  </template>
+  <noscript><p>Enable JavaScript to edit and calculate this circuit.</p></noscript>
+</body>
+</html>
