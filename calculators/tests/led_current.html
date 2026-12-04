@@ -250,6 +250,66 @@
       && !exported.querySelector("foreignObject, [data-part-options], [data-construction-control]")
       && exported.querySelector("[data-resistor='1']").textContent.includes("±1%") && exported.documentElement.textContent.includes("97.5 Ω"),
       "the SVG includes the values and embedded miniPCB logo with the editing controls removed");
+
+    await win.ledCatalogReady;
+    const device = id => query(`#schematic [data-led-color="${id}"]`);
+    const colors = [...device(1).querySelectorAll("optgroup")];
+    check(colors.map(group => group.label).join(",") === "Red,Orange,Yellow,Green,Blue,White"
+      && colors.every(group => group.children.length >= 2) && device(1).options.length >= 17,
+      "the schematic dropdown offers generic and datasheet models for all six colors");
+    change(device(1), "vishay-vlmo1500-gs08");
+    openPart("D1");
+    check(vf("low").value === "1.8" && vf("high").value === "2" && query("[data-led-source] a").textContent.includes("VLMO1500-GS08"),
+      "the orange part loads its documented model and source");
+    await closePart();
+    change(device(1), "vishay-tlms1000-gs15");
+    openPart("D1");
+    check(query('[data-vf-current="low"]').textContent === "500 µA" && query('[data-vf-current="high"]').textContent === "2 mA"
+      && vf("low").value === "1.7" && query("[data-led-conditions]").textContent.includes("graphs are approximate"),
+      "the low-current part uses its own reference currents and identifies curve estimates");
+    await closePart();
+    change(device(1), "cree-xm-l3");
+    change(device(2), "cree-xp-g3");
+    openPart("D2");
+    check(query('[data-vf-current="low"]').textContent === "350 mA" && query('[data-vf-current="high"]').textContent === "1 A"
+      && vf("low").value === "2.7" && vf("high").value === "2.87"
+      && query("[data-led-conditions]").textContent.includes("85 °C (junction)")
+      && query("[data-forward-summary]").textContent.includes("outside the preset’s reference range"),
+      "the power LED editor shows the datasheet reference conditions and flags extrapolation");
+    await closePart();
+    change(get("resistance-1"), "2 Ω"); change(get("resistance-2"), "2 Ω");
+    mode("voltage"); change(target, "350 mA");
+    check(field("current") === "350 mA" && field("voltage") === "6.7907 V" && led(2).querySelector("[data-component-drop]").textContent === "Vf 2.7 V",
+      "Find Voltage combines lighting LEDs with different reference currents at their shared operating current");
+    mode("current");
+    check(field("current") === "350 mA", "Find Current inverts the mixed LED string model");
+    mode("resistance");
+    check(field("resistance") === "4 Ω", "Find Resistance recovers the mixed LED string’s series resistance");
+    get("markdownDownload").click();
+    const partReport = await downloaded.blob.text();
+    check(partReport.includes("XPGDWT-01-0000-00LDV") && partReport.includes("| Vf at 350 mA | 2.7 V |")
+      && partReport.includes("https://downloads.cree-led.com/files/ds/x/XLamp-XPG3.pdf")
+      && partReport.includes("I=if(V(D1_K,0)>2.7,0.35+"),
+      "Markdown and its LTspice model retain the chosen part, source, and current breakpoint");
+
+    openPart("D2");
+    change(vf("high"), "2.91");
+    await closePart();
+    await wait(1150);
+    const savedPart = JSON.parse(localStorage.getItem(key)).entries.find(entry =>
+      entry.state.leds[1]?.part?.id === "cree-xp-g3" && entry.state.leds[1].high === 2.91);
+    check(savedPart?.state.leds[1].part.points[1].currentMa === 1000, "Memory saves the selected part's reference data along with edited Vf");
+    change(device(2), "cree-xhp70-3-hd-12v");
+    openPart("D2");
+    check(vf("low").value === "11.2" && query('[data-vf-current="low"]').textContent === "1.05 A"
+      && query("[data-led-package]").textContent.includes("12 V pad wiring"), "the XHP70.3 preset identifies its wiring and ampere-scale model");
+    await closePart();
+    memory.querySelector("summary").click();
+    query(`[data-memory-restore="${savedPart.id}"]`).click(); await wait(60);
+    get("memoryClose").click();
+    openPart("D2");
+    check(device(2).value === "cree-xp-g3" && vf("high").value === "2.91", "Memory restores both the part selection and a custom forward-voltage point");
+    await closePart();
     document.body.dataset.status = "PASS";
   } catch (error) {
     messages.push(`FAIL ${error.stack || error}`);

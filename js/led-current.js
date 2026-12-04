@@ -393,52 +393,112 @@ const createLedMemory = (function (root) {
 (function () {
   "use strict";
 
-  const lowCurrent = 0.005, highCurrent = 0.02;
-  // Illustrative indicator LEDs. Enter part-specific values from its I–V curve.
+  const genericCurrents = [0.005, 0.02];
+  // Illustrative indicator models are also available without the parts catalog.
   const presets = {
     red: { label: "Red", low: 1.8, high: 2 },
+    orange: { label: "Orange", low: 1.8, high: 2.1 },
     yellow: { label: "Yellow", low: 1.9, high: 2.4 },
     green: { label: "Green", low: 2, high: 2.4 },
     blue: { label: "Blue", low: 2.9, high: 3.3 },
     white: { label: "White", low: 2.9, high: 3.2 }
   };
+  const catalog = new Map();
+
+  function validCatalogPart(part) {
+    if (!part || typeof part.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(part.id)
+      || !Object.hasOwn(presets, part.color) || !Array.isArray(part.points) || part.points.length !== 2
+      || ![part.label, part.manufacturer, part.partNumber, part.package, part.type].every(value => typeof value === "string" && value.trim())
+      || typeof part.source?.url !== "string" || !part.source.url.startsWith("https://") || !URL.canParse(part.source.url)
+      || !Number.isFinite(part.temperature?.celsius) || !["ambient", "junction", "solder point"].includes(part.temperature.reference)
+      || !Number.isFinite(part.maxDcCurrentMa)) return false;
+    const [low, high] = part.points;
+    return part.points.every(point => point && Number.isFinite(point.currentMa) && point.currentMa > 0
+      && Number.isFinite(point.volts) && point.volts > 0 && ["typical-table", "typical-curve"].includes(point.basis))
+      && high.currentMa > low.currentMa && part.maxDcCurrentMa >= high.currentMa && high.volts > low.volts;
+  }
+
+  async function loadLedCatalog() {
+    const root = new URL("../parts/LEDs/", document.baseURI);
+    const read = async name => {
+      const response = await fetch(new URL(name, root));
+      return response.ok ? response.json() : null;
+    };
+    const index = await read("index.json");
+    if (index?.schemaVersion !== 1 || !Array.isArray(index.files)) return;
+    const files = index.files.filter(name => typeof name === "string" && /^[a-z]+\.json$/.test(name)
+      && Object.hasOwn(presets, name.slice(0, -5)));
+    const groups = await Promise.allSettled(files.map(read));
+    for (const [index, group] of groups.entries()) {
+      if (group.status !== "fulfilled" || !Array.isArray(group.value)) continue;
+      const color = files[index].slice(0, -5);
+      for (const part of group.value) {
+        if (validCatalogPart(part) && part.color === color && !catalog.has(part.id)) catalog.set(part.id, part);
+      }
+    }
+  }
+
+  function referenceCurrents(led) {
+    return led.part ? led.part.points.map(point => point.currentMa / 1000) : genericCurrents;
+  }
+
+  function referenceLabels(led) {
+    return referenceCurrents(led).map(current => format(current, "A"));
+  }
+
+  function deviceName(led) {
+    return led.part ? `${led.part.manufacturer} ${led.part.partNumber}` : presets[led.device].label;
+  }
 
   function create(id) {
     return { id, device: "red", low: presets.red.low, high: presets.red.high, spread: 0 };
   }
 
   function valid(led) {
-    return led && Number.isSafeInteger(led.id) && led.id > 0 && Object.hasOwn(presets, led.device)
-      && Number.isFinite(led.low) && led.low > 0 && Number.isFinite(led.high) && led.high > led.low
-      && Number.isFinite(led.spread) && led.spread >= 0 && led.spread < led.low
-      && Number.isFinite((led.high - led.low) / (highCurrent - lowCurrent));
+    if (!led || !Number.isSafeInteger(led.id) || led.id < 1 || !Object.hasOwn(presets, led.device)
+      || (led.part !== undefined && (!validCatalogPart(led.part) || led.part.color !== led.device))
+      || !Number.isFinite(led.low) || led.low <= 0 || !Number.isFinite(led.high) || led.high <= led.low
+      || !Number.isFinite(led.spread) || led.spread < 0 || led.spread >= led.low) return false;
+    const [lowCurrent, highCurrent] = referenceCurrents(led);
+    return Number.isFinite((led.high - led.low) / (highCurrent - lowCurrent));
   }
 
   function curve(led, offset = 0) {
-    const low = led.low + offset * led.spread;
+    const [lowCurrent, highCurrent] = referenceCurrents(led);
+    const low = led.low + offset * led.spread, high = led.high + offset * led.spread;
     const upperSlope = (led.high - led.low) / (highCurrent - lowCurrent);
     const knee = Math.max(0, low - lowCurrent * upperSlope);
-    return { low, knee, lowerSlope: knee > 0 ? upperSlope : low / lowCurrent, upperSlope };
+    return { low, high, lowCurrent, highCurrent, knee, lowerSlope: knee > 0 ? upperSlope : low / lowCurrent, upperSlope };
   }
 
-  function dropAt({ low, knee, lowerSlope, upperSlope }, current) {
-    return current <= lowCurrent ? knee + current * lowerSlope : low + (current - lowCurrent) * upperSlope;
+  function dropAt({ low, high, lowCurrent, highCurrent, knee, lowerSlope, upperSlope }, current) {
+    if (current === lowCurrent) return low;
+    if (current === highCurrent) return high;
+    return current < lowCurrent ? knee + current * lowerSlope : low + (current - lowCurrent) * upperSlope;
   }
 
   function string(leds, offset = 0) {
     const curves = leds.map(led => curve(led, offset));
-    const sum = property => curves.reduce((total, diode) => total + diode[property], 0);
-    const knee = sum("knee"), low = sum("low"), lowerSlope = sum("lowerSlope"), upperSlope = sum("upperSlope");
-    const combined = { low, knee, lowerSlope, upperSlope };
+    const knee = curves.reduce((total, diode) => total + diode.knee, 0);
+    const drop = current => curves.reduce((total, diode) => total + dropAt(diode, current), 0);
+    const breakpoints = [...new Set(curves.map(diode => diode.lowCurrent))].sort((a, b) => a - b);
+    // Below or above each LED's first reference current, its model has a different slope.
+    // Keep the segment boundaries for the entire string so Find Current inverts the same model.
+    const segments = [0, ...breakpoints].map((start, index) => ({
+      start, end: breakpoints[index] ?? Infinity, volts: start ? drop(start) : knee,
+      slope: curves.reduce((total, diode) => total + (start < diode.lowCurrent ? diode.lowerSlope : diode.upperSlope), 0)
+    }));
     return {
       knee,
-      finite: [knee, low, lowerSlope, upperSlope].every(Number.isFinite),
-      voltageAt(current) { return current ? dropAt(combined, current) : 0; },
+      finite: segments.every(segment => Number.isFinite(segment.volts) && Number.isFinite(segment.slope)),
+      voltageAt(current) { return current ? drop(current) : 0; },
       currentAt(voltage, resistance) {
         if (voltage <= knee) return 0;
-        const crossover = low + lowCurrent * resistance;
-        return voltage <= crossover ? (voltage - knee) / (resistance + lowerSlope)
-          : lowCurrent + (voltage - crossover) / (resistance + upperSlope);
+        for (const { start, end, volts, slope } of segments) {
+          const current = start + (voltage - volts - start * resistance) / (resistance + slope);
+          if (current <= end) return Math.max(start, current);
+        }
+        return NaN;
       },
       dropsAt(current, voltage) {
         // With the string off, share the terminal voltage in proportion to each model knee.
@@ -452,7 +512,10 @@ const createLedMemory = (function (root) {
     if (mode !== "voltage" && !(Number.isFinite(voltage) && voltage >= 0)) return { error: "Enter a nonnegative supply voltage." };
     if (mode !== "current" && !(Number.isFinite(current) && current >= 0)) return { error: "Enter a nonnegative target LED current." };
     const invalid = leds.find(led => !valid(led));
-    if (invalid) return { error: `For D${invalid.id}, enter a positive Vf at 5 mA, a higher Vf at 20 mA, and a variation smaller than the 5 mA voltage.` };
+    if (invalid) {
+      const [low, high] = invalid.part && !validCatalogPart(invalid.part) ? ["the lower current", "the higher current"] : referenceLabels(invalid);
+      return { error: `For D${invalid.id}, enter a positive Vf at ${low}, a higher Vf at ${high}, and a variation smaller than the lower Vf.` };
+    }
     const validTolerance = value => Number.isFinite(value) && value >= 0 && value < 100;
     if (!validTolerance(tolerance) || resistors.some(part => !validTolerance(part.tolerance))) return { error: "Enter tolerances from 0% up to, but below, 100%." };
     if (resistors.some(part => !(Number.isFinite(part.value) && part.value > 0))) return { error: "Enter a positive resistance for each resistor." };
@@ -714,6 +777,11 @@ const createLedMemory = (function (root) {
       : result.current === 0 ? `At 0 A, ${drop} is across this LED.`
       : `At ${format(result.current, "A")}, the estimated Vf is ${drop}.`;
     const part = state.leds[index];
+    const current = result.targetDrops ? state.current : result.current;
+    if (part.part && current > 0) {
+      const [low, high] = referenceCurrents(part);
+      if (current < low || current > high) summary.textContent += " This current is outside the preset’s reference range.";
+    }
     for (const choice of partSettings.querySelector('[data-led-field="spread"]').options) {
       if (choice.value && choice.value !== "custom") choice.disabled = Number(choice.value) >= part.low && part.low > 0;
     }
@@ -752,6 +820,21 @@ const createLedMemory = (function (root) {
     byId("partOptionsTitle").textContent = `D${id} forward voltage`;
     removePart.disabled = state.leds.length === 1;
     partSettings.replaceChildren(byId("ledTemplate").content.cloneNode(true));
+    const [low, high] = referenceLabels(part);
+    partSettings.querySelector('[data-vf-current="low"]').textContent = low;
+    partSettings.querySelector('[data-vf-current="high"]').textContent = high;
+    if (part.part) {
+      const { package: footprint, type, temperature, maxDcCurrentMa, points, source } = part.part;
+      const details = partSettings.querySelector("[data-led-source]");
+      const link = details.querySelector("a");
+      link.textContent = deviceName(part);
+      link.href = source.url;
+      details.querySelector("[data-led-package]").textContent = `${type} · ${footprint}`;
+      const estimated = points.some(point => point.basis === "typical-curve") ? " Values read from graphs are approximate." : "";
+      details.querySelector("[data-led-conditions]").textContent =
+        `Typical Vf at ${temperature.celsius} °C (${temperature.reference}).${estimated} The absolute DC limit is ${format(maxDcCurrentMa / 1000, "A")} under the datasheet’s conditions.`;
+      details.hidden = false;
+    }
     for (const input of partSettings.querySelectorAll("input[data-led-field]")) {
       const name = input.dataset.ledField;
       input.value = Number.isFinite(part[name]) ? roundVf(part[name]) : "";
@@ -798,21 +881,51 @@ const createLedMemory = (function (root) {
         const host = svg(editors, "foreignObject", {}), select = document.createElement("select");
         select.className = "schematic-color";
         select.dataset.ledColor = led.id;
-        select.setAttribute("aria-label", `D${led.id} LED color`);
-        select.replaceChildren(...Object.entries(presets).map(([key, preset]) => new Option(preset.label, key)));
+        select.setAttribute("aria-label", `D${led.id} LED device`);
         select.addEventListener("change", () => {
-          const part = state.leds.find(part => part.id === led.id);
-          const preset = presets[select.value];
-          part.device = select.value;
-          part.low = preset.low;
-          part.high = preset.high;
+          const active = state.leds.find(part => part.id === led.id), key = select.value;
+          const part = catalog.get(key) ?? (active.part?.id === key ? active.part : undefined);
+          if (part) {
+            active.device = part.color;
+            active.part = part;
+            [active.low, active.high] = part.points.map(point => point.volts);
+          } else {
+            active.device = key;
+            delete active.part;
+            active.low = presets[key].low;
+            active.high = presets[key].high;
+          }
+          if (active.spread >= active.low) active.spread = 0;
           refresh();
         });
         host.append(select);
-        field = { host, select };
+        field = { host, select, catalogSize: -1 };
         ledColors.set(led.id, field);
       }
-      field.select.value = led.device;
+      // A saved circuit can still show its selected part if the catalog is unavailable.
+      const savedPart = led.part && !catalog.has(led.part.id) ? led.part : undefined;
+      if (field.catalogSize !== catalog.size || field.savedPart !== savedPart) {
+        const parts = [...catalog.values()];
+        if (savedPart) parts.push(savedPart);
+        const groups = Object.entries(presets).map(([key, preset]) => {
+          const generic = new Option(preset.label, key);
+          const devices = parts.filter(part => part.color === key);
+          if (!devices.length) return generic;
+          const group = document.createElement("optgroup");
+          group.label = preset.label;
+          group.append(generic, ...devices.map(part => {
+            const option = new Option(part.label, part.id);
+            option.title = `${part.manufacturer} ${part.partNumber} · ${part.type} · ${part.package}`;
+            return option;
+          }));
+          return group;
+        });
+        field.select.replaceChildren(...groups);
+        field.catalogSize = catalog.size;
+        field.savedPart = savedPart;
+      }
+      field.select.value = led.part?.id ?? led.device;
+      field.select.title = deviceName(led);
     }
   }
 
@@ -1116,11 +1229,11 @@ const createLedMemory = (function (root) {
     const fieldX = left + 10, fieldWidth = cardWidth - 20, fieldHeight = narrow ? 44 : 34;
     let dividerY = y + 28, readingY = y + 59;
     if (diode) {
-      const referenceWidth = Math.max(31, caption.length * 11 + 7);
+      const referenceWidth = Math.max(27, caption.length * 11 + 4);
       fit(text(group, fieldX, y - 36, caption, 17, fill, { "font-weight": 700 }), referenceWidth - 4);
-      const colorX = fieldX + referenceWidth, colorWidth = fieldWidth - referenceWidth;
+      const colorX = fieldX + referenceWidth, colorWidth = fieldWidth - referenceWidth + (narrow ? 3 : 0);
       positionEditor(ledColors.get(id).host, colorX, y - 66 + (narrow ? 1 : 8), colorWidth, fieldHeight);
-      text(group, colorX + 7, y - 36, presets[device].label, 16, fill, { "data-editor-readout": "", "aria-hidden": "true" });
+      fit(text(group, colorX + 7, y - 36, device, 16, fill, { "data-editor-readout": "", "aria-hidden": "true" }), colorWidth - 10);
       const dropLabel = result.current === 0 ? "Drop" : "Vf";
       drawReadout(trigger, fieldX, y - 18, fieldWidth, fieldHeight, `${dropLabel} ${formatVf(voltage)}`, colors.calculated,
         { "data-component-drop": "" }, narrow ? 18 : 22, 16);
@@ -1164,7 +1277,7 @@ const createLedMemory = (function (root) {
         power: voltage * result.current, fill: valueColor(resistance, "resistance") };
     }).concat(state.leds.map((led, index) => {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
-      return { id: led.id, caption: `D${led.id}`, device: led.device, voltage,
+      return { id: led.id, caption: `D${led.id}`, device: led.part?.label ?? presets[led.device].label, voltage,
         power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true };
     }));
     const bottom = top + state.resistors.length * resistorRow + state.leds.length * ledRow;
@@ -1248,9 +1361,12 @@ const createLedMemory = (function (root) {
     });
     const leds = state.leds.map((led, index) => {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
-      return [`D${led.id} · ${presets[led.device].label}`, [["Vf at 5 mA", formatVf(led.low)], ["Vf at 20 mA", formatVf(led.high)],
+      const [low, high] = referenceLabels(led);
+      const rows = [[`Vf at ${low}`, formatVf(led.low)], [`Vf at ${high}`, formatVf(led.high)],
         ["Vf variation", `±${formatVf(led.spread)}`], [result.targetDrops ? "Vf at target" : "Voltage drop", formatVf(voltage)],
-        ["Power", format(voltage * result.current, "W")]]];
+        ["Power", format(voltage * result.current, "W")]];
+      if (led.part) rows.push(["Package", led.part.package], ["Datasheet", led.part.source.url]);
+      return [`D${led.id} · ${deviceName(led)}`, rows];
     });
     return [...resistors, ...leds];
   }
@@ -1260,7 +1376,15 @@ const createLedMemory = (function (root) {
     for (const [label, value, key] of rows) {
       const row = body.insertRow(), heading = document.createElement("th");
       heading.scope = "row"; heading.textContent = label; row.append(heading);
-      const cell = row.insertCell(); cell.textContent = value;
+      const cell = row.insertCell();
+      if (label === "Datasheet") {
+        const link = document.createElement("a");
+        link.href = value;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = "Manufacturer PDF";
+        cell.append(link);
+      } else cell.textContent = value;
       if (key) cell.dataset.field = key;
     }
   }
@@ -1337,7 +1461,8 @@ const createLedMemory = (function (root) {
     // The large parallel resistors give the off-state behavioral sources a DC path.
     for (const [index, led] of state.leds.entries()) {
       const to = index === state.leds.length - 1 ? "0" : `D${led.id}_K`;
-      const { low, knee, lowerSlope, upperSlope } = curve(led), voltage = `V(${from},${to})`;
+      const { low, lowCurrent, knee, lowerSlope, upperSlope } = curve(led), voltage = `V(${from},${to})`;
+      if (led.part) lines.push(`* D${led.id} ${deviceName(led)}`);
       lines.push(`BD${led.id} ${from} ${to} I=if(${voltage}>${low},${lowCurrent}+(${voltage}-${low})/${upperSlope},max(0,(${voltage}-${knee})/${lowerSlope}))`);
       lines.push(`RLEAK${led.id} ${from} ${to} 1e12`);
       from = to;
@@ -1412,10 +1537,11 @@ const createLedMemory = (function (root) {
         values: { resistance: { label: "resistance", value: resistance }, tolerance: { label: "tolerance", value: tolerance } } };
     });
     for (const led of snapshot.leds) {
-      const device = presets[led.device].label, low = formatVf(led.low), high = formatVf(led.high), spread = `±${formatVf(led.spread)}`;
-      parts.push({ name: `D${led.id}`, summary: `${device}, ${low} at 5 mA, ${high} at 20 mA, ${spread}`,
-        values: { device: { label: "device", value: device }, low: { label: "Vf at 5 mA", value: low },
-          high: { label: "Vf at 20 mA", value: high }, variation: { label: "Vf variation", value: spread } } });
+      const device = deviceName(led), low = formatVf(led.low), high = formatVf(led.high), spread = `±${formatVf(led.spread)}`;
+      const [lowLabel, highLabel] = referenceLabels(led);
+      parts.push({ name: `D${led.id}`, summary: `${device}, ${low} at ${lowLabel}, ${high} at ${highLabel}, ${spread}`,
+        values: { device: { label: "device", value: device }, low: { label: `Vf at ${lowLabel}`, value: low },
+          high: { label: `Vf at ${highLabel}`, value: high }, variation: { label: "Vf variation", value: spread } } });
     }
     return { fields, parts };
   }
@@ -1436,6 +1562,7 @@ const createLedMemory = (function (root) {
   }
 
   refresh();
+  window.ledCatalogReady = loadLedCatalog().catch(() => {}).then(syncLedColors);
   memory = createLedMemory({
     storageKey: "minipcb-led-current-memory-v1", defaultTitle: "LED Current", circuitTitle: () => "", describe, restore,
     capture: () => result.error || drafts.size ? null : { title: "LED Current",
