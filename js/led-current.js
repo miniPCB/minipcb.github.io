@@ -657,7 +657,9 @@ const createLedMemory = (function (root) {
     const parts = diode ? state.leds : state.resistors;
     const type = diode ? "LED" : "resistor";
     constructionTarget = target;
-    byId("constructionTarget").textContent = diode ? `D${id} · ${presets[parts.find(part => part.id === id).device].label}` : `R${id}`;
+    const label = byId("constructionTarget");
+    label.textContent = diode ? "LED actions" : `R${id}`;
+    label.hidden = diode;
     addSeries.textContent = `Add ${type} in series`;
     removeSeries.textContent = `Remove ${type}`;
     removeSeries.disabled = parts.length === 1;

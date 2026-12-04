@@ -78,12 +78,13 @@
     const arrows = led(1).querySelector("[data-emission-arrows]");
     check(arrows.getAttribute("d").includes("l-13 13m0 -6v6h6"), "the LED arrows point down and away from the junction");
     const construction = get("constructionMenu");
+    const constructionLabel = get("constructionTarget");
     const addSeries = construction.querySelector("[data-connect]"), removeSeries = construction.querySelector("[data-component-action]");
     const pressMenuKey = key => doc.activeElement.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
     openPart("D1", true);
     check(!construction.hidden && construction.getAttribute("role") === "menu" && !get("partOptions").open
-      && get("constructionTarget").textContent === "D1 · Red" && doc.activeElement === addSeries,
-      "clicking the LED symbol opens its construction menu and focuses the series action");
+      && constructionLabel.hidden && doc.activeElement === addSeries,
+      "clicking the LED symbol opens its actions without a visible header");
     check(addSeries.nextElementSibling === removeSeries && removeSeries.disabled,
       "Remove LED appears below insertion and is disabled for the last LED");
     pressMenuKey("Escape");
@@ -92,7 +93,7 @@
     addSeries.click();
     check(construction.hidden && doc.activeElement === symbol(2), "the series action inserts immediately and focuses the new symbol");
     pressMenuKey("Enter");
-    check(!construction.hidden && get("constructionTarget").textContent === "D2 · Red", "series insertion opens from the keyboard");
+    check(!construction.hidden && constructionLabel.hidden && symbol(2).getAttribute("aria-expanded") === "true", "series insertion opens from the keyboard");
     pressMenuKey("Escape");
     change(query('#schematic [data-led-color="2"]'), "blue");
     check(doc.querySelectorAll("#schematic [data-led]").length === 2 && field("current") === "2.6316 mA", "inserting a blue LED lowers the current at the same supply");
@@ -155,7 +156,7 @@
     mode("resistance"); change(get("voltage"), "9 V");
     check(get("resistance-1").readOnly && field("resistance") === "195 Ω", "Find Resistance uses the voltage available above the LED string drop");
     openPart("R1", true);
-    check(!construction.hidden && get("constructionTarget").textContent === "R1" && addSeries.textContent === "Add resistor in series"
+    check(!construction.hidden && !constructionLabel.hidden && constructionLabel.textContent === "R1" && addSeries.textContent === "Add resistor in series"
       && removeSeries.hidden && !get("partOptions").open, "the resistor symbol opens its anchored series menu");
     addSeries.click();
     check(get("resistance-1").value === "97.5" && get("resistance-2").value === "97.5" && field("resistance") === "195 Ω",
