@@ -269,11 +269,24 @@
     const device = id => query(`#schematic [data-led-color="${id}"]`);
     const colors = [...device(1).querySelectorAll("optgroup")];
     check(colors.map(group => group.label).join(",") === "Red,Orange,Yellow,Green,Blue,White,Infrared"
-      && colors.every(group => group.children.length >= 2) && device(1).options.length >= 22,
+      && colors.every(group => group.children.length >= 2) && device(1).options.length >= 28,
       "the schematic dropdown groups the visible and infrared LED models");
     const infrared = colors.find(group => group.label === "Infrared");
-    check([...infrared.children].map(option => option.text).join(",") === "Infrared,780 nm,850 nm,890 nm,940 nm",
-      "the infrared devices are listed by peak wavelength");
+    check([...infrared.children].map(option => option.text).join(",") ===
+      "Infrared,780 nm (5 mm through-hole),850 nm (0805),850 nm (0402),890 nm (0805),940 nm (5 mm through-hole),940 nm (0805)",
+      "the infrared options distinguish devices with the same wavelength by package");
+    const wurth = [...device(1).options].filter(option => option.value.startsWith("wurth-"));
+    check(wurth.length === 6 && [ "0402", "0603", "0805" ].every(size => wurth.filter(option => option.text.endsWith(`(${size})`)).length === 2),
+      "the Würth presets cover two parts in each of the three package sizes");
+    change(device(1), "wurth-15404085ba470");
+    check(device(1).selectedOptions[0].text === "850 nm (0402)" && device(1).nextElementSibling.textContent === "850 nm",
+      "the native dropdown lists the package while the schematic shows the short label");
+    openPart("D1");
+    const designFiles = query("[data-led-design]");
+    check(vf("high").value === "1.6" && query("[data-led-package]").textContent.includes("0402 SMD")
+      && !designFiles.hidden && designFiles.querySelector("a").href === "https://www.we-online.com/en/components/products/WL-SISW",
+      "the Würth part loads its Vf and links to the manufacturer design files");
+    await closePart();
     change(device(1), "vishay-vlmo1500-gs08");
     openPart("D1");
     check(vf("low").value === "1.8" && vf("high").value === "2" && query("[data-led-source] a").textContent.includes("VLMO1500-GS08"),
@@ -371,6 +384,29 @@
     get("markdownDownload").click();
     check((await downloaded.blob.text()).includes("TSAL6200 (940 nm)"),
       "the Markdown report identifies the infrared part by peak wavelength");
+
+    const overCurrent = get("overCurrentPrompt");
+    change(device(1), "wurth-150040bs73220");
+    mode("voltage"); change(tolerance, "0"); change(target, "20 mA");
+    check(overCurrent.hidden, "current equal to the selected LED limit clears the warning");
+    change(tolerance, "5");
+    check(!overCurrent.hidden && overCurrent.textContent.includes("could reach 21 mA") && overCurrent.textContent.includes("D1"),
+      "the worst-case current flags the lowest-rated LED in a mixed string");
+    change(tolerance, "0"); change(target, "25 mA");
+    check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds D1"), "Find Voltage warns when the target exceeds a rated LED limit");
+    mode("current");
+    check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds D1"), "Find Current warns when the solved current exceeds the limit");
+    mode("resistance");
+    change(supply, "1 V");
+    check(!get("designPrompt").hidden && !overCurrent.hidden && overCurrent.textContent.includes("target current"),
+      "Find Resistance checks the target even when the supply provides insufficient headroom");
+    change(device(1), "red");
+    change(device(2), "red");
+    mode("voltage"); change(target, "25 mA");
+    check(!overCurrent.hidden && overCurrent.textContent.includes("Possible LED overcurrent") && overCurrent.textContent.includes("20 mA guideline"),
+      "generic devices use an advisory threshold instead of a datasheet rating");
+    change(target, "20 mA"); change(tolerance, "5");
+    check(overCurrent.hidden, "a tolerance-only crossing does not turn the generic guideline into a rated limit");
 
     await wait(1150);
     const legacy = JSON.parse(localStorage.getItem(key));

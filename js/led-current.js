@@ -406,11 +406,15 @@ const createLedMemory = (function (root) {
   };
   const catalog = new Map();
 
+  function isHttpsUrl(value) {
+    return typeof value === "string" && value.startsWith("https://") && URL.canParse(value);
+  }
+
   function validCatalogPart(part) {
     if (!part || typeof part.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(part.id)
       || !Object.hasOwn(presets, part.color) || !Array.isArray(part.points) || part.points.length !== 2
       || ![part.label, part.manufacturer, part.partNumber, part.package, part.type].every(value => typeof value === "string" && value.trim())
-      || typeof part.source?.url !== "string" || !part.source.url.startsWith("https://") || !URL.canParse(part.source.url)
+      || !isHttpsUrl(part.source?.url) || (part.source.designUrl !== undefined && !isHttpsUrl(part.source.designUrl))
       || !Number.isFinite(part.temperature?.celsius) || !["ambient", "junction", "solder point"].includes(part.temperature.reference)
       || !Number.isFinite(part.maxDcCurrentMa)
       || (part.color === "infrared" && !(Number.isFinite(part.peakWavelengthNm) && part.peakWavelengthNm > 0))) return false;
@@ -832,8 +836,13 @@ const createLedMemory = (function (root) {
       link.textContent = deviceName(part);
       link.href = source.url;
       details.querySelector("[data-led-package]").textContent = `${type} · ${footprint}`;
+      if (source.designUrl) {
+        const design = details.querySelector("[data-led-design]");
+        design.querySelector("a").href = source.designUrl;
+        design.hidden = false;
+      }
       const estimated = points.some(point => point.basis === "typical-curve") ? " Values read from graphs are approximate." : "";
-      const pulsed = points.some(point => point.pulseWidthUs) ? " The Vf data come from pulse measurements." : "";
+      const pulsed = points.some(point => point.pulseWidthUs || point.pulseWidthUsMax) ? " The Vf data include pulse measurements." : "";
       details.querySelector("[data-led-conditions]").textContent =
         `Typical Vf at ${temperature.celsius} °C (${temperature.reference}).${estimated}${pulsed} The absolute DC limit is ${format(maxDcCurrentMa / 1000, "A")} under the datasheet’s conditions.`;
       details.hidden = false;
@@ -882,6 +891,10 @@ const createLedMemory = (function (root) {
       let field = ledColors.get(led.id);
       if (!field) {
         const host = svg(editors, "foreignObject", {}), select = document.createElement("select");
+        const control = document.createElement("div"), label = document.createElement("span");
+        control.className = "schematic-device";
+        label.className = "schematic-device-label";
+        label.setAttribute("aria-hidden", "true");
         select.className = "schematic-color";
         select.dataset.ledColor = led.id;
         select.setAttribute("aria-label", `D${led.id} LED device`);
@@ -901,8 +914,9 @@ const createLedMemory = (function (root) {
           if (active.spread >= active.low) active.spread = 0;
           refresh();
         });
-        host.append(select);
-        field = { host, select, catalogSize: -1 };
+        control.append(select, label);
+        host.append(control);
+        field = { host, select, label, catalogSize: -1 };
         ledColors.set(led.id, field);
       }
       // A saved circuit can still show its selected part if the catalog is unavailable.
@@ -917,7 +931,8 @@ const createLedMemory = (function (root) {
           const group = document.createElement("optgroup");
           group.label = preset.label;
           group.append(generic, ...devices.map(part => {
-            const option = new Option(part.label, part.id);
+            const footprint = part.package.replace(/ SMD$/, "");
+            const option = new Option(`${part.label} (${footprint})`, part.id);
             option.title = `${part.manufacturer} ${part.partNumber} · ${part.type} · ${part.package}`;
             return option;
           }));
@@ -928,7 +943,8 @@ const createLedMemory = (function (root) {
         field.savedPart = savedPart;
       }
       field.select.value = led.part?.id ?? led.device;
-      field.select.title = deviceName(led);
+      field.select.title = led.part ? `${deviceName(led)} · ${led.part.package}` : deviceName(led);
+      field.label.textContent = led.part?.label ?? presets[led.device].label;
     }
   }
 
@@ -1037,6 +1053,36 @@ const createLedMemory = (function (root) {
     refresh();
   });
 
+  function updateOverCurrentPrompt() {
+    const target = Boolean(result.targetDrops);
+    const current = target ? state.current : result.current;
+    const upper = result.ranges?.current[1] ?? current;
+    // Ignore floating-point noise when the current equals the rating.
+    const exceeds = (amps, limit) => amps > limit * (1 + 1e-12);
+    const limit = Math.min(...state.leds.filter(led => led.part).map(led => led.part.maxDcCurrentMa / 1000));
+    const generic = state.leds.find(led => !led.part);
+    const advisory = 0.02;
+    const reading = target ? "The target current" : "The LED current";
+    const prompt = byId("overCurrentPrompt");
+    let heading, message;
+    if (exceeds(upper, limit)) {
+      const led = state.leds.find(led => led.part?.maxDcCurrentMa / 1000 === limit);
+      const rating = `D${led.id}’s continuous-current limit of ${format(limit, "A")}`;
+      heading = "LED overcurrent";
+      message = exceeds(current, limit) ? `${reading} of ${format(current, "A")} exceeds ${rating}.`
+        : `With tolerances, current could reach ${format(upper, "A")}, above ${rating}.`;
+    } else if (generic && exceeds(current, advisory)) {
+      heading = "Possible LED overcurrent";
+      message = `${reading} is ${format(current, "A")}, above the generic ${format(advisory, "A")} guideline. Check D${generic.id}’s datasheet for its limit.`;
+    }
+    prompt.hidden = !message;
+    if (message) {
+      const [title, body] = prompt.children;
+      if (title.textContent !== heading) title.textContent = heading;
+      if (body.textContent !== message) body.textContent = message;
+    }
+  }
+
   function refresh() {
     result = solve(state);
     const status = byId("calculationStatus"), solving = state.mode;
@@ -1057,6 +1103,7 @@ const createLedMemory = (function (root) {
     for (const id of ["ltspiceDownload", "markdownDownload"]) byId(id).disabled = Boolean(result.error);
     const prompt = byId("designPrompt");
     const off = result.turnOnVoltage !== undefined;
+    updateOverCurrentPrompt();
     byId("lowCurrentPrompt").hidden = !(off || (Number.isFinite(result.current) && result.current < 0.5e-3));
     prompt.hidden = !off && result.targetVf === undefined;
     if (!prompt.hidden) {
