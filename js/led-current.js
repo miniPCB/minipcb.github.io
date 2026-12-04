@@ -708,7 +708,7 @@ const createLedMemory = (function (root) {
   let resistorCatalog, resistorCatalogFailed, nearbyResistor;
   let resistorOptionContext, ratingResistor;
   const options = byId("partOptions"), partSettings = byId("partSettings");
-  const removePart = byId("removePart"), constructionMenu = byId("constructionMenu");
+  const constructionMenu = byId("constructionMenu");
   const addSeries = constructionMenu.querySelector("[data-connect]"), removeSeries = constructionMenu.querySelector("[data-component-action]");
   let selectedLed, constructionTarget, customToleranceWrite;
 
@@ -1004,7 +1004,6 @@ const createLedMemory = (function (root) {
     const part = state.leds.find(part => part.id === id);
     selectedLed = id;
     byId("partOptionsTitle").textContent = `D${id} forward voltage`;
-    removePart.disabled = state.leds.length === 1;
     partSettings.replaceChildren(byId("ledTemplate").content.cloneNode(true));
     const [low, high] = referenceLabels(part);
     partSettings.querySelector('[data-vf-current="low"]').textContent = low;
@@ -1293,13 +1292,6 @@ const createLedMemory = (function (root) {
     artwork.querySelector(`[data-part-options="D${selectedLed}"]`)?.focus();
     selectedLed = undefined;
     memory?.schedule();
-  });
-  removePart.addEventListener("click", () => {
-    const nextId = removeSeriesPart(true, selectedLed);
-    if (nextId === null) return;
-    selectedLed = nextId;
-    options.close();
-    refresh();
   });
   for (const button of document.querySelectorAll("[data-mode]")) button.addEventListener("click", () => {
     if (state.mode === button.dataset.mode) return;

@@ -40,7 +40,7 @@
     const openPart = (part, bySymbol = false) => query(bySymbol || part.startsWith("R")
       ? `[data-construction-control="${part}-${bySymbol ? "symbol" : "label"}"]` : `[data-part-options="${part}"]`)
       .dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
-    const closePart = async (button = "partOptionsClose") => { get(button).click(); await wait(40); };
+    const closePart = async () => { get("partOptionsClose").click(); await wait(40); };
     const files = new Map();
     const capture = win.URL.createObjectURL.bind(win.URL);
     win.URL.createObjectURL = blob => { const url = capture(blob); files.set(url, blob); return url; };
@@ -160,7 +160,11 @@
     openPart("D2", true); addSeries.click();
     check([...doc.querySelectorAll("#schematic [data-led]")].map(part => part.dataset.led).join(",") === "1,2,3",
       "insertion reuses the freed reference at the selected series position");
-    openPart("D3"); await closePart("removePart");
+    openPart("D3");
+    check(get("partOptions").open && ![...get("partOptions").querySelectorAll("button")].some(button => button.textContent.trim() === "Remove LED"),
+      "forward-voltage settings have no removal button");
+    await closePart();
+    openPart("D3", true); removeSeries.click();
     mode("voltage"); change(get("targetCurrent"), "20 mA");
     check(get("voltage").readOnly && !get("targetCurrent").readOnly && get("targetCurrent").closest("#schematic")
       && field("voltage") === "8.1 V" && field("current") === "20 mA"
