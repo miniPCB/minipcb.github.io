@@ -31,8 +31,11 @@
       element.value = value;
       element.dispatchEvent(new win.Event("change", { bubbles: true }));
     };
-    const led = id => query(`[data-led-editor="${id}"]`);
-    const vf = (id, key) => led(id).querySelector(`[data-led-field="${key}"]`);
+    const led = id => query(`#schematic [data-led="${id}"]`);
+    const vf = key => query(`#partOptions [data-led-field="${key}"]`);
+    const openPart = (part, bySymbol = false) => query(bySymbol ? `[data-led="${part.slice(1)}"] .symbol-hit` : `[data-part-options="${part}"]`)
+      .dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    const closePart = async (button = "partOptionsClose") => { get(button).click(); await wait(40); };
     const files = new Map();
     const capture = win.URL.createObjectURL.bind(win.URL);
     win.URL.createObjectURL = blob => { const url = capture(blob); files.set(url, blob); return url; };
@@ -48,16 +51,33 @@
       && field("power") === "100 mW" && field("ledDrop") === "2 V" && field("resistorPower") === "60 mW", "the default series circuit obeys Ohm’s and Kirchhoff’s laws");
     check(get("targetCurrent").readOnly && !get("voltage").readOnly && !get("resistance-1").readOnly,
       "Find Current exposes the known inputs and locks the solved current");
-    get("addLed").click();
-    change(led(2).querySelector("select"), "blue");
+    check([...doc.querySelectorAll(".diagram input, .diagram select")].every(input => input.closest("#schematic"))
+      && get("voltage").closest("foreignObject") && get("resistance-1").closest("foreignObject"),
+      "the editable values are on the schematic");
+    const arrows = led(1).querySelector("[data-emission-arrows]");
+    check(arrows.getAttribute("d").includes("l-13 13m0 -6v6h6"), "the LED arrows point down and away from the junction");
+    openPart("D1", true);
+    check(get("partOptions").open && get("addInSeries").textContent === "Add LED in series" && get("removePart").disabled,
+      "clicking the symbol offers an LED in series and protects the last LED");
+    await closePart("addInSeries");
+    check(doc.activeElement === query('[data-part-options="D2"]'), "adding a device focuses its schematic control");
+    doc.activeElement.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    check(get("partOptions").open, "an LED’s options can be opened from the keyboard");
+    change(query("#partOptions [data-device]"), "blue");
     check(doc.querySelectorAll("#schematic [data-led]").length === 2 && field("current") === "2.6316 mA", "inserting a blue LED lowers the current at the same supply");
-    change(vf(2, "low"), "2.8"); change(vf(2, "high"), "3.1"); change(vf(2, "spread"), "0.1");
+    change(vf("low"), "2.8"); change(vf("high"), "3.1"); change(vf("spread"), "0.1");
+    await closePart();
+    openPart("D1"); await closePart("addInSeries");
+    check([...doc.querySelectorAll("#schematic [data-led]")].map(part => part.dataset.led).join(",") === "1,3,2",
+      "series insertion places the new LED after the selected device");
+    openPart("D3"); await closePart("removePart");
     mode("voltage"); change(get("targetCurrent"), "20 mA");
-    check(get("voltage").readOnly && field("voltage") === "8.1 V" && field("current") === "20 mA"
+    check(get("voltage").readOnly && !get("targetCurrent").readOnly && get("targetCurrent").closest("#schematic")
+      && field("voltage") === "8.1 V" && field("current") === "20 mA"
       && range("voltage") === "7.97 V to 8.23 V", "Find Voltage includes resistor drop, editable diode drops and both tolerances");
     mode("resistance"); change(get("voltage"), "9 V");
     check(get("resistance-1").readOnly && field("resistance") === "195 Ω", "Find Resistance uses the voltage available above the LED string drop");
-    get("addResistor").click();
+    openPart("R1"); await closePart("addInSeries");
     check(get("resistance-1").value === "97.5" && get("resistance-2").value === "97.5" && field("resistance") === "195 Ω",
       "the resistance solve distributes the result across series resistors");
     change(get("voltage"), "4 V");
@@ -89,25 +109,32 @@
     const stored = JSON.parse(localStorage.getItem(key));
     const saved = stored.entries.find(entry => entry.state.leds.length === 2 && entry.state.resistors.length === 2 && entry.state.mode === "current");
     check(saved?.state.leds[1].high === 3.1 && saved.state.leds[1].spread === 0.1, "Memory saves physical topology and independently edited LED values");
-    led(2).querySelector("[data-remove]").click();
+    openPart("D2"); await closePart("removePart");
     const memory = get("calculatorMemory");
     memory.querySelector("summary").click();
     query(`[data-memory-restore="${saved.id}"]`).click(); await wait(60);
-    check(led(2) && vf(2, "high").value === "3.1" && field("current") === "20 mA", "recalling memory restores devices and recomputes the operating point");
     get("memoryClose").click();
+    openPart("D2");
+    check(led(2) && vf("high").value === "3.1" && field("current") === "20 mA", "recalling memory restores devices and recomputes the operating point");
+    await closePart();
 
     for (const width of [390, 320]) {
       frame.style.width = `${width}px`; await wait(160);
-      const input = vf(2, "high"), box = input.getBoundingClientRect();
+      const input = get("resistance-2"), box = input.getBoundingClientRect();
       check(doc.documentElement.scrollWidth <= frame.clientWidth && box.right <= frame.clientWidth && box.height >= 44
         && win.getComputedStyle(input).fontSize === "16px", `the circuit and editable fields fit at ${width}px`);
+      openPart("D2", true);
+      check(get("partOptions").open && vf("high").getBoundingClientRect().right < frame.clientWidth, `LED options fit at ${width}px`);
+      await closePart();
     }
     downloaded = undefined;
     get("downloadCircuit").click();
     for (let attempt = 0; !downloaded && attempt < 30; attempt++) await wait(50);
     const exported = new DOMParser().parseFromString(await downloaded.blob.text(), "image/svg+xml");
     check(downloaded.name === "LED-Current.svg" && !exported.querySelector("parsererror") && exported.querySelectorAll("[data-led]").length === 2
-      && exported.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,"), "the SVG includes the circuit and embedded miniPCB logo");
+      && exported.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,")
+      && !exported.querySelector("foreignObject, [data-part-options]") && exported.documentElement.textContent.includes("97.5 Ω"),
+      "the SVG includes the values and embedded miniPCB logo with the editing controls removed");
     document.body.dataset.status = "PASS";
   } catch (error) {
     messages.push(`FAIL ${error.stack || error}`);

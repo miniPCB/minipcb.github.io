@@ -28,31 +28,10 @@
 
     <section class="diagram" aria-label="LED circuit workspace">
       <div class="schematic-viewport">
-        <svg id="schematic" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Series LED circuit"></svg>
+        <svg id="schematic" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Series LED circuit"></svg>
       </div>
       <p id="calculationStatus" class="notice" role="status" hidden></p>
       <p id="exportStatus" class="notice" role="status" hidden></p>
-      <div class="drive-settings">
-        <div id="voltageField"></div>
-        <div id="currentField"></div>
-        <label class="field"><span id="driveToleranceLabel">Supply tolerance (%)</span><input id="driveTolerance" type="number" min="0" max="99.9999" step="any" value="0"></label>
-      </div>
-
-      <section class="component-settings" aria-labelledby="ledHeading">
-        <div class="section-bar"><h2 id="ledHeading">Series LEDs</h2><button id="addLed" type="button">＋ Add LED</button></div>
-        <div id="ledList" class="component-list"></div>
-        <details class="model-details">
-          <summary>Forward-voltage model</summary>
-          <p>Each LED uses a piecewise-linear forward curve fitted to its voltages at 5 mA and 20 mA. Color presets are starting points. Enter the values from your LED’s datasheet and use the variation field to shift its curve for the calculated bounds.</p>
-          <p>Below the modeled turn-on voltage, the string is off. For operation outside the reference currents, the calculator extrapolates the curve. Check the device’s current and temperature ratings for your design.</p>
-        </details>
-      </section>
-
-      <section class="component-settings" aria-labelledby="resistorHeading">
-        <div class="section-bar"><h2 id="resistorHeading">Series resistors</h2><button id="addResistor" type="button">＋ Add resistor</button></div>
-        <p id="resistanceHelp" class="hint" hidden>Find Resistance scales the existing resistor values proportionally.</p>
-        <div id="resistorList" class="component-list"></div>
-      </section>
     </section>
     <details id="calculatorMemory" class="calculator-memory" hidden>
       <summary class="edge-tab" aria-controls="memoryBody" aria-haspopup="menu" title="Memory actions: right-click, Shift+F10 or long press">
@@ -96,30 +75,41 @@
     <button id="memoryClear" type="button" role="menuitem" data-memory-action="clear">Clear memory</button>
   </div>
 
+  <dialog id="partOptions" aria-labelledby="partOptionsTitle">
+    <header class="drawer-header"><h2 id="partOptionsTitle"></h2><button id="partOptionsClose" type="button" aria-label="Close component options">×</button></header>
+    <div id="partSettings"></div>
+    <div class="part-actions">
+      <button id="addInSeries" type="button"></button>
+      <button id="removePart" type="button"></button>
+    </div>
+  </dialog>
+
   <template id="quantityTemplate">
-    <div class="field"><label></label><div class="quantity"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false"><select></select></div></div>
+    <div class="quantity"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false"><select></select></div>
+  </template>
+  <template id="driveToleranceTemplate">
+    <label class="schematic-tolerance"><span id="driveToleranceLabel" class="sr-only">Supply tolerance (%)</span><span aria-hidden="true">±</span><input id="driveTolerance" type="number" min="0" max="99.9999" step="any" value="0"><span aria-hidden="true">%</span></label>
   </template>
   <template id="ledTemplate">
-    <article class="component-card">
-      <header class="section-bar"><h3></h3><button type="button" data-remove>Remove</button></header>
+    <div>
       <div class="led-fields">
         <label class="field">Device<select data-device></select></label>
         <label class="field">Vf at 5 mA (V)<input type="number" min="0" step="any" data-led-field="low"></label>
         <label class="field">Vf at 20 mA (V)<input type="number" min="0" step="any" data-led-field="high"></label>
         <label class="field">Vf variation (± V)<input type="number" min="0" step="any" data-led-field="spread"></label>
       </div>
-      <output class="part-reading" data-reading></output>
-    </article>
+      <details class="model-details">
+        <summary>Forward-voltage model</summary>
+        <p>Each LED uses a piecewise-linear forward curve fitted to its voltages at 5 mA and 20 mA. Color presets are starting points. Use the values from your LED’s datasheet and set the variation for the calculated bounds.</p>
+        <p>Below the modeled turn-on voltage, the string is off. The model extrapolates outside the reference currents.</p>
+      </details>
+    </div>
   </template>
   <template id="resistorTemplate">
-    <article class="component-card">
-      <header class="section-bar"><h3></h3><button type="button" data-remove>Remove</button></header>
-      <div class="resistor-fields">
-        <div data-resistance></div>
-        <label class="field">Tolerance (%)<input type="number" min="0" max="99.9999" step="any" data-tolerance></label>
-      </div>
-      <output class="part-reading" data-reading></output>
-    </article>
+    <div>
+      <label class="field">Tolerance (%)<input type="number" min="0" max="99.9999" step="any" data-tolerance></label>
+      <p id="resistanceHelp" class="hint" hidden>Find Resistance scales the existing resistor values proportionally.</p>
+    </div>
   </template>
   <noscript><p>Enable JavaScript to edit and calculate this circuit.</p></noscript>
 </body>
