@@ -342,9 +342,14 @@
       "the known voltage has a numeric field and a unit selector while calculated current is read-only");
     check(unitChoices("voltage") === voltageUnits, "the voltage menu offers femtovolts through kilovolts by default");
     const sourceInput = schematicInput("voltage");
+    const clockwiseReference = currentArc().getAttribute("d");
     enterValue("voltage", "-6 V");
     check(field("voltage") === "-6 V" && field("current") === "-6 mA" && doc.activeElement === sourceInput,
       "editing the source voltage updates the calculation and keeps the same field focused");
+    const negativeIndicator = currentArc().parentElement;
+    check(currentArc().getAttribute("d") === clockwiseReference && centeredCurrent("-6 mA") && negativeIndicator.textContent === "-6 mA"
+      && negativeIndicator.getAttribute("aria-label").includes("Clockwise is positive"),
+      "negative source voltage shows a signed value inside the fixed clockwise arrow");
     chooseUnit("voltage", "m");
     check(sourceInput.value === "-6" && get("voltageUnit").value === "m" && field("current") === "-6 µA",
       "the source voltage selector scales the displayed number and synchronizes with the backing input");
@@ -374,6 +379,10 @@
     check(currentInput.value === "12" && schematicUnit("current").value === "m" && schematicInput("voltage")
       && currentInput.getAttribute("aria-label") === "Target current" && quantityTypographyMatches("current", "voltage", "resistance-1")
       && currentEditorClearance() >= 12, "the desktop arrow leaves room around the full-size current controls");
+    enterValue("voltage", "-12 V"); enterValue("current", "-12 mA");
+    check(currentArc().getAttribute("d") === clockwiseReference && centeredCurrent("-12 mA")
+      && currentInput.value === "-12" && field("resistance") === "1 kΩ", "Find Resistance uses the same reference for a signed target current");
+    enterValue("voltage", "12 V"); enterValue("current", "12 mA");
     enterValue("current", "0");
     check(field("voltage") === "12 V" && arrowDirection() === 0 && doc.activeElement === currentInput
       && currentPosition() === flowingCurrentPosition && query("[data-current-indicator] > circle")
@@ -492,7 +501,7 @@
     check([1, 2, 3].map(resistorPower).join() === "8 mW,36 mW,16 mW", "reverse polarity retains positive resistor dissipation");
     check(stress(1, "Pstress") === "5.71%" && stress(1, "Vstress") === "8.00%", "reversed polarity leaves both stress percentages nonnegative");
     switchSource("current", "voltage");
-    check(arrowDirection() === -1 && centeredCurrent("-6 mA"), "negative conventional current reverses the sweep and shows the signed value");
+    check(arrowDirection() === 1 && centeredCurrent("-6 mA"), "converting a negative operating point to Find Current preserves the clockwise reference");
     change("voltage", "0");
     check(field("voltage") === "0 V" && field("power") === "0 W" && [1, 2, 3].every(id => resistorPower(id) === "0 W"),
       "zero current gives zero dissipation for every resistor");
@@ -676,8 +685,8 @@
       "the vector download preserves enlarged static component values");
     check(solveLegendMatches(exported), "SVG downloads retain the two solve-role badges");
     check(exported.querySelector('[data-current-direction="forward"] > path[marker-end="url(#currentArrowHead)"]')
-      && arrowHasStroke("#6ee7ac", exported) && exported.querySelector("[data-current-value]")?.textContent === "6 mA",
-      "the export retains the green arrow for a known current and its centered value");
+      && arrowHasStroke("#6ee7ac", exported) && exported.querySelector("[data-current-indicator]")?.textContent === "6 mA",
+      "the export retains the fixed clockwise arrow and its centered value");
     check(exported.querySelectorAll('[data-resistor-stress][data-stress-basis="nominal"]').length === 3
       && exported.querySelector('[data-resistor-stress="3"] [data-stress-metric="Vstress"] [data-stress-value]').textContent === "4.00%", "SVG downloads include nominal stress in every resistor block");
     check([1, 2, 3].map(id => exported.querySelector(`[data-resistor-power="${id}"]`).textContent).join() === "8 mW,36 mW,16 mW"
@@ -1033,7 +1042,8 @@
       && operatingValue("power").textContent === "144 rW", "Find Current preserves the operating point with a picovolt source");
     enterValue("voltage", "-999.999 nV");
     check(schematicInput("voltage").value === "-1" && schematicUnit("voltage").value === "µ"
-      && field("voltage") === "-1 µV" && centeredCurrent("-1 nA"), "rounding across a prefix boundary promotes both signed readings");
+      && field("voltage") === "-1 µV" && centeredCurrent("-1 nA") && arrowDirection() === 1
+      && currentArc().parentElement.textContent === "-1 nA", "the compact arrow shows the signed value across a prefix boundary");
     enterValue("voltage", "2 MV");
     check(unitChoices("voltage") === `${voltageUnits},MV` && schematicUnit("voltage").value === "M"
       && field("voltage") === "2 MV", "an active megavolt unit appears after the regular voltage options");
