@@ -695,6 +695,10 @@ const createLedMemory = (function (root) {
   const resistorToleranceChoices = [0.1, 0.25, 0.5, 1, 2, 5];
   const variationChoices = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5];
   const resistorFields = new Map(), ledColors = new Map();
+  const resistorFamilies = [["vishay-tnpw-e3", "TNPW"], ["vishay-eh-m55342", "M55342"]];
+  const resistorChoices = new Map();
+  const resistorMenu = byId("resistorSuggestions"), resistanceDialog = byId("calculatedResistanceDialog");
+  let resistorCatalog, resistorCatalogFailed, nearbyResistor;
   const options = byId("partOptions"), partSettings = byId("partSettings");
   const removePart = byId("removePart"), constructionMenu = byId("constructionMenu");
   const addSeries = constructionMenu.querySelector("[data-connect]"), removeSeries = constructionMenu.querySelector("[data-component-action]");
@@ -720,7 +724,124 @@ const createLedMemory = (function (root) {
     return artwork.querySelector(`[data-construction-control="${key}"]`);
   }
 
+  function resistorChoiceControl(id) {
+    return artwork.querySelector(`[data-resistance-choice="${id}"]`);
+  }
+
+  function closeResistorChoices(restoreFocus = false) {
+    if (!nearbyResistor) return;
+    const trigger = resistorChoiceControl(nearbyResistor.id);
+    nearbyResistor = undefined;
+    resistorMenu.hidden = true;
+    resistanceDialog.close();
+    trigger?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger?.focus({ preventScroll: true });
+  }
+
+  function positionResistorChoices(id) {
+    const trigger = resistorChoiceControl(id);
+    if (!trigger) return;
+    const bounds = trigger.getBoundingClientRect(), { clientWidth, clientHeight } = document.documentElement;
+    const bottom = bounds.bottom + 4, height = resistorMenu.offsetHeight;
+    resistorMenu.style.left = `${Math.max(12, Math.min(bounds.left, clientWidth - resistorMenu.offsetWidth - 12))}px`;
+    resistorMenu.style.top = `${Math.max(12, bottom + height <= clientHeight - 12 ? bottom : Math.min(bounds.top - height - 4, clientHeight - height - 12))}px`;
+  }
+
+  function renderResistorChoices() {
+    const { id, value } = nearbyResistor, groups = byId("resistorSuggestionGroups");
+    const choices = resistorChoices.get(id);
+    groups.replaceChildren();
+    if (!choices) {
+      const status = document.createElement("p");
+      status.textContent = resistorCatalogFailed ? "Resistor catalog unavailable." : "Loading resistor catalog…";
+      groups.append(status);
+    }
+    for (const [family, parts] of choices ?? []) {
+      const group = document.createElement("div"), label = document.createElement("h3");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", family);
+      label.textContent = family;
+      group.append(label);
+      for (const part of parts) {
+        const button = document.createElement("button"), amount = document.createElement("span");
+        const difference = document.createElement("small"), number = document.createElement("small");
+        button.type = "button";
+        button.setAttribute("role", "menuitem");
+        button.dataset.resistance = part.resistanceOhms;
+        amount.textContent = format(part.resistanceOhms, "Ω");
+        difference.textContent = part.errorPct === 0 ? "exact" : `${part.errorPct > 0 ? "+" : "−"}${Number(Math.abs(part.errorPct).toFixed(2))}%`;
+        number.textContent = `${part.mpn} · ±${part.tolerancePct}%`;
+        button.append(amount, difference, number);
+        button.addEventListener("click", () => {
+          nearbyResistor.part = part;
+          nearbyResistor.button = button;
+          byId("calculatedResistanceHelp").textContent = `Use ${amount.textContent} for R${id} instead of ${format(value, "Ω")}? Choose what to calculate with ${part.mpn}.`;
+          byId("calculatedResistanceError").hidden = true;
+          resistanceDialog.showModal();
+        });
+        group.append(button);
+      }
+      if (!parts.length) {
+        const unavailable = document.createElement("p");
+        unavailable.textContent = "No 0805 value within ±10%.";
+        group.append(unavailable);
+      }
+      groups.append(group);
+    }
+    positionResistorChoices(id);
+    (groups.querySelector("button") ?? resistorMenu).focus({ preventScroll: true });
+  }
+
+  function openResistorChoices(id) {
+    const index = state.resistors.findIndex(part => part.id === id), value = result.values?.[index];
+    if (state.mode !== "resistance" || !Number.isFinite(value)) return;
+    if (nearbyResistor?.id === id) { closeResistorChoices(true); return; }
+    closeConstruction();
+    closeResistorChoices();
+    nearbyResistor = { id, value };
+    byId("resistorSuggestionsTitle").textContent = `Nearest 0805 values · R${id} · ${format(value, "Ω")}`;
+    resistorMenu.hidden = false;
+    resistorChoiceControl(id).setAttribute("aria-expanded", "true");
+    renderResistorChoices();
+  }
+
+  function assignedResistor(part, value = part.value) {
+    const catalog = part.catalog;
+    return catalog && catalog.tolerancePct === part.tolerance && Math.abs(value / catalog.resistanceOhms - 1) < 1e-12 ? catalog : null;
+  }
+
+  function updateResistor(part, fields) {
+    Object.assign(part, fields);
+    if (!assignedResistor(part)) delete part.catalog;
+  }
+
+  function applyResistorChoice(mode) {
+    if (!nearbyResistor?.part || state.mode !== "resistance" || !result.values) return;
+    const { id, part: catalog } = nearbyResistor;
+    const selected = { mpn: catalog.mpn, case: catalog.case, familyId: catalog.familyId, resistanceOhms: catalog.resistanceOhms, tolerancePct: catalog.tolerancePct };
+    const resistors = state.resistors.map((part, index) => {
+      const next = { ...part };
+      updateResistor(next, part.id === id
+        ? { value: selected.resistanceOhms, tolerance: selected.tolerancePct, catalog: selected }
+        : { value: result.values[index] });
+      return next;
+    });
+    const next = { ...state, mode, resistors, voltage: result.voltage, current: result.current };
+    const { error } = solve(next);
+    if (error) {
+      const output = byId("calculatedResistanceError");
+      output.textContent = error;
+      output.hidden = false;
+      return;
+    }
+    closeResistorChoices();
+    state = next;
+    refresh();
+    resistorFields.get(id).resistance.input.focus({ preventScroll: true });
+  }
+
   function openConstruction(target, clientX, clientY) {
+    closeResistorChoices();
     closeConstruction();
     const { diode, id, key } = target;
     const parts = diode ? state.leds : state.resistors;
@@ -869,14 +990,14 @@ const createLedMemory = (function (root) {
       if (resistorFields.has(part.id)) continue;
       const id = part.id, findPart = () => state.resistors.find(entry => entry.id === id);
       const resistance = quantityField(svg(editors, "foreignObject", {}), `resistance-${id}`, `R${id} resistance`, "Ω", value => {
-        findPart().value = value;
+        updateResistor(findPart(), { value });
       });
       const toleranceHost = svg(editors, "foreignObject", {}), select = document.createElement("select");
       select.className = "schematic-tolerance";
       select.id = `tolerance-${id}`;
       select.setAttribute("aria-label", `R${id} tolerance (%)`);
       toleranceHost.append(select);
-      const updateTolerance = toleranceField(select, () => findPart().tolerance, value => { findPart().tolerance = value; }, resistorToleranceChoices);
+      const updateTolerance = toleranceField(select, () => findPart().tolerance, value => { updateResistor(findPart(), { tolerance: value }); }, resistorToleranceChoices);
       resistorFields.set(id, { resistance, toleranceHost, updateTolerance });
     }
   }
@@ -1023,11 +1144,40 @@ const createLedMemory = (function (root) {
   });
   document.addEventListener("pointerdown", event => {
     if (!constructionMenu.contains(event.target)) closeConstruction();
+    if (!resistanceDialog.open && !resistorMenu.contains(event.target) && !event.target.closest("[data-resistance-choice]")) closeResistorChoices();
   });
   document.addEventListener("scroll", event => {
     if (!constructionMenu.contains(event.target)) closeConstruction(true);
+    if (!resistanceDialog.open && !resistorMenu.contains(event.target)) closeResistorChoices(true);
   }, true);
-  window.addEventListener("resize", () => closeConstruction(true));
+  window.addEventListener("resize", () => {
+    closeConstruction(true);
+    if (nearbyResistor) positionResistorChoices(nearbyResistor.id);
+  });
+  resistorMenu.addEventListener("keydown", event => {
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      closeResistorChoices(true);
+      return;
+    }
+    const buttons = [...resistorMenu.querySelectorAll("button")];
+    if (!buttons.length || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const current = buttons.indexOf(document.activeElement);
+    const index = event.key === "Home" ? 0 : event.key === "End" || (event.key === "ArrowUp" && current < 0) ? buttons.length - 1
+      : (current + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length;
+    buttons[index].focus();
+  });
+  byId("calculatedResistanceCancel").addEventListener("click", () => resistanceDialog.close());
+  resistanceDialog.addEventListener("close", () => {
+    if (!resistanceDialog.open && nearbyResistor?.part) {
+      delete nearbyResistor.part;
+      nearbyResistor.button?.focus({ preventScroll: true });
+    }
+  });
+  for (const button of resistanceDialog.querySelectorAll("[data-resistance-solve]")) {
+    button.addEventListener("click", () => applyResistorChoice(button.dataset.resistanceSolve));
+  }
   options.addEventListener("close", () => {
     if (!selectedLed || options.open) return;
     for (const input of partSettings.querySelectorAll("input")) drafts.delete(input);
@@ -1047,7 +1197,7 @@ const createLedMemory = (function (root) {
     if (!result.error) {
       state.voltage = result.voltage;
       state.current = result.current;
-      if (state.mode === "resistance") state.resistors.forEach((part, index) => { part.value = result.values[index]; });
+      if (state.mode === "resistance") state.resistors.forEach((part, index) => updateResistor(part, { value: result.values[index] }));
     }
     state.mode = button.dataset.mode;
     refresh();
@@ -1084,6 +1234,7 @@ const createLedMemory = (function (root) {
   }
 
   function refresh() {
+    closeResistorChoices();
     result = solve(state);
     const status = byId("calculationStatus"), solving = state.mode;
     status.hidden = !result.error;
@@ -1118,6 +1269,7 @@ const createLedMemory = (function (root) {
     if (options.open) updateForwardSummary();
     drawCircuit();
     renderCharacteristics();
+    renderPartsList();
     memory?.schedule();
   }
 
@@ -1306,8 +1458,26 @@ const createLedMemory = (function (root) {
       fit(text(trigger, left + 12, cardTop + 29, caption, 17, fill, { "font-weight": 700 }), cardWidth - 44);
       text(trigger, left + cardWidth - 27, cardTop + 29, "⋯", 21, colors.muted, { "data-editor-only": "" });
       const field = resistorFields.get(id), valueY = cardTop + 46, toleranceY = valueY + fieldHeight + 7;
-      drawQuantity(group, field.resistance, fieldX, valueY, fieldWidth, fieldHeight, resistance, "Ω", fill);
-      if (state.mode === "resistance") svg(group, "title", {}, "Find Resistance scales the existing resistor values proportionally.");
+      if (state.mode === "resistance" && Number.isFinite(resistance)) {
+        positionEditor(field.resistance.host, fieldX, valueY, fieldWidth, fieldHeight);
+        const chooser = svg(group, "g", { class: "resistance-choice", tabindex: 0, role: "button",
+          "aria-label": `Choose a nearby catalog value for ${caption}, ${format(resistance, "Ω")}`, "aria-haspopup": "menu",
+          "aria-controls": "resistorSuggestions", "aria-expanded": String(nearbyResistor?.id === id), "data-resistance-choice": id });
+        drawReadout(chooser, fieldX, valueY, fieldWidth, fieldHeight, format(resistance, "Ω"), fill, {}, narrow ? 18 : 24, 15);
+        text(chooser, fieldX + fieldWidth - 8, valueY + fieldHeight / 2, "⋯", 18, colors.muted,
+          { "text-anchor": "end", "dominant-baseline": "central", "data-editor-only": "" });
+        chooser.addEventListener("pointerdown", event => {
+          if (event.button === 0 && drafts.has(document.activeElement)) event.preventDefault();
+        });
+        chooser.addEventListener("click", () => openResistorChoices(id));
+        chooser.addEventListener("keydown", event => {
+          if (!["Enter", " ", "ArrowDown"].includes(event.key)) return;
+          event.preventDefault();
+          openResistorChoices(id);
+        });
+      } else {
+        drawQuantity(group, field.resistance, fieldX, valueY, fieldWidth, fieldHeight, resistance, "Ω", fill);
+      }
       positionEditor(field.toleranceHost, fieldX, toleranceY, fieldWidth, fieldHeight);
       drawReadout(group, fieldX, toleranceY, fieldWidth, fieldHeight, `±${tolerance}%`, colors.muted,
         { "data-editor-readout": "", "aria-hidden": "true" }, narrow ? 16 : 20);
@@ -1412,11 +1582,107 @@ const createLedMemory = (function (root) {
     return rows;
   }
 
+  function findResistorChoices(resistor, value) {
+    const maximumError = state.mode === "resistance" ? 10 : 0;
+    return resistorFamilies.map(([id, label]) => {
+      const matches = ResistorParts.suggest(resistorCatalog, id, {
+        resistanceOhms: value,
+        maxTolerancePct: Math.min(resistor.tolerance, 5),
+        maxErrorPct: maximumError,
+        limit: Infinity
+      });
+      const distinct = new Map();
+      for (const match of matches) {
+        if (!distinct.has(match.resistanceOhms)) distinct.set(match.resistanceOhms, match);
+        if (distinct.size === 3) break;
+      }
+      return [label, [...distinct.values()]];
+    });
+  }
+
+  const partsListHeader = ["Reference", "Value", "Tolerance", "Footprint", "Manufacturer part number", "TNPW PN", "TNPW value", "M55342 PN", "M55342 value"];
+  let partsListText = "", partsListCopyGeneration = 0;
+  function renderPartsList() {
+    resistorChoices.clear();
+    const table = byId("partsListRows");
+    table.replaceChildren();
+    const rows = [partsListHeader];
+    function append(reference, value, tolerance, footprint, mpn, recommendations = []) {
+      const row = table.insertRow(), name = document.createElement("th");
+      name.scope = "row";
+      name.textContent = reference;
+      row.append(name);
+      for (const [label, text] of [["Value", value], ["Tolerance", tolerance], ["Footprint", footprint]]) {
+        const cell = row.insertCell();
+        cell.dataset.label = label;
+        cell.textContent = text || "—";
+      }
+      const numbers = row.insertCell();
+      numbers.dataset.label = "Part numbers";
+      if (mpn) numbers.textContent = mpn;
+      for (const [family, parts] of recommendations) {
+        const match = parts[0];
+        if (match?.mpn === mpn) continue;
+        const heading = document.createElement("small"), number = document.createElement("div");
+        heading.textContent = match ? `${family} · ${format(match.resistanceOhms, "Ω")} · ±${match.tolerancePct}%` : family;
+        number.textContent = match?.mpn ?? "—";
+        numbers.append(heading, number);
+      }
+      if (!numbers.hasChildNodes()) numbers.textContent = "—";
+      const suggestions = recommendations.flatMap(([, parts]) => {
+        const match = parts[0];
+        return match ? [match.mpn, format(match.resistanceOhms, "Ω")] : ["", ""];
+      });
+      rows.push([reference, value, tolerance, footprint, mpn, ...suggestions, ...Array(4 - suggestions.length).fill("")]);
+    }
+    for (const [index, resistor] of state.resistors.entries()) {
+      const value = result.values?.[index] ?? (state.mode === "resistance" ? undefined : resistor.value);
+      const chosen = assignedResistor(resistor, value);
+      const recommendations = resistorCatalog && Number.isFinite(value) && value > 0 ? findResistorChoices(resistor, value) : [];
+      if (recommendations.length) resistorChoices.set(resistor.id, recommendations);
+      const footprint = chosen?.case ?? (recommendations.some(([, parts]) => parts.length) ? "0805" : "");
+      append(`R${resistor.id}`, format(value, "Ω"), `±${resistor.tolerance}%`, footprint, chosen?.mpn ?? "", recommendations);
+    }
+    for (const [index, led] of state.leds.entries()) {
+      const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
+      append(`D${led.id}`, formatVf(voltage), "", led.part?.package ?? "", led.part?.partNumber ?? "");
+    }
+    const content = rows.map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n";
+    if (content !== partsListText) {
+      partsListText = content;
+      partsListCopyGeneration++;
+      byId("partsListStatus").hidden = true;
+      byId("partsListCopyFallback").hidden = true;
+    }
+  }
+
+  byId("copyPartsList").addEventListener("click", async () => {
+    const content = partsListText, generation = ++partsListCopyGeneration;
+    const output = byId("partsListStatus"), fallback = byId("partsListCopyFallback");
+    try {
+      await navigator.clipboard.writeText(content);
+      if (generation !== partsListCopyGeneration) return;
+      fallback.hidden = true;
+      output.textContent = "BOM copied.";
+    } catch (_) {
+      if (generation !== partsListCopyGeneration) return;
+      fallback.value = content;
+      fallback.hidden = false;
+      fallback.focus();
+      fallback.select();
+      output.textContent = "Copy the selected BOM text to your clipboard.";
+    }
+    output.hidden = false;
+  });
+
   function partMeasurements() {
     const resistors = state.resistors.map((part, index) => {
       const voltage = result.current * result.values?.[index];
-      return [`R${part.id}`, [["Resistance", format(result.values?.[index], "Ω")], ["Tolerance", `±${part.tolerance ?? "—"}%`],
-        ["Voltage drop", format(voltage, "V")], ["Power", format(voltage * result.current, "W")]]];
+      const rows = [["Resistance", format(result.values?.[index], "Ω")], ["Tolerance", `±${part.tolerance ?? "—"}%`],
+        ["Voltage drop", format(voltage, "V")], ["Power", format(voltage * result.current, "W")]];
+      const chosen = assignedResistor(part, result.values?.[index]);
+      if (chosen && !result.error) rows.push(["Package", chosen.case], ["Part number", chosen.mpn]);
+      return [`R${part.id}`, rows];
     });
     const leds = state.leds.map((led, index) => {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
@@ -1514,6 +1780,8 @@ const createLedMemory = (function (root) {
     let from = "SUPPLY";
     for (const [index, part] of state.resistors.entries()) {
       const to = `N${index + 1}`;
+      const chosen = assignedResistor(part, result.values[index]);
+      if (chosen) lines.push(`* R${part.id} ${chosen.mpn}`);
       lines.push(`R${part.id} ${from} ${to} ${result.values[index]}`);
       from = to;
     }
@@ -1578,8 +1846,8 @@ const createLedMemory = (function (root) {
       readout.removeAttribute("data-editor-readout");
       readout.removeAttribute("aria-hidden");
     }
-    for (const trigger of copy.querySelectorAll("[data-part-options], [data-construction-control]")) {
-      for (const attribute of ["tabindex", "role", "class", "aria-label", "aria-haspopup", "aria-controls", "aria-expanded", "data-part-options", "data-construction-control"]) trigger.removeAttribute(attribute);
+    for (const trigger of copy.querySelectorAll("[data-part-options], [data-construction-control], [data-resistance-choice]")) {
+      for (const attribute of ["tabindex", "role", "class", "aria-label", "aria-haspopup", "aria-controls", "aria-expanded", "data-part-options", "data-construction-control", "data-resistance-choice"]) trigger.removeAttribute(attribute);
     }
     copy.querySelector("[data-circuit-logo]").setAttribute("href", logo);
     download(new XMLSerializer().serializeToString(copy), "LED-Current.svg", "image/svg+xml;charset=utf-8");
@@ -1592,8 +1860,10 @@ const createLedMemory = (function (root) {
     if (snapshot.mode !== "current") fields.push({ id: "current", label: "Target LED current", value: format(snapshot.current, "A") });
     const parts = snapshot.resistors.map(part => {
       const resistance = format(part.value, "Ω"), tolerance = `±${part.tolerance}%`;
+      const selected = assignedResistor(part);
       return { name: `R${part.id}`, summary: `${resistance}, ${tolerance}`,
-        values: { resistance: { label: "resistance", value: resistance }, tolerance: { label: "tolerance", value: tolerance } } };
+        values: { resistance: { label: "resistance", value: resistance }, tolerance: { label: "tolerance", value: tolerance },
+          device: { label: "part number", value: selected?.mpn ?? "—" } } };
     });
     for (const led of snapshot.leds) {
       const device = deviceName(led), low = formatVf(led.low), high = formatVf(led.high), spread = `±${formatVf(led.spread)}`;
@@ -1621,6 +1891,17 @@ const createLedMemory = (function (root) {
   }
 
   refresh();
+  const compactPartsList = window.matchMedia("(max-width: 650px)");
+  byId("partsList").open = !compactPartsList.matches;
+  compactPartsList.addEventListener("change", event => { byId("partsList").open = !event.matches; });
+  window.resistorCatalogReady = Promise.resolve().then(() => ResistorParts.load()).then(catalog => {
+    resistorCatalog = catalog;
+  }).catch(() => {
+    resistorCatalogFailed = true;
+  }).finally(() => {
+    renderPartsList();
+    if (nearbyResistor && !resistanceDialog.open) renderResistorChoices();
+  });
   window.ledCatalogReady = loadLedCatalog().catch(() => {}).then(syncLedColors);
   memory = createLedMemory({
     storageKey: "minipcb-led-current-memory-v1", defaultTitle: "LED Current", circuitTitle: () => "", describe, restore,

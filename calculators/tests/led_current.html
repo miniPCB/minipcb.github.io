@@ -47,8 +47,8 @@
       event.preventDefault(); downloaded = { name: event.target.download, blob: files.get(event.target.href) };
     });
 
-    check([...doc.scripts].length === 1 && doc.scripts[0].getAttribute("src") === "../js/led-current.js"
-      && query('link[rel="stylesheet"]').getAttribute("href") === "led_current.css", "the LED calculator loads its own script and stylesheet");
+    check([...doc.scripts].map(script => script.getAttribute("src")).join(",") === "../js/resistor-parts.js,../js/led-current.js"
+      && query('link[rel="stylesheet"]').getAttribute("href") === "led_current.css", "the LED calculator loads its own UI and the shared resistor catalog");
     check(field("current") === "20 mA" && field("voltage") === "5 V" && field("resistance") === "150 Ω"
       && field("power") === "100 mW" && field("ledDrop") === "2 V" && field("resistorPower") === "60 mW", "the default series circuit obeys Ohm’s and Kirchhoff’s laws");
     check(get("targetCurrent").readOnly && !get("voltage").readOnly && !get("resistance-1").readOnly,
@@ -407,6 +407,55 @@
       "generic devices use an advisory threshold instead of a datasheet rating");
     change(target, "20 mA"); change(tolerance, "5");
     check(overCurrent.hidden, "a tolerance-only crossing does not turn the generic guideline into a rated limit");
+
+    await win.resistorCatalogReady;
+    change(device(1), "vishay-vlmo1500-gs08");
+    mode("current"); change(tolerance, "0");
+    change(get("resistance-1"), "100 Ω"); change(get("resistance-2"), "100 Ω");
+    change(supply, "8.06 V");
+    mode("resistance"); change(target, "20 mA");
+    const chooser = () => query('[data-resistance-choice="2"]');
+    chooser().scrollIntoView({ block: "center" });
+    await wait(40);
+    chooser().focus();
+    pressMenuKey("Enter");
+    const suggestions = get("resistorSuggestions"), confirmation = get("calculatedResistanceDialog"), bounds = suggestions.getBoundingClientRect();
+    const nearby = [...suggestions.querySelectorAll("button")];
+    check(!suggestions.hidden && doc.activeElement === nearby[0] && bounds.left >= 0 && bounds.right <= doc.documentElement.clientWidth
+      && bounds.top >= 0 && bounds.bottom <= doc.documentElement.clientHeight
+      && nearby.some(button => button.textContent.includes("TNPW0805")) && nearby.some(button => button.textContent.includes("M55342E06")),
+      "the calculated resistor opens a keyboard-accessible picker with both families on a phone");
+    const tnpw = nearby.find(button => button.dataset.resistance === "102" && button.textContent.includes("TNPW"));
+    tnpw.click();
+    check(confirmation.open && get("resistance-2").value === "101.5", "a suggested resistor waits for the designer to choose a solve mode");
+    get("calculatedResistanceCancel").click();
+    await wait(40);
+    check(!confirmation.open && !suggestions.hidden && doc.activeElement === tnpw && get("resistance-2").value === "101.5",
+      "cancel returns to the same suggestion and preserves the calculated value");
+    tnpw.click();
+    query('[data-resistance-solve="voltage"]').click();
+    check(!confirmation.open && suggestions.hidden && field("voltage") === "8.07 V" && field("current") === "20 mA"
+      && get("resistance-1").value === "101.5" && get("resistance-2").value === "102",
+      "Find Voltage adopts the selected resistor while preserving target current and the other series value");
+
+    const partsList = get("partsListRows");
+    if (!get("partsList").open) get("partsListTitle").click();
+    let copiedBom;
+    Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: { writeText: async text => { copiedBom = text; } } });
+    get("copyPartsList").click();
+    await wait(30);
+    check(partsList.textContent.includes("VLMO1500-GS08") && partsList.textContent.includes("TNPW0805")
+      && copiedBom?.includes("R2\t102 Ω") && copiedBom.includes("VLMO1500-GS08") && copiedBom.includes("M55342 PN")
+      && get("partsListStatus").textContent === "BOM copied.",
+      "the parts list displays real resistor and LED numbers and copies a spreadsheet-ready BOM");
+
+    mode("resistance");
+    chooser().dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    const military = [...suggestions.querySelectorAll("button")].find(button => button.dataset.resistance !== "102" && button.textContent.includes("M55342"));
+    military.click();
+    query('[data-resistance-solve="current"]').click();
+    check(field("voltage") === "8.07 V" && field("current") !== "20 mA" && get("resistance-2").value === military.dataset.resistance
+      && partsList.textContent.includes("M55342E06"), "Find Current retains the supply and recalculates with the adopted military resistor");
 
     await wait(1150);
     const legacy = JSON.parse(localStorage.getItem(key));
