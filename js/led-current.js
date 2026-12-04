@@ -612,7 +612,8 @@ const createLedMemory = (function (root) {
   const resistorFields = new Map(), ledColors = new Map();
   const options = byId("partOptions"), partSettings = byId("partSettings");
   const addPart = byId("addInSeries"), removePart = byId("removePart");
-  let selectedPart;
+  const constructionMenu = byId("ledConstructionMenu"), addLed = byId("addLedInSeries");
+  let selectedPart, constructionLed;
 
   function trackNumber(input, write, round = value => value) {
     const update = event => {
@@ -630,8 +631,42 @@ const createLedMemory = (function (root) {
     input.addEventListener("blur", event => { if (drafts.has(input)) update(event); });
   }
 
-  function focusPart({ diode, id, insert }) {
-    artwork.querySelector(insert ? `[data-insert-led="${id}"]` : `[data-part-options="${diode ? "D" : "R"}${id}"]`)?.focus();
+  function focusPart({ diode, id }) {
+    artwork.querySelector(`[data-part-options="${diode ? "D" : "R"}${id}"]`)?.focus();
+  }
+
+  function ledSymbol(id) {
+    return artwork.querySelector(`[data-insert-led="${id}"]`);
+  }
+
+  function openConstruction(id, clientX, clientY) {
+    closeConstruction();
+    const led = state.leds.find(part => part.id === id);
+    constructionLed = id;
+    byId("ledConstructionTarget").textContent = `D${id} · ${presets[led.device].label}`;
+    constructionMenu.hidden = false;
+    addLed.focus({ preventScroll: true });
+    const symbol = ledSymbol(id);
+    symbol.setAttribute("aria-expanded", "true");
+    const bounds = symbol.getBoundingClientRect(), { clientWidth, clientHeight } = document.documentElement;
+    constructionMenu.style.left = `${Math.max(12, Math.min(clientX ?? bounds.left, clientWidth - constructionMenu.offsetWidth - 12))}px`;
+    constructionMenu.style.top = `${Math.max(12, Math.min(clientY ?? bounds.bottom, clientHeight - constructionMenu.offsetHeight - 12))}px`;
+  }
+
+  function closeConstruction(restoreFocus = false) {
+    if (constructionMenu.hidden) return;
+    constructionMenu.hidden = true;
+    const symbol = ledSymbol(constructionLed);
+    symbol?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) symbol?.focus({ preventScroll: true });
+    constructionLed = undefined;
+  }
+
+  function insertSeriesPart(diode, id) {
+    const parts = diode ? state.leds : state.resistors;
+    const added = diode ? create(nextLed++) : { id: nextResistor++, value: 150, tolerance: 1 };
+    parts.splice(parts.findIndex(part => part.id === id) + 1, 0, added);
+    return added.id;
   }
 
   function updateForwardSummary() {
@@ -644,35 +679,29 @@ const createLedMemory = (function (root) {
       : `At ${format(result.current, "A")}, the estimated Vf is ${drop}.`;
   }
 
-  function openPart(diode, id, insert = false) {
+  function openPart(diode, id) {
+    closeConstruction();
     const parts = diode ? state.leds : state.resistors;
     const part = parts.find(part => part.id === id);
     const type = diode ? "LED" : "resistor";
-    selectedPart = { diode, id, insert };
-    byId("partOptionsTitle").textContent = insert ? "Insert an LED in series?" : diode ? `D${id} forward voltage` : `R${id} options`;
-    addPart.textContent = `Add ${type} in series`;
-    addPart.hidden = diode && !insert;
+    selectedPart = { diode, id };
+    byId("partOptionsTitle").textContent = diode ? `D${id} forward voltage` : `R${id} options`;
+    addPart.hidden = diode;
     removePart.textContent = `Remove ${type}`;
-    removePart.hidden = insert;
     removePart.disabled = parts.length === 1;
-    byId("partOptionsCancel").hidden = !insert;
-    if (insert) {
-      partSettings.textContent = `Add a new LED immediately after D${id}.`;
-    } else {
-      partSettings.replaceChildren(byId(diode ? "ledTemplate" : "resistorTemplate").content.cloneNode(true));
-      if (diode) {
-        for (const input of partSettings.querySelectorAll("[data-led-field]")) {
-          const name = input.dataset.ledField;
-          input.value = Number.isFinite(part[name]) ? roundVf(part[name]) : "";
-          trackNumber(input, value => { part[name] = value; }, roundVf);
-        }
-        updateForwardSummary();
-      } else {
-        const tolerance = partSettings.querySelector("[data-tolerance]");
-        tolerance.value = part.tolerance;
-        byId("resistanceHelp").hidden = state.mode !== "resistance";
-        trackNumber(tolerance, value => { part.tolerance = value; });
+    partSettings.replaceChildren(byId(diode ? "ledTemplate" : "resistorTemplate").content.cloneNode(true));
+    if (diode) {
+      for (const input of partSettings.querySelectorAll("[data-led-field]")) {
+        const name = input.dataset.ledField;
+        input.value = Number.isFinite(part[name]) ? roundVf(part[name]) : "";
+        trackNumber(input, value => { part[name] = value; }, roundVf);
       }
+      updateForwardSummary();
+    } else {
+      const tolerance = partSettings.querySelector("[data-tolerance]");
+      tolerance.value = part.tolerance;
+      byId("resistanceHelp").hidden = state.mode !== "resistance";
+      trackNumber(tolerance, value => { part.tolerance = value; });
     }
     options.showModal();
   }
@@ -750,7 +779,26 @@ const createLedMemory = (function (root) {
     refresh();
   });
   byId("partOptionsClose").addEventListener("click", () => options.close());
-  byId("partOptionsCancel").addEventListener("click", () => options.close());
+  addLed.addEventListener("click", () => {
+    if (constructionLed === undefined) return;
+    const newId = insertSeriesPart(true, constructionLed);
+    closeConstruction();
+    refresh();
+    ledSymbol(newId).focus();
+  });
+  constructionMenu.addEventListener("keydown", event => {
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      closeConstruction(true);
+    }
+  });
+  document.addEventListener("pointerdown", event => {
+    if (!constructionMenu.contains(event.target)) closeConstruction();
+  });
+  document.addEventListener("scroll", event => {
+    if (!constructionMenu.contains(event.target)) closeConstruction(true);
+  }, true);
+  window.addEventListener("resize", () => closeConstruction(true));
   options.addEventListener("close", () => {
     if (!selectedPart || options.open) return;
     for (const input of partSettings.querySelectorAll("input")) drafts.delete(input);
@@ -759,11 +807,7 @@ const createLedMemory = (function (root) {
     memory?.schedule();
   });
   addPart.addEventListener("click", () => {
-    const { diode, id } = selectedPart;
-    const parts = diode ? state.leds : state.resistors;
-    const part = diode ? create(nextLed++) : { id: nextResistor++, value: 150, tolerance: 1 };
-    parts.splice(parts.findIndex(entry => entry.id === id) + 1, 0, part);
-    selectedPart.id = part.id;
+    selectedPart.id = insertSeriesPart(false, selectedPart.id);
     options.close();
     refresh();
   });
@@ -958,23 +1002,30 @@ const createLedMemory = (function (root) {
     panel(group, left, y - 66, cardWidth, 132);
     const hit = svg(group, "rect", { x: x - 31, y: y - 30, width: 53, height: 60, rx: 6, fill: "transparent",
       class: "symbol-hit", "data-editor-only": "", ...(diode ? { tabindex: 0, role: "button",
-        "aria-label": `Insert an LED after D${id}`, "aria-haspopup": "dialog", "aria-controls": "partOptions", "data-insert-led": id } : {}) });
+        "aria-label": `D${id} construction options`, "aria-haspopup": "menu", "aria-controls": "ledConstructionMenu",
+        "aria-expanded": String(constructionLed === id), "data-insert-led": id } : {}) });
     const trigger = svg(group, "g", { tabindex: 0, role: "button", class: "part-trigger",
       "aria-label": diode ? `Edit D${id} forward voltage` : `Options for ${caption}`, "aria-haspopup": "dialog", "aria-controls": "partOptions",
       "data-part-options": `${diode ? "D" : "R"}${id}` });
     for (const control of [hit, trigger]) {
-      const activate = () => openPart(diode, id, diode && control === hit);
+      const isLedSymbol = diode && control === hit;
+      const activate = isLedSymbol ? () => openConstruction(id) : () => openPart(diode, id);
       control.addEventListener("pointerdown", event => {
         // Keep the click target in place if committing a value will redraw the symbols.
         if (event.button === 0 && drafts.has(document.activeElement)) event.preventDefault();
       });
       control.addEventListener("click", activate);
       control.addEventListener("keydown", event => {
-        if (!["Enter", " "].includes(event.key)) return;
+        if (!["Enter", " "].includes(event.key) && !(isLedSymbol && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")))) return;
         event.preventDefault();
         activate();
       });
     }
+    if (diode) hit.addEventListener("contextmenu", event => {
+      event.preventDefault();
+      if (event.button === 2 || event.clientX || event.clientY) openConstruction(id, event.clientX, event.clientY);
+      else openConstruction(id);
+    });
     const fieldX = left + 10, fieldWidth = cardWidth - 20, fieldHeight = narrow ? 44 : 34;
     if (diode) {
       const referenceWidth = Math.max(31, caption.length * 11 + 7);
@@ -1277,6 +1328,7 @@ const createLedMemory = (function (root) {
       throw new Error("The saved LED circuit is invalid.");
     }
     state = snapshot;
+    closeConstruction();
     drafts.clear();
     nextLed = Math.max(nextLed, ...state.leds.map(led => led.id + 1));
     nextResistor = Math.max(nextResistor, ...state.resistors.map(part => part.id + 1));

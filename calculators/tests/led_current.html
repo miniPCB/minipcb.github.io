@@ -32,6 +32,7 @@
       element.dispatchEvent(new win.Event("change", { bubbles: true }));
     };
     const led = id => query(`#schematic [data-led="${id}"]`);
+    const symbol = id => query(`[data-insert-led="${id}"]`);
     const vf = key => query(`#partOptions [data-led-field="${key}"]`);
     const openPart = (part, bySymbol = false) => query(bySymbol ? `[data-led="${part.slice(1)}"] .symbol-hit` : `[data-part-options="${part}"]`)
       .dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
@@ -66,18 +67,20 @@
     change(tolerance, "0");
     const arrows = led(1).querySelector("[data-emission-arrows]");
     check(arrows.getAttribute("d").includes("l-13 13m0 -6v6h6"), "the LED arrows point down and away from the junction");
+    const construction = get("ledConstructionMenu"), addLed = get("addLedInSeries");
+    const pressMenuKey = key => doc.activeElement.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
     openPart("D1", true);
-    check(get("partOptions").open && get("partOptionsTitle").textContent === "Insert an LED in series?"
-      && get("partSettings").textContent.includes("after D1") && get("removePart").hidden,
-      "clicking the symbol asks where to insert another LED");
-    await closePart("partOptionsCancel");
-    check(!led(2), "canceling insertion leaves the string intact");
+    check(!construction.hidden && construction.getAttribute("role") === "menu" && !get("partOptions").open
+      && get("ledConstructionTarget").textContent === "D1 · Red" && doc.activeElement === addLed,
+      "clicking the LED symbol opens its construction menu and focuses the series action");
+    pressMenuKey("Escape");
+    check(construction.hidden && !led(2) && doc.activeElement === symbol(1), "Escape dismisses the menu and returns focus to D1");
     openPart("D1", true);
-    await closePart("addInSeries");
-    check(doc.activeElement === query('[data-insert-led="2"]'), "adding a device focuses its schematic symbol");
-    doc.activeElement.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    check(get("partOptions").open && get("partSettings").textContent.includes("after D2"), "series insertion can be opened from the keyboard");
-    await closePart("partOptionsCancel");
+    addLed.click();
+    check(construction.hidden && doc.activeElement === symbol(2), "the series action inserts immediately and focuses the new symbol");
+    pressMenuKey("Enter");
+    check(!construction.hidden && get("ledConstructionTarget").textContent === "D2 · Red", "series insertion opens from the keyboard");
+    pressMenuKey("Escape");
     change(query('#schematic [data-led-color="2"]'), "blue");
     check(doc.querySelectorAll("#schematic [data-led]").length === 2 && field("current") === "2.6316 mA", "inserting a blue LED lowers the current at the same supply");
     check(led(2).querySelector("[data-component-drop]").textContent === "Vf 2.84 V", "the estimated forward drop displays two decimal places");
@@ -86,7 +89,7 @@
     change(vf("low"), "2.8"); change(vf("high"), "3.104"); change(vf("spread"), "0.1");
     check(vf("high").value === "3.1", "the forward-voltage editor rounds committed values to hundredths");
     await closePart();
-    openPart("D1", true); await closePart("addInSeries");
+    openPart("D1", true); addLed.click();
     check([...doc.querySelectorAll("#schematic [data-led]")].map(part => part.dataset.led).join(",") === "1,3,2",
       "series insertion places the new LED after the selected device");
     openPart("D3"); await closePart("removePart");
@@ -150,6 +153,12 @@
         && win.getComputedStyle(input).fontSize === "16px", `the circuit and editable fields fit at ${width}px`);
       const color = query('#schematic [data-led-color="2"]');
       check(color.getBoundingClientRect().height >= 44 && color.getBoundingClientRect().right <= frame.clientWidth, `the color dropdown fits at ${width}px`);
+      symbol(2).scrollIntoView({ block: "center" }); await wait(40);
+      openPart("D2", true);
+      const menuBox = construction.getBoundingClientRect();
+      check(!construction.hidden && menuBox.left >= 0 && menuBox.right <= doc.documentElement.clientWidth
+        && menuBox.top >= 0 && menuBox.bottom <= doc.documentElement.clientHeight, `the construction menu fits at ${width}px`);
+      pressMenuKey("Escape");
       openPart("D2");
       check(get("partOptions").open && vf("high").getBoundingClientRect().right < frame.clientWidth, `LED options fit at ${width}px`);
       await closePart();
