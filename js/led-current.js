@@ -1669,10 +1669,12 @@ const createLedMemory = (function (root) {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
       const { part } = led;
       const value = formatVf(voltage), footprint = part?.package ?? "—";
-      const wavelength = part?.peakWavelengthNm ? ` (${part.peakWavelengthNm} nm)` : "";
-      const description = part ? `${part.manufacturer} ${part.type}${wavelength} · ${footprint}` : `${deviceName(led)} LED`;
+      const description = ["LED", presets[led.device].label];
+      if (part?.peakWavelengthNm) description.push(`${part.peakWavelengthNm} nm`);
+      if (Number.isFinite(voltage)) description.push(`${result.current === 0 ? "Drop" : "Vf"} ${value}`);
+      if (part) description.push(footprint);
       append([`D${led.id}`, "1", value, "—", footprint, part?.partNumber ?? "—",
-        `${description} · ${result.current === 0 ? "Drop" : "Vf"} ${value}`, "—", "—", part ? "Applied" : "Unassigned"]);
+        description.join(", "), "—", "—", part ? "Applied" : "Unassigned"]);
     }
     const content = rows.map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n";
     if (content !== partsListText) {

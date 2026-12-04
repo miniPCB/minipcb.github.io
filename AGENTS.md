@@ -64,4 +64,6 @@ HTML, Markdown, or JavaScript are valid.
 ## Notes
 - Avoid touching files not needed for the task.
 - Prefer European (IEC rectangular) resistor symbols in miniPCB schematic and calculator drawings.
+- Use a comma and a space as the only field delimiter within parts-list descriptions,
+  including descriptions in copied and exported BOMs. Preserve decimal points in numeric values.
 - For calculator work, including related JavaScript and exports, read [calculators/AGENTS.md](calculators/AGENTS.md).

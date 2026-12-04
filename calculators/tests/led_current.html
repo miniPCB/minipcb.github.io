@@ -24,6 +24,8 @@
     await loaded;
     const win = frame.contentWindow, doc = win.document;
     const get = id => doc.getElementById(id), query = selector => doc.querySelector(selector);
+    const partsList = get("partsListRows");
+    const ledDescription = id => [...partsList.rows].find(row => row.cells[0].textContent === `D${id}`).cells[2].textContent;
     const field = key => query(`[data-field="${key}"]`).textContent;
     const range = key => query(`[data-operating-range="${key}"]`).textContent;
     const mode = name => query(`[data-mode="${name}"]`).click();
@@ -51,6 +53,7 @@
       && query('link[rel="stylesheet"]').getAttribute("href") === "led_current.css", "the LED calculator loads its own UI and the shared resistor catalog");
     check(field("current") === "20 mA" && field("voltage") === "5 V" && field("resistance") === "150 Ω"
       && field("power") === "100 mW" && field("ledDrop") === "2 V" && field("resistorPower") === "60 mW", "the default series circuit obeys Ohm’s and Kirchhoff’s laws");
+    check(ledDescription(1) === "LED, Red, Vf 2 V", "the generic LED description uses only available fields");
     check(get("targetCurrent").readOnly && !get("voltage").readOnly && !get("resistance-1").readOnly,
       "Find Current exposes the known inputs and locks the solved current");
     check([...doc.querySelectorAll(".diagram input, .diagram select")].every(input => input.closest("#schematic"))
@@ -202,6 +205,8 @@
     check(field("current") === "0 A" && field("resistorDrop") === "0 V" && field("ledDrop") === "1 V", "an off LED string takes the supply drop and carries zero modeled current");
     check(!get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && get("designPromptText").textContent.includes("4.43 V")
       && led(2).querySelector("[data-component-drop]").textContent.startsWith("Drop "), "the off-state prompt reports turn-on and distinguishes terminal drop from Vf");
+    check(ledDescription(2) === `LED, Blue, ${led(2).querySelector("[data-component-drop]").textContent}`,
+      "an off LED description labels the actual terminal drop");
     change(get("voltage"), "-1 V");
     check(!get("calculationStatus").hidden && field("current") === "—" && get("lowCurrentPrompt").hidden,
       "reverse drive is rejected by the forward-only model");
@@ -378,6 +383,9 @@
     change(target, "20 mA");
     check(field("resistance") === "120 Ω" && field("ledDrop") === "2.6 V",
       "Find Resistance uses the two infrared forward-voltage models in series");
+    check(ledDescription(1) === "LED, Infrared, 780 nm, Vf 1.4 V, 5 mm through-hole"
+      && ledDescription(2) === "LED, Infrared, 940 nm, Vf 1.2 V, 5 mm through-hole",
+      "catalog LED descriptions include each wavelength before Vf and package");
     openPart("D2");
     check(query("[data-led-source] a").textContent.includes("TSAL6200 (940 nm)")
       && query("[data-led-conditions]").textContent.includes("pulse measurements")
@@ -416,7 +424,6 @@
     change(get("resistance-1"), "100 Ω"); change(get("resistance-2"), "100 Ω");
     change(supply, "8.06 V");
     mode("resistance"); change(target, "20 mA");
-    const partsList = get("partsListRows");
     check([...partsList.parentElement.tHead.rows[0].cells].map(cell => cell.textContent).join(",") ===
       "Ref Des,PN,Description,Pstress,Vstress", "the parts list has a single part-number column");
     check(partsList.rows[1].cells[1].textContent === "—" && partsList.rows[1].cells[2].textContent.includes("101.5 Ω"),
@@ -451,13 +458,14 @@
     get("copyPartsList").click();
     await wait(30);
     const [bomHeader, ...bomRows] = copiedBom?.trim().split("\r\n") ?? [];
+    const orangeDescription = "LED, Orange, Vf 2 V, 0402 SMD";
     check(partsList.rows[1].cells[1].textContent.startsWith("TNPW0805")
-      && partsList.rows[2].cells[1].textContent === "VLMO1500-GS08" && !partsList.rows[2].cells[2].textContent.includes("VLMO1500-GS08")
+      && partsList.rows[2].cells[1].textContent === "VLMO1500-GS08" && ledDescription(1) === orangeDescription
       && bomHeader === "Reference\tQty\tValue\tTolerance\tFootprint\tPN\tDescription\tPstress\tVstress\tPart status"
       && bomRows.some(row => row.startsWith("R2\t1\t102 Ω") && row.split("\t")[5].startsWith("TNPW0805"))
-      && bomRows.some(row => row.startsWith("D1\t") && row.split("\t")[5] === "VLMO1500-GS08")
+      && bomRows.some(row => row.startsWith("D1\t") && row.split("\t").slice(5, 7).join("\t") === `VLMO1500-GS08\t${orangeDescription}`)
       && get("partsListStatus").textContent === "BOM copied.",
-      "the parts list and copied BOM share a PN column populated with resistor and LED numbers");
+      "the parts list and copied BOM share part numbers and the LED description");
     check(partsList.rows[1].cells[3].textContent === "29.14%" && partsList.rows[1].cells[4].textContent === "1.36%"
       && partsList.rows[0].cells[4].textContent === "1.35%" && partsList.rows[2].cells[3].textContent === "—",
       "stress columns use actual resistor ratings, the TNPW 0805 reference, or a dash when unassessed");

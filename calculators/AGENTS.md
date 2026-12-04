@@ -160,8 +160,10 @@ not add a permission or confirmation step to an authorized task.
   Keep parts-list text at a stable 16 px across viewport sizes; reflow columns
   into stacked rows when needed rather than scaling text to fit the screen.
   Preserve ordinary browser zoom and complete part numbers on phones.
-  Descriptions include the physical part's TCR in ppm/C (assigned catalog TCR takes precedence
-  over the manual operating-condition default). Preserve full BOM/export data.
+  Resistor descriptions include the physical part's TCR in ppm/C (assigned catalog TCR takes
+  precedence over the manual operating-condition default). LED descriptions list LED, color,
+  wavelength, Vf, and package in that order. Omit unavailable fields and label the terminal
+  voltage as Drop when the LEDs are off. Preserve full BOM/export data.
 - Keep Pstress and Vstress compact and tied to each actual part's ratings. Label
   nominal versus worst-case results accurately. Format stress as nonnegative
   percentages with two decimals; missing ratings are unassessed, not zero.
