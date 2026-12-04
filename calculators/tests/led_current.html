@@ -268,9 +268,12 @@
     await win.ledCatalogReady;
     const device = id => query(`#schematic [data-led-color="${id}"]`);
     const colors = [...device(1).querySelectorAll("optgroup")];
-    check(colors.map(group => group.label).join(",") === "Red,Orange,Yellow,Green,Blue,White"
-      && colors.every(group => group.children.length >= 2) && device(1).options.length >= 17,
-      "the schematic dropdown offers generic and datasheet models for all six colors");
+    check(colors.map(group => group.label).join(",") === "Red,Orange,Yellow,Green,Blue,White,Infrared"
+      && colors.every(group => group.children.length >= 2) && device(1).options.length >= 22,
+      "the schematic dropdown groups the visible and infrared LED models");
+    const infrared = colors.find(group => group.label === "Infrared");
+    check([...infrared.children].map(option => option.text).join(",") === "Infrared,780 nm,850 nm,890 nm,940 nm",
+      "the infrared devices are listed by peak wavelength");
     change(device(1), "vishay-vlmo1500-gs08");
     openPart("D1");
     check(vf("low").value === "1.8" && vf("high").value === "2" && query("[data-led-source] a").textContent.includes("VLMO1500-GS08"),
@@ -352,6 +355,22 @@
     change(resistance, "2 MΩ");
     check(unitList(resistance) === "Ω,kΩ" && sourceUnits(resistance).value === "k" && resistance.value === "2000",
       "a large resistance uses kilohms without adding a dropdown option");
+
+    change(device(1), "roithner-eld-780-525");
+    change(device(2), "vishay-tsal6200");
+    mode("resistance");
+    change(supply, "5 V");
+    change(target, "20 mA");
+    check(field("resistance") === "120 Ω" && field("ledDrop") === "2.6 V",
+      "Find Resistance uses the two infrared forward-voltage models in series");
+    openPart("D2");
+    check(query("[data-led-source] a").textContent.includes("TSAL6200 (940 nm)")
+      && query("[data-led-conditions]").textContent.includes("pulse measurements")
+      && vf("high").value === "1.35", "the editor identifies the infrared wavelength, source, and pulsed Vf data");
+    await closePart();
+    get("markdownDownload").click();
+    check((await downloaded.blob.text()).includes("TSAL6200 (940 nm)"),
+      "the Markdown report identifies the infrared part by peak wavelength");
 
     await wait(1150);
     const legacy = JSON.parse(localStorage.getItem(key));

@@ -401,7 +401,8 @@ const createLedMemory = (function (root) {
     yellow: { label: "Yellow", low: 1.9, high: 2.4 },
     green: { label: "Green", low: 2, high: 2.4 },
     blue: { label: "Blue", low: 2.9, high: 3.3 },
-    white: { label: "White", low: 2.9, high: 3.2 }
+    white: { label: "White", low: 2.9, high: 3.2 },
+    infrared: { label: "Infrared", low: 1.2, high: 1.4 }
   };
   const catalog = new Map();
 
@@ -411,7 +412,8 @@ const createLedMemory = (function (root) {
       || ![part.label, part.manufacturer, part.partNumber, part.package, part.type].every(value => typeof value === "string" && value.trim())
       || typeof part.source?.url !== "string" || !part.source.url.startsWith("https://") || !URL.canParse(part.source.url)
       || !Number.isFinite(part.temperature?.celsius) || !["ambient", "junction", "solder point"].includes(part.temperature.reference)
-      || !Number.isFinite(part.maxDcCurrentMa)) return false;
+      || !Number.isFinite(part.maxDcCurrentMa)
+      || (part.color === "infrared" && !(Number.isFinite(part.peakWavelengthNm) && part.peakWavelengthNm > 0))) return false;
     const [low, high] = part.points;
     return part.points.every(point => point && Number.isFinite(point.currentMa) && point.currentMa > 0
       && Number.isFinite(point.volts) && point.volts > 0 && ["typical-table", "typical-curve"].includes(point.basis))
@@ -447,7 +449,10 @@ const createLedMemory = (function (root) {
   }
 
   function deviceName(led) {
-    return led.part ? `${led.part.manufacturer} ${led.part.partNumber}` : presets[led.device].label;
+    const part = led.part;
+    if (!part) return presets[led.device].label;
+    const wavelength = part.peakWavelengthNm ? ` (${part.peakWavelengthNm} nm)` : "";
+    return `${part.manufacturer} ${part.partNumber}${wavelength}`;
   }
 
   function create(id) {
@@ -828,8 +833,9 @@ const createLedMemory = (function (root) {
       link.href = source.url;
       details.querySelector("[data-led-package]").textContent = `${type} · ${footprint}`;
       const estimated = points.some(point => point.basis === "typical-curve") ? " Values read from graphs are approximate." : "";
+      const pulsed = points.some(point => point.pulseWidthUs) ? " The Vf data come from pulse measurements." : "";
       details.querySelector("[data-led-conditions]").textContent =
-        `Typical Vf at ${temperature.celsius} °C (${temperature.reference}).${estimated} The absolute DC limit is ${format(maxDcCurrentMa / 1000, "A")} under the datasheet’s conditions.`;
+        `Typical Vf at ${temperature.celsius} °C (${temperature.reference}).${estimated}${pulsed} The absolute DC limit is ${format(maxDcCurrentMa / 1000, "A")} under the datasheet’s conditions.`;
       details.hidden = false;
     }
     for (const input of partSettings.querySelectorAll("input[data-led-field]")) {
