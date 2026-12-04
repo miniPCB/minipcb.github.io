@@ -1026,6 +1026,24 @@
     check(resistorValue(1).textContent === "12 pΩ" && schematicInput("resistance-1").value === "12"
       && schematicUnit("resistance-1").value === "p" && field("power") === "12 pW",
       "Find Resistance uses the same engineering prefixes for solved resistance and power");
+
+    mode("voltage");
+    enterValue("resistance-1", "1 mΩ"); enterValue("current", "12 rA");
+    pickTolerance("current", "0"); pickTolerance(1, "5");
+    const powerNotation = "1.44\u2009×\u200910⁻⁵⁵ W", powerBounds = "(1.368 to 1.512)\u2009×\u200910⁻⁵⁵ W";
+    for (const width of [1280, 390, 320]) {
+      frame.style.width = `${width}px`; await wait(250);
+      check(operatingValue("power").textContent === powerNotation && operatingValue("power").getAttribute("font-size") === "34"
+        && operatingRange("power") === powerBounds && operatingTextFits(),
+        `the power tile shows readable scientific notation and a shared range exponent at ${width}px`);
+    }
+    downloaded = undefined;
+    requestImage("svg");
+    for (let attempt = 0; !downloaded && attempt < 40; attempt++) await wait(50);
+    const powerExport = new DOMParser().parseFromString(await downloaded.text(), "image/svg+xml");
+    check(powerExport.querySelector('[data-operating-value="power"]').textContent === powerNotation
+      && powerExport.querySelector('[data-operating-range="power"]').textContent === powerBounds,
+      "the exported power tile retains its exponent typography");
     document.body.dataset.status = "PASS";
   } catch (error) {
     messages.push(`FAIL ${error.stack || error}`);

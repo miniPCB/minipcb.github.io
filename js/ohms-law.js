@@ -443,8 +443,9 @@
     return value => textMeasure.measureText(value).width <= width;
   }
 
-  function fitQuantity(amount, suffix, fits) {
-    if (fits(amount + suffix)) return amount + suffix;
+  function fitQuantity(amount, suffix, fits, render = value => value) {
+    const full = render(amount + suffix);
+    if (fits(full)) return full;
     // Keep the sign, whole digits and exponent intact. Try scientific notation
     // when it leaves room for more significant digits.
     let best = `…${suffix}`, bestDigits = 0;
@@ -455,13 +456,27 @@
       const minimum = decimal === -1 ? mantissa.length : decimal;
       for (let length = mantissa.length; length >= minimum; length--) {
         const clipped = mantissa.slice(0, length).replace(/\.$/, "");
-        if (!Number(clipped) || !fits(clipped + ending)) continue;
+        if (!Number(clipped)) continue;
+        const candidate = render(clipped + ending);
+        if (!fits(candidate)) continue;
         const digits = clipped.replace(/[.-]/g, "").replace(/^0+/, "").length;
-        if (digits > bestDigits) { best = clipped + ending; bestDigits = digits; }
+        if (digits > bestDigits) { best = candidate; bestDigits = digits; }
         break;
       }
     }
     return best;
+  }
+
+  function powerNotation(reading) {
+    return reading.replace(/e(\+|-)?(\d+)/g, (_, sign, digits) => {
+      const exponent = (sign === "-" ? "⁻" : "") + [...digits].map(digit => "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit]).join("");
+      return `\u2009×\u200910${exponent}`;
+    });
+  }
+
+  function powerRangeNotation(range) {
+    const shared = range.match(/^(\S+)e([+-]?\d+) W to (\S+)e\2 W$/);
+    return powerNotation(shared ? `(${shared[1]} to ${shared[3]})e${shared[2]} W` : range);
   }
 
   function setQuantityReadout(label, value, unit, width) {
@@ -470,7 +485,8 @@
       return;
     }
     const prefix = engineeringPrefix(value);
-    label.textContent = fitQuantity(quantityAmount(value, prefix), ` ${prefix}${unit}`, quantityFits(width, getComputedStyle(label)));
+    label.textContent = fitQuantity(quantityAmount(value, prefix), ` ${prefix}${unit}`,
+      quantityFits(width, getComputedStyle(label)), unit === "W" ? powerNotation : undefined);
   }
 
   function editorTextFits(input) {
@@ -1043,7 +1059,7 @@
         "data-operating-value": field, "data-value-role": role, "text-anchor": "end", "dominant-baseline": "central", "font-weight": 700
       });
       const interval = rangeText(result.ranges?.[field], unit);
-      const range = text(tile, valueX, tileY + 62, interval, 24, accent, {
+      const range = text(tile, valueX, tileY + 62, field === "power" ? powerRangeNotation(interval) : interval, 24, accent, {
         "data-operating-range": field, "aria-label": `Tolerance range ${interval === "—" ? "unavailable" : interval}`,
         "text-anchor": "end", "dominant-baseline": "central", "font-weight": 600
       });
