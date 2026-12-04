@@ -556,20 +556,21 @@ const createLedMemory = (function (root) {
     const rRange = [-1, 1].map(sign => add(values.map((value, index) => value * (1 + sign * resistors[index].tolerance / 100))));
     const drivenByCurrent = mode === "voltage", drive = drivenByCurrent ? current : voltage;
     const limits = [-1, 1].map(sign => drive * (1 + sign * tolerance / 100));
-    const corners = [-1, 1].flatMap(offset => {
-      const edge = string(leds, offset);
-      return rRange.flatMap(ohms => limits.map(input => {
-        const amps = drivenByCurrent ? input : edge.currentAt(input, ohms);
-        const volts = drivenByCurrent ? input * ohms + edge.voltageAt(input) : input;
-        return { voltage: volts, current: amps, power: volts * amps };
-      }));
-    });
+    const ledCorners = [-1, 1].map(offset => string(leds, offset));
+    const corners = ledCorners.flatMap(edge => rRange.flatMap(ohms => limits.map(input => {
+      const amps = drivenByCurrent ? input : edge.currentAt(input, ohms);
+      const volts = drivenByCurrent ? input * ohms + edge.voltageAt(input) : input;
+      return { voltage: volts, current: amps, power: volts * amps };
+    })));
+    // Find Voltage also checks the LED string when the calculated supply is applied as a fixed voltage.
+    const fixedSupplyCurrent = drivenByCurrent
+      ? [ledCorners[1].currentAt(voltage, rRange[1]), ledCorners[0].currentAt(voltage, rRange[0])] : undefined;
     const ranges = { resistance: rRange };
     for (const key of ["voltage", "current", "power"]) {
       const readings = corners.map(corner => corner[key]);
       ranges[key] = [Math.min(...readings), Math.max(...readings)];
     }
-    return { voltage, current, resistance, power, ranges, values, ledDrops, turnOnVoltage };
+    return { voltage, current, resistance, power, ranges, values, ledDrops, turnOnVoltage, fixedSupplyCurrent };
   }
 
   const byId = id => document.getElementById(id);
@@ -1316,10 +1317,43 @@ const createLedMemory = (function (root) {
     refresh();
   });
 
+  function currentExtreme(index) {
+    const current = result.ranges?.current[index], fixed = result.fixedSupplyCurrent?.[index];
+    const fixedSupply = Number.isFinite(fixed) && (!Number.isFinite(current) || (index === 0 ? fixed < current : fixed > current));
+    return { current: fixedSupply ? fixed : current, fixedSupply };
+  }
+
+  function currentCorner(index, fixedSupply) {
+    if (state.mode === "voltage" && !fixedSupply) return `At the ${index === 0 ? "low" : "high"} end of the entered current tolerance`;
+    const supply = format(fixedSupply ? result.voltage : result.ranges.voltage[index], "V");
+    const resistance = format(result.ranges.resistance[1 - index], "Ω");
+    const vf = state.leds.some(led => led.spread > 0) ? ` with ${index === 0 ? "high" : "low"} LED Vf` : "";
+    return `At ${fixedSupply ? `the calculated ${supply} supply` : supply} and ${resistance} total resistance${vf}`;
+  }
+
+  const lowCurrentGuideline = 1e-3;
+
+  function updateLowCurrentPrompt(off) {
+    const prompt = byId("lowCurrentPrompt"), [title, body] = prompt.children;
+    const tooLow = amps => Number.isFinite(amps) && amps < lowCurrentGuideline * (1 - 1e-12);
+    const { current: minimum, fixedSupply } = currentExtreme(0);
+    const nominalLow = off || tooLow(result.current), possibleLow = !nominalLow && tooLow(minimum);
+    prompt.hidden = !nominalLow && !possibleLow;
+    if (prompt.hidden) return;
+    const heading = possibleLow ? "Possible low LED current" : "Low LED current";
+    const guideline = format(lowCurrentGuideline, "A");
+    const message = possibleLow
+      ? `Nominal current is ${format(result.current, "A")}, meeting the ${guideline} guideline. ${currentCorner(0, fixedSupply)}, ${minimum === 0 ? "the LEDs could turn off (0 A)" : `current could fall to ${format(minimum, "A")}`}.`
+      : `Below ${guideline}, check the LED’s light output for your application.`;
+    if (title.textContent !== heading) title.textContent = heading;
+    if (body.textContent !== message) body.textContent = message;
+  }
+
   function updateOverCurrentPrompt() {
     const target = Boolean(result.targetDrops);
     const current = target ? state.current : result.current;
-    const upper = result.ranges?.current[1] ?? current;
+    const { current: maximum, fixedSupply } = currentExtreme(1);
+    const upper = Number.isFinite(maximum) ? maximum : current;
     // Ignore floating-point noise when the current equals the rating.
     const exceeds = (amps, limit) => amps > limit * (1 + 1e-12);
     const limit = Math.min(...state.leds.filter(led => led.part).map(led => led.part.maxDcCurrentMa / 1000));
@@ -1331,12 +1365,16 @@ const createLedMemory = (function (root) {
     if (exceeds(upper, limit)) {
       const led = state.leds.find(led => led.part?.maxDcCurrentMa / 1000 === limit);
       const rating = `D${led.id}’s continuous-current limit of ${format(limit, "A")}`;
-      heading = "LED overcurrent";
-      message = exceeds(current, limit) ? `${reading} of ${format(current, "A")} exceeds ${rating}.`
-        : `With tolerances, current could reach ${format(upper, "A")}, above ${rating}.`;
-    } else if (generic && exceeds(current, advisory)) {
+      const nominalOver = exceeds(current, limit);
+      heading = nominalOver ? "LED overcurrent" : "Possible LED overcurrent";
+      message = nominalOver ? `${reading} of ${format(current, "A")} exceeds ${rating}.`
+        : `Nominal current is ${format(current, "A")}, within ${rating}. ${currentCorner(1, fixedSupply)}, current could reach ${format(upper, "A")}.`;
+    } else if (generic && exceeds(upper, advisory)) {
       heading = "Possible LED overcurrent";
-      message = `${reading} is ${format(current, "A")}, above the generic ${format(advisory, "A")} guideline. Check D${generic.id}’s datasheet for its limit.`;
+      const guideline = `the generic ${format(advisory, "A")} guideline`;
+      const note = exceeds(current, advisory) ? `${reading} is ${format(current, "A")}, above ${guideline}.`
+        : `Nominal current is ${format(current, "A")}. ${currentCorner(1, fixedSupply)}, current could reach ${format(upper, "A")}, above ${guideline}.`;
+      message = `${note} Check D${generic.id}’s datasheet for its limit.`;
     }
     prompt.hidden = !message;
     if (message) {
@@ -1370,7 +1408,7 @@ const createLedMemory = (function (root) {
     const prompt = byId("designPrompt");
     const off = result.turnOnVoltage !== undefined;
     const overCurrent = updateOverCurrentPrompt();
-    byId("lowCurrentPrompt").hidden = !(off || (Number.isFinite(result.current) && result.current < 1e-3));
+    updateLowCurrentPrompt(off);
     // Give the overcurrent warning priority and ignore rounding noise at the advisory threshold.
     byId("highCurrentPrompt").hidden = overCurrent || !(result.current > 0.01 * (1 + 1e-12));
     prompt.hidden = !off && result.targetVf === undefined;
