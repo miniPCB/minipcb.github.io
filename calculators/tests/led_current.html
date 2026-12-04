@@ -414,6 +414,11 @@
     change(get("resistance-1"), "100 Ω"); change(get("resistance-2"), "100 Ω");
     change(supply, "8.06 V");
     mode("resistance"); change(target, "20 mA");
+    const partsList = get("partsListRows");
+    check([...partsList.parentElement.tHead.rows[0].cells].map(cell => cell.textContent).join(",") ===
+      "Ref Des,TNPW PN,M55342 PN,Description,Pstress,Vstress", "the parts list uses the Voltage Divider column order");
+    check(partsList.rows[1].cells[1].textContent === "—" && partsList.rows[1].cells[2].textContent === "—"
+      && partsList.rows[1].cells[3].textContent.includes("101.5 Ω"), "a noncatalog resistance leaves both family columns blank");
     const chooser = () => query('[data-resistance-choice="2"]');
     chooser().scrollIntoView({ block: "center" });
     await wait(40);
@@ -438,16 +443,21 @@
       && get("resistance-1").value === "101.5" && get("resistance-2").value === "102",
       "Find Voltage adopts the selected resistor while preserving target current and the other series value");
 
-    const partsList = get("partsListRows");
     if (!get("partsList").open) get("partsListTitle").click();
     let copiedBom;
     Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: { writeText: async text => { copiedBom = text; } } });
     get("copyPartsList").click();
     await wait(30);
-    check(partsList.textContent.includes("VLMO1500-GS08") && partsList.textContent.includes("TNPW0805")
-      && copiedBom?.includes("R2\t102 Ω") && copiedBom.includes("VLMO1500-GS08") && copiedBom.includes("M55342 PN")
+    const [bomHeader, ...bomRows] = copiedBom?.trim().split("\r\n") ?? [];
+    check(partsList.rows[1].cells[1].textContent.startsWith("TNPW0805")
+      && partsList.rows[2].cells[3].textContent.includes("VLMO1500-GS08")
+      && bomHeader === "Reference\tQty\tValue\tTolerance\tFootprint\tManufacturer part number\tTNPW PN\tM55342 PN\tDescription\tPstress\tVstress\tPart status"
+      && bomRows.some(row => row.startsWith("R2\t1\t102 Ω")) && bomRows.some(row => row.split("\t")[5] === "VLMO1500-GS08")
       && get("partsListStatus").textContent === "BOM copied.",
-      "the parts list displays real resistor and LED numbers and copies a spreadsheet-ready BOM");
+      "the parts list retains selected LED numbers and copies the Voltage Divider BOM fields");
+    check(partsList.rows[1].cells[4].textContent === "29.14%" && partsList.rows[1].cells[5].textContent === "1.36%"
+      && partsList.rows[0].cells[5].textContent === "4.06%" && partsList.rows[2].cells[4].textContent === "—",
+      "stress columns use actual resistor ratings, the lowest 0805 reference, or a dash when unassessed");
 
     mode("resistance");
     chooser().dispatchEvent(new win.MouseEvent("click", { bubbles: true }));

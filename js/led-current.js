@@ -818,7 +818,8 @@ const createLedMemory = (function (root) {
   function applyResistorChoice(mode) {
     if (!nearbyResistor?.part || state.mode !== "resistance" || !result.values) return;
     const { id, part: catalog } = nearbyResistor;
-    const selected = { mpn: catalog.mpn, case: catalog.case, familyId: catalog.familyId, resistanceOhms: catalog.resistanceOhms, tolerancePct: catalog.tolerancePct };
+    const { mpn, case: footprint, familyId, resistanceOhms, tolerancePct, powerW, workingVoltageV, tcrPpm } = catalog;
+    const selected = { mpn, case: footprint, familyId, resistanceOhms, tolerancePct, powerW, workingVoltageV, tcrPpm };
     const resistors = state.resistors.map((part, index) => {
       const next = { ...part };
       updateResistor(next, part.id === id
@@ -1583,12 +1584,11 @@ const createLedMemory = (function (root) {
   }
 
   function findResistorChoices(resistor, value) {
-    const maximumError = state.mode === "resistance" ? 10 : 0;
     return resistorFamilies.map(([id, label]) => {
       const matches = ResistorParts.suggest(resistorCatalog, id, {
         resistanceOhms: value,
         maxTolerancePct: Math.min(resistor.tolerance, 5),
-        maxErrorPct: maximumError,
+        maxErrorPct: 10,
         limit: Infinity
       });
       const distinct = new Map();
@@ -1600,52 +1600,84 @@ const createLedMemory = (function (root) {
     });
   }
 
-  const partsListHeader = ["Reference", "Value", "Tolerance", "Footprint", "Manufacturer part number", "TNPW PN", "TNPW value", "M55342 PN", "M55342 value"];
+  function exactResistorNumber(id, value, tolerance, selected) {
+    if (selected?.familyId === id) return selected.mpn;
+    if (!resistorCatalog || !Number.isFinite(value)) return "—";
+    try {
+      return ResistorParts.evaluate(resistorCatalog, id, { resistanceOhms: value, tolerancePct: tolerance }).mpn;
+    } catch (_) { return "—"; }
+  }
+
+  function selectedResistorRatings(selected) {
+    if (!selected || Number.isFinite(selected.powerW) || !resistorCatalog) return selected;
+    // Older saved selections carry the ordering code without the ratings.
+    try {
+      return ResistorParts.decode(resistorCatalog, selected.familyId, selected.mpn);
+    } catch (_) { return selected; }
+  }
+
+  function partStressPercent(load, limit) {
+    if (!Number.isFinite(load) || !Number.isFinite(limit) || limit <= 0) return "—";
+    const percentage = load / limit * 100;
+    return percentage === Infinity ? "∞%" : `${percentage.toFixed(2)}%`;
+  }
+
+  const partsListHeader = ["Reference", "Qty", "Value", "Tolerance", "Footprint", "Manufacturer part number",
+    "TNPW PN", "M55342 PN", "Description", "Pstress", "Vstress", "Part status"];
   let partsListText = "", partsListCopyGeneration = 0;
   function renderPartsList() {
     resistorChoices.clear();
     const table = byId("partsListRows");
+    const labels = [...table.parentElement.tHead.rows[0].cells].slice(1).map(cell => cell.textContent);
+    const referencePackages = resistorFamilies.flatMap(([id]) => {
+      const family = resistorCatalog?.families.find(entry => entry.id === id);
+      const pack = family?.packages.find(entry => entry.case === "0805");
+      return pack ? [{ powerW: pack.powerW[family.defaults.mode], workingVoltageV: pack.workingVoltageV }] : [];
+    });
+    const referenceRatings = {
+      powerW: Math.min(...referencePackages.map(part => part.powerW).filter(Number.isFinite)),
+      workingVoltageV: Math.min(...referencePackages.map(part => part.workingVoltageV).filter(Number.isFinite))
+    };
     table.replaceChildren();
     const rows = [partsListHeader];
-    function append(reference, value, tolerance, footprint, mpn, recommendations = []) {
+    function append(data, stressBasis) {
+      const [reference] = data, visible = data.slice(6, -1);
       const row = table.insertRow(), name = document.createElement("th");
       name.scope = "row";
       name.textContent = reference;
       row.append(name);
-      for (const [label, text] of [["Value", value], ["Tolerance", tolerance], ["Footprint", footprint]]) {
+      for (const [index, label] of labels.entries()) {
         const cell = row.insertCell();
         cell.dataset.label = label;
-        cell.textContent = text || "—";
+        cell.textContent = visible[index];
+        if (stressBasis && ["Pstress", "Vstress"].includes(label) && cell.textContent !== "—") cell.title = stressBasis;
       }
-      const numbers = row.insertCell();
-      numbers.dataset.label = "Part numbers";
-      if (mpn) numbers.textContent = mpn;
-      for (const [family, parts] of recommendations) {
-        const match = parts[0];
-        if (match?.mpn === mpn) continue;
-        const heading = document.createElement("small"), number = document.createElement("div");
-        heading.textContent = match ? `${family} · ${format(match.resistanceOhms, "Ω")} · ±${match.tolerancePct}%` : family;
-        number.textContent = match?.mpn ?? "—";
-        numbers.append(heading, number);
-      }
-      if (!numbers.hasChildNodes()) numbers.textContent = "—";
-      const suggestions = recommendations.flatMap(([, parts]) => {
-        const match = parts[0];
-        return match ? [match.mpn, format(match.resistanceOhms, "Ω")] : ["", ""];
-      });
-      rows.push([reference, value, tolerance, footprint, mpn, ...suggestions, ...Array(4 - suggestions.length).fill("")]);
+      rows.push(data);
     }
     for (const [index, resistor] of state.resistors.entries()) {
       const value = result.values?.[index] ?? (state.mode === "resistance" ? undefined : resistor.value);
-      const chosen = assignedResistor(resistor, value);
-      const recommendations = resistorCatalog && Number.isFinite(value) && value > 0 ? findResistorChoices(resistor, value) : [];
-      if (recommendations.length) resistorChoices.set(resistor.id, recommendations);
-      const footprint = chosen?.case ?? (recommendations.some(([, parts]) => parts.length) ? "0805" : "");
-      append(`R${resistor.id}`, format(value, "Ω"), `±${resistor.tolerance}%`, footprint, chosen?.mpn ?? "", recommendations);
+      const chosen = Number.isFinite(value) ? assignedResistor(resistor, value) : null;
+      if (resistorCatalog && state.mode === "resistance" && Number.isFinite(value)) {
+        resistorChoices.set(resistor.id, findResistorChoices(resistor, value));
+      }
+      const matches = resistorFamilies.map(([id]) => exactResistorNumber(id, value, resistor.tolerance, chosen));
+      const { powerW, workingVoltageV, tcrPpm } = selectedResistorRatings(chosen) ?? referenceRatings;
+      const footprint = chosen?.case ?? "0805", shown = format(value, "Ω"), tolerance = `±${resistor.tolerance}%`;
+      const description = `${shown}, ${tolerance}, ${footprint}${chosen ? "" : " reference"}, ${Number.isFinite(tcrPpm) ? `±${tcrPpm} ppm/°C` : "TCR not set"}`;
+      const drop = result.current * result.values?.[index], power = drop * result.current;
+      const pstress = partStressPercent(power, powerW), vstress = partStressPercent(drop, workingVoltageV);
+      const status = chosen ? "Applied" : matches.some(number => number !== "—") ? "Exact-value matches" : "Unassigned";
+      const basis = chosen ? "Nominal load against the selected part’s catalog ratings at 70 °C"
+        : "Nominal load against the lowest catalog 0805 reference ratings at 70 °C";
+      append([`R${resistor.id}`, "1", shown, tolerance, footprint, chosen?.mpn ?? "Unassigned", ...matches,
+        description, pstress, vstress, status], basis);
     }
     for (const [index, led] of state.leds.entries()) {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
-      append(`D${led.id}`, formatVf(voltage), "", led.part?.package ?? "", led.part?.partNumber ?? "");
+      const value = formatVf(voltage), footprint = led.part?.package ?? "—";
+      const description = led.part ? `${deviceName(led)} · ${footprint}` : `${deviceName(led)} LED`;
+      append([`D${led.id}`, "1", value, "—", footprint, led.part?.partNumber ?? "Unassigned", "—", "—",
+        `${description} · ${result.current === 0 ? "Drop" : "Vf"} ${value}`, "—", "—", led.part ? "Applied" : "Unassigned"]);
     }
     const content = rows.map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n";
     if (content !== partsListText) {
