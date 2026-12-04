@@ -20,11 +20,17 @@
   </nav>
 
   <main id="calculatorWorkspace" class="workspace">
-    <nav class="mode-picker" aria-label="Solve for">
-      <button class="mode-choice" type="button" data-mode="current" aria-pressed="true" aria-controls="schematic"><strong>Find Current</strong><span>Given V, R</span></button>
-      <button class="mode-choice" type="button" data-mode="voltage" aria-pressed="false" aria-controls="schematic"><strong>Find Voltage</strong><span>Given I, R</span></button>
-      <button class="mode-choice" type="button" data-mode="resistance" aria-pressed="false" aria-controls="schematic"><strong>Find Resistance</strong><span>Given V, I</span></button>
-    </nav>
+    <div class="mode-rail">
+      <nav class="mode-picker" aria-label="Solve for">
+        <button class="mode-choice" type="button" data-mode="current" aria-pressed="true" aria-controls="schematic"><strong>Find Current</strong><span>Given V, R</span></button>
+        <button class="mode-choice" type="button" data-mode="voltage" aria-pressed="false" aria-controls="schematic"><strong>Find Voltage</strong><span>Given I, R</span></button>
+        <button class="mode-choice" type="button" data-mode="resistance" aria-pressed="false" aria-controls="schematic"><strong>Find Resistance</strong><span>Given V, I</span></button>
+      </nav>
+      <aside id="designPrompt" class="design-prompt" role="status" hidden>
+        <h2 id="designPromptTitle"></h2>
+        <p id="designPromptText"></p>
+      </aside>
+    </div>
 
     <section class="diagram" aria-label="LED circuit workspace">
       <div class="schematic-viewport">
@@ -75,34 +81,40 @@
     <button id="memoryClear" type="button" role="menuitem" data-memory-action="clear">Clear memory</button>
   </div>
 
-  <dialog id="partOptions" aria-labelledby="partOptionsTitle">
+  <dialog id="partOptions" class="component-dialog" aria-labelledby="partOptionsTitle">
     <header class="drawer-header"><h2 id="partOptionsTitle"></h2><button id="partOptionsClose" type="button" aria-label="Close component options">×</button></header>
     <div id="partSettings"></div>
     <div class="part-actions">
       <button id="addInSeries" type="button"></button>
       <button id="removePart" type="button"></button>
+      <button id="partOptionsCancel" type="button" hidden>Cancel</button>
     </div>
+  </dialog>
+
+  <dialog id="customTolerance" class="component-dialog" aria-labelledby="customToleranceTitle">
+    <form method="dialog">
+      <h2 id="customToleranceTitle">Custom tolerance</h2>
+      <label class="field">Tolerance (%)<input id="customToleranceInput" type="number" min="0" max="100" step="any" required autofocus></label>
+      <div class="part-actions"><button type="submit">Apply</button><button id="cancelTolerance" type="button">Cancel</button></div>
+    </form>
   </dialog>
 
   <template id="quantityTemplate">
     <div class="quantity"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false"><select></select></div>
   </template>
   <template id="driveToleranceTemplate">
-    <label class="schematic-tolerance"><span id="driveToleranceLabel" class="sr-only">Supply tolerance (%)</span><span aria-hidden="true">±</span><input id="driveTolerance" type="number" min="0" max="99.9999" step="any" value="0"><span aria-hidden="true">%</span></label>
+    <select id="driveTolerance" class="schematic-tolerance" aria-label="Supply tolerance (%)"></select>
   </template>
   <template id="ledTemplate">
     <div>
+      <p class="forward-summary" data-forward-summary></p>
+      <p class="hint">Forward voltage changes with current. Use your LED’s datasheet or measurements to set these two points. The model estimates the drop between them and extrapolates outside that range.</p>
       <div class="led-fields">
-        <label class="field">Device<select data-device></select></label>
-        <label class="field">Vf at 5 mA (V)<input type="number" min="0" step="any" data-led-field="low"></label>
-        <label class="field">Vf at 20 mA (V)<input type="number" min="0" step="any" data-led-field="high"></label>
-        <label class="field">Vf variation (± V)<input type="number" min="0" step="any" data-led-field="spread"></label>
+        <label class="field">Vf at 5 mA (V)<input type="number" min="0" step="0.01" data-led-field="low"></label>
+        <label class="field">Vf at 20 mA (V)<input type="number" min="0" step="0.01" data-led-field="high"></label>
+        <label class="field">Vf variation (± V)<input type="number" min="0" step="0.01" data-led-field="spread"></label>
       </div>
-      <details class="model-details">
-        <summary>Forward-voltage model</summary>
-        <p>Each LED uses a piecewise-linear forward curve fitted to its voltages at 5 mA and 20 mA. Color presets are starting points. Use the values from your LED’s datasheet and set the variation for the calculated bounds.</p>
-        <p>Below the modeled turn-on voltage, the string is off. The model extrapolates outside the reference currents.</p>
-      </details>
+      <p class="hint">Color presets are starting points. Use Vf variation to allow for differences between devices.</p>
     </div>
   </template>
   <template id="resistorTemplate">
