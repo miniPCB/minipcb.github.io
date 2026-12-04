@@ -20,7 +20,10 @@
     q: 1e-30, r: 1e-27, y: 1e-24, z: 1e-21, a: 1e-18, f: 1e-15, p: 1e-12, n: 1e-9, µ: 1e-6, m: 1e-3,
     "": 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18, Z: 1e21, Y: 1e24, R: 1e27, Q: 1e30
   };
-  const prefixesByMagnitude = Object.keys(prefixes).reverse();
+  const unitPrefixes = Object.keys(prefixes);
+  const prefixesByMagnitude = [...unitPrefixes].reverse();
+  const sourceUnitPrefixes = unitPrefixes.slice(unitPrefixes.indexOf("f"), unitPrefixes.indexOf("k") + 1);
+  const resistanceUnitPrefixes = unitPrefixes.slice(unitPrefixes.indexOf("µ"), unitPrefixes.indexOf("G") + 1);
   const units = { voltage: "V", current: "A", resistance: "Ω" };
   const packages = ["0201", "0402", "0603", "0805", "1206", "1210", "2010", "2512"];
   const legacyPackages = ["Through-hole", "Other"];
@@ -234,9 +237,16 @@
       ? prefix : engineeringPrefix(value);
   }
 
-  function unitOptions(kind) {
-    const unit = units[kind];
-    return Object.keys(prefixes).map(prefix => new Option(prefix + unit, prefix));
+  function setUnitPrefix(selector, kind, prefix) {
+    const defaults = kind === "resistance" ? resistanceUnitPrefixes : sourceUnitPrefixes;
+    const extended = defaults.includes(prefix) ? "" : prefix;
+    if (selector.dataset.kind !== kind || selector.dataset.extendedPrefix !== extended) {
+      const choices = unitPrefixes.filter(choice => defaults.includes(choice) || choice === extended);
+      selector.replaceChildren(...choices.map(choice => new Option(choice + units[kind], choice)));
+      selector.dataset.kind = kind;
+      selector.dataset.extendedPrefix = extended;
+    }
+    if (selector.value !== prefix) selector.value = prefix;
   }
 
   function quantityAmount(value, prefix) {
@@ -337,7 +347,7 @@
       input.setAttribute("aria-invalid", String(!parsed));
       if (commit && prefix !== undefined) {
         selectedPrefixes.set(key, prefix);
-        selector.value = inputPrefix(key, value);
+        setUnitPrefix(selector, kind, inputPrefix(key, value));
         if (parsed) input.value = value / prefixes[selector.value];
       }
       finishEdit(input, commit, value !== previous || prefixChanged);
@@ -345,13 +355,8 @@
     trackDraft(input, update);
     selector.addEventListener("change", () => update(true, true));
     return () => {
-      const kind = getKind();
-      if (selector.dataset.kind !== kind) {
-        selector.replaceChildren(...unitOptions(kind));
-        selector.dataset.kind = kind;
-      }
       const value = read();
-      selector.value = inputPrefix(getKey(), value);
+      setUnitPrefix(selector, getKind(), inputPrefix(getKey(), value));
       input.value = value === null ? "" : value / prefixes[selector.value];
       input.setAttribute("aria-invalid", String(value === null));
     };
@@ -519,11 +524,11 @@
   }
 
   function resetSchematicInput(entry) {
-    const { input, selector, text, prefix, value } = entry;
+    const { input, selector, kind, text, prefix, value } = entry;
     draft.delete(input);
     entry.pastedQuantity = undefined;
     if (input.value !== text) input.value = text;
-    if (selector && selector.value !== prefix) selector.value = prefix;
+    if (selector) setUnitPrefix(selector, kind, prefix);
     if (value === null) input.setAttribute("aria-invalid", "true");
     else input.removeAttribute("aria-invalid");
     input.setCustomValidity("");
@@ -598,7 +603,6 @@
           group.classList.toggle("resistance-quantity", kind === "resistance");
           selector.className = "schematic-input";
           selector.dataset.schematicUnit = key;
-          selector.append(...unitOptions(kind));
           group.append(input, selector);
           object.append(group);
           entry.selector = selector;
@@ -615,7 +619,7 @@
             const prefix = compactPrefix(parsed.value, parsed.prefix);
             entry.pastedQuantity = { value: parsed.value, prefix };
             input.value = fitQuantity(quantityAmount(parsed.value, prefix), "", editorTextFits(input));
-            selector.value = prefix;
+            setUnitPrefix(selector, kind, prefix);
             draft.add(input);
             input.removeAttribute("aria-invalid");
             input.setCustomValidity("");

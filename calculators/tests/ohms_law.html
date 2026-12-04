@@ -118,8 +118,9 @@
     };
     const schematicInput = key => query(`#schematic [data-schematic-input="${key}"]`);
     const schematicUnit = key => query(`#schematic [data-schematic-unit="${key}"]`);
-    const engineeringUnitsMatch = (key, unit) => [...schematicUnit(key).options].map(option => option.text).join()
-      === "q,r,y,z,a,f,p,n,µ,m,,k,M,G,T,P,E,Z,Y,R,Q".split(",").map(prefix => prefix + unit).join();
+    const unitChoices = key => [...schematicUnit(key).options].map(option => option.text).join();
+    const voltageUnits = "fV,pV,nV,µV,mV,V,kV", currentUnits = "fA,pA,nA,µA,mA,A,kA";
+    const resistanceUnits = "µΩ,mΩ,Ω,kΩ,MΩ,GΩ";
     const quantityTypographyMatches = (...keys) => keys.every(key => [schematicInput(key), schematicUnit(key)].every(control =>
       win.getComputedStyle(control).fontSize === "24px" && control.offsetHeight === 34));
     const chooseUnit = (key, prefix) => {
@@ -339,7 +340,7 @@
     check(schematicInput("voltage").tagName === "INPUT" && schematicInput("voltage").value === "12"
       && schematicUnit("voltage").selectedOptions[0].textContent === "V" && !schematicInput("current") && !schematicUnit("current"),
       "the known voltage has a numeric field and a unit selector while calculated current is read-only");
-    check(engineeringUnitsMatch("voltage", "V"), "the voltage selector offers the engineering unit sequence");
+    check(unitChoices("voltage") === voltageUnits, "the voltage menu offers femtovolts through kilovolts by default");
     const sourceInput = schematicInput("voltage");
     enterValue("voltage", "-6 V");
     check(field("voltage") === "-6 V" && field("current") === "-6 mA" && doc.activeElement === sourceInput,
@@ -429,7 +430,7 @@
     change("voltage", "10 V");
     const resistanceInput = schematicInput("resistance-1");
     const resistanceUnit = schematicUnit("resistance-1");
-    check(engineeringUnitsMatch("resistance-1", "Ω"), "the resistor dropdown offers the engineering unit sequence");
+    check(unitChoices("resistance-1") === resistanceUnits, "the resistance menu offers microohms through gigaohms by default");
     check(resistanceUnit.offsetWidth >= 72 && resistanceInput.offsetWidth > resistanceUnit.offsetWidth
       && resistanceUnit.offsetWidth > schematicUnit("voltage").offsetWidth, "the desktop resistor field reserves space for the multiplier and its arrow");
     enterValue("resistance-1", "0 Ω");
@@ -763,7 +764,7 @@
     edit("source", "Bench driver");
     const meterGeometry = circuitGeometry();
     const currentEditor = schematicInput("current");
-    check(engineeringUnitsMatch("current", "A"), "the current source offers the same engineering unit sequence");
+    check(unitChoices("current") === currentUnits, "the current menu offers femtoamperes through kiloamperes by default");
     enterValue("current", "4"); chooseUnit("current", "n");
     check(currentEditor.value === "4" && get("currentUnit").value === "n" && field("current") === "4 nA" && voltmeterMatches("6 µV"),
       "selecting the nanoampere multiplier scales the source value and solved voltage");
@@ -885,9 +886,13 @@
     sourceAction("voltage").click();
     check(mainSource("voltage") && addition("V2") && !addition("I1") && get("sourceSelect").options.length === 2
       && field("V3") === "0 V", "converting a supplementary element replaces one entry and starts its new unit value at zero");
+    enterValue("V3", "1 MV");
+    check(unitChoices("V3") === `${voltageUnits},MV` && schematicUnit("V3").value === "M"
+      && get("addedSourceUnit").value === "M" && field("V3") === "1 MV",
+      "a supplementary source exposes its active extended unit and synchronizes the backing selector");
     enterValue("V3", "1 V");
     chooseUnit("V3", "m");
-    check(schematicInput("V3").value === "1" && get("addedSourceUnit").value === "m" && field("V3") === "1 mV"
+    check(schematicInput("V3").value === "1" && unitChoices("V3") === voltageUnits && get("addedSourceUnit").value === "m" && field("V3") === "1 mV"
       && field("voltage") === "15.001 V" && schematicInput("voltage").value === "12",
       "an edited supplementary source updates the load voltage and leaves the main source input intact");
     get("ltspiceDownload").click();
@@ -977,28 +982,30 @@
     }
     const currentField = schematicInput("current"), pasted = new win.DataTransfer();
     const originalCurrent = get("current").value;
-    pasted.setData("text/plain", "-123456.7890123 µA");
+    pasted.setData("text/plain", "-123456.7890123 kA");
     const pasteCurrent = () => {
       currentField.focus(); currentField.select();
       currentField.dispatchEvent(new win.ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true }));
     };
     pasteCurrent();
-    check(currentField.value === "-123.46" && schematicUnit("current").value === "m" && get("current").value === originalCurrent,
-      "a long pasted quantity uses the multiplier while it remains an uncommitted draft");
+    check(currentField.value === "-123.46" && schematicUnit("current").value === "M"
+      && unitChoices("current") === `${currentUnits},MA` && get("current").value === originalCurrent,
+      "a long pasted draft shows just its active extended multiplier");
     keypress(currentField, "Escape");
-    check(currentField.value === "-12.346" && get("current").value === originalCurrent,
-      "Escape restores the previous compact quantity after a paste");
+    check(currentField.value === "-12.346" && unitChoices("current") === currentUnits && get("current").value === originalCurrent,
+      "Escape restores the previous quantity and removes the draft multiplier");
     pasteCurrent(); keypress(currentField, "Enter");
-    check(currentField.value === "-123.46" && get("currentUnit").value === "m"
+    check(currentField.value === "-123.46" && get("currentUnit").value === "M"
       && Math.abs(Number(get("current").value) - -123.4567890123) < 1e-12,
       "committing a pasted quantity keeps full calculation precision and synchronizes the compact multiplier");
     enterValue("current", "-0.0000123456789 A");
-    check(currentField.value === "-12.346" && schematicUnit("current").value === "µ" && get("currentUnit").value === "µ",
+    check(currentField.value === "-12.346" && schematicUnit("current").value === "µ"
+      && unitChoices("current") === currentUnits && get("currentUnit").value === "µ",
       "a small entered amount shifts to the microampere multiplier");
     enterValue("current", "-0.00000123456789012 fA");
     schematicInput("current").blur();
-    check(currentField.value === "-1.2346" && schematicUnit("current").value === "z",
-      "the editor selects zeptoamperes for a fractional femtoampere amount");
+    check(currentField.value === "-1.2346" && schematicUnit("current").value === "z" && unitChoices("current") === `zA,${currentUnits}`,
+      "an automatically selected sub-femto unit appears before the regular options");
     enterValue("current", "1.23e-34 A");
     check(currentField.value === "1.23e-34" && schematicUnit("current").value === "" && field("power") === "1.5129e-62 W",
       "values beyond the engineering prefixes use scientific notation in base units");
@@ -1027,14 +1034,25 @@
     enterValue("voltage", "-999.999 nV");
     check(schematicInput("voltage").value === "-1" && schematicUnit("voltage").value === "µ"
       && field("voltage") === "-1 µV" && centeredCurrent("-1 nA"), "rounding across a prefix boundary promotes both signed readings");
+    enterValue("voltage", "2 MV");
+    check(unitChoices("voltage") === `${voltageUnits},MV` && schematicUnit("voltage").value === "M"
+      && field("voltage") === "2 MV", "an active megavolt unit appears after the regular voltage options");
+    chooseUnit("voltage", "k");
+    check(unitChoices("voltage") === voltageUnits && field("voltage") === "2 kV",
+      "selecting a regular multiplier removes the extended voltage option");
     mode("resistance");
     enterValue("voltage", "12 pV"); enterValue("current", "1 A");
     check(resistorValue(1).textContent === "12 pΩ" && schematicInput("resistance-1").value === "12"
-      && schematicUnit("resistance-1").value === "p" && field("power") === "12 pW",
-      "Find Resistance uses the same engineering prefixes for solved resistance and power");
+      && schematicUnit("resistance-1").value === "p" && unitChoices("resistance-1") === `pΩ,${resistanceUnits}` && field("power") === "12 pW",
+      "Find Resistance exposes an automatically selected extended unit for the solved resistor");
 
     mode("voltage");
+    enterValue("resistance-1", "2 TΩ");
+    check(unitChoices("resistance-1") === `${resistanceUnits},TΩ` && schematicUnit("resistance-1").value === "T"
+      && get("resistanceUnit").value === "T" && field("resistance") === "2 TΩ",
+      "a typed teraohm value replaces the previous extended unit in both resistance selectors");
     enterValue("resistance-1", "1 mΩ"); enterValue("current", "12 rA");
+    check(unitChoices("resistance-1") === resistanceUnits, "a regular resistance restores the shorter menu");
     pickTolerance("current", "0"); pickTolerance(1, "5");
     const powerNotation = "1.44\u2009×\u200910⁻⁵⁵ W", powerBounds = "(1.368 to 1.512)\u2009×\u200910⁻⁵⁵ W";
     const packageNoteText = note => [...note.children].map(line => line.textContent).join(" ");
