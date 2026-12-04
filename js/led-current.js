@@ -1256,7 +1256,7 @@ const createLedMemory = (function (root) {
     const prompt = byId("designPrompt");
     const off = result.turnOnVoltage !== undefined;
     updateOverCurrentPrompt();
-    byId("lowCurrentPrompt").hidden = !(off || (Number.isFinite(result.current) && result.current < 0.5e-3));
+    byId("lowCurrentPrompt").hidden = !(off || (Number.isFinite(result.current) && result.current < 1e-3));
     prompt.hidden = !off && result.targetVf === undefined;
     if (!prompt.hidden) {
       const title = byId("designPromptTitle"), message = byId("designPromptText");
