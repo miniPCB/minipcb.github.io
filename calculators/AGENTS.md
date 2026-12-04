@@ -9,6 +9,10 @@ not add a permission or confirmation step to an authorized task.
 - Use [Ohm's Law](ohms_law.html) as the default reference for basic schematic
   editing and construction menus. Follow the user's named reference where one
   is specified.
+- A request to make a calculator like an existing one includes the reference's
+  standard controls and interactions. Check the title, schematic editors,
+  component menus, readouts, Memory and exports against the reference before
+  implementing. Verify the applicable workflows on desktop and phones.
 - Inspect the reference calculator's HTML, CSS, and JavaScript for the relevant
   controls before implementing them. Match where the controls appear, how they
   open, and how users apply changes. Use the reference implementation as the
@@ -55,6 +59,13 @@ not add a permission or confirmation step to an authorized task.
 
 ## Interaction and information
 
+- Every calculator has an editable circuit title in its schematic frame. Follow
+  Ohm's Law's centered title and inline editor. Support pointer and keyboard
+  activation, Enter or Apply to commit, and Escape or leaving the field to cancel.
+  Return focus to the title on apply or Escape. Keep the title readable on phones
+  and clear of the logo, build stamp and wiring. Carry the committed title into
+  Memory and circuit exports, with the calculator name as the default for blank
+  titles and older saves.
 - Keep Value, Tolerance and Package directly editable on the diagram, populated
   and easy to use. Do not restore the whole-circuit Options dialog. Keep unique
   search limits and automatic-value controls in compact, collapsed sections;

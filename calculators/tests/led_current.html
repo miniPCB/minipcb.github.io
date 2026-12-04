@@ -57,7 +57,7 @@
     check(ledDescription(1) === "LED, Red, Vf 2 V", "the generic LED description uses only available fields");
     check(get("targetCurrent").readOnly && !get("voltage").readOnly && !get("resistance-1").readOnly,
       "Find Current exposes the known inputs and locks the solved current");
-    check([...doc.querySelectorAll(".diagram input, .diagram select")].every(input => input.closest("#schematic"))
+    check([...doc.querySelectorAll(".diagram input:not(#titleInput), .diagram select")].every(input => input.closest("#schematic"))
       && get("voltage").closest("foreignObject") && get("resistance-1").closest("foreignObject"),
       "the editable values are on the schematic");
     const tolerance = get("driveTolerance");
@@ -99,6 +99,17 @@
     const constructionLabel = get("constructionTarget");
     const addSeries = construction.querySelector("[data-connect]"), removeSeries = construction.querySelector("[data-component-action]");
     const pressMenuKey = key => doc.activeElement.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
+    const titleForm = get("titleEditor"), titleInput = get("titleInput"), titleControl = () => get("schematicTitle");
+    const titleText = (host = titleControl()) => [...host.querySelectorAll("text")].map(line => line.textContent).join(" ");
+    const openTitle = () => titleControl().dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    titleControl().focus(); pressMenuKey("Enter");
+    check(!titleForm.hidden && titleForm.parentElement === get("schematic").parentElement && doc.activeElement === titleInput
+      && titleInput.value === "LED Current" && titleInput.selectionStart === 0 && titleInput.selectionEnd === titleInput.value.length,
+      "the circuit title opens a preselected inline editor from the keyboard");
+    titleInput.value = "Draft title"; pressMenuKey("Escape");
+    check(titleForm.hidden && titleText() === "LED Current" && doc.activeElement === titleControl(), "Escape discards title changes and returns focus to the title");
+    openTitle(); titleInput.value = "Unapplied title"; query('[data-mode="current"]').focus();
+    check(titleForm.hidden && titleText() === "LED Current", "leaving the inline editor discards its draft");
     openPart("D1", true);
     check(!construction.hidden && construction.getAttribute("role") === "menu" && !get("partOptions").open
       && constructionLabel.hidden && doc.activeElement === addSeries,
@@ -243,16 +254,32 @@
     check(downloaded.name === "LED-Current.md" && markdown.includes("## Circuit characteristics") && markdown.includes("### D2 · Blue")
       && markdown.includes("| Vf at 20 mA | 3.1 V |") && markdown.includes("## LTspice netlist"), "Markdown preserves model inputs, readings, and simulation data");
 
+    const customTitle = "Bench LEDs <red> & infrared indicators", customStem = "bench_leds_red_infrared_indicators";
+    openTitle(); titleInput.value = `  ${customTitle}  `; titleForm.querySelector("button").click();
+    check(titleText() === customTitle && doc.activeElement === titleControl() && field("current") === "20 mA",
+      "applying the title trims the text and preserves the circuit operating point");
+    get("ltspiceDownload").click();
+    check(downloaded.name === `${customStem}.cir` && (await downloaded.blob.text()).startsWith(`* miniPCB ${customTitle} - nominal forward model\n`),
+      "the LTspice filename and netlist identify the titled circuit");
+    get("markdownDownload").click();
+    check(downloaded.name === `${customStem}.md` && (await downloaded.blob.text()).startsWith("# Bench LEDs &lt;red&gt; &amp; infrared indicators\n\n"),
+      "Markdown names the circuit and escapes title markup");
+
     await wait(1150);
     const stored = JSON.parse(localStorage.getItem(key));
-    const saved = stored.entries.find(entry => entry.state.leds.length === 2 && entry.state.resistors.length === 2 && entry.state.mode === "current");
+    const saved = stored.entries.find(entry => entry.state.title === customTitle && entry.state.leds.length === 2
+      && entry.state.resistors.length === 2 && entry.state.mode === "current");
     check(saved?.state.leds[1].high === 3.1 && saved.state.leds[1].spread === 0.1, "Memory saves physical topology and independently edited LED values");
+    openTitle(); titleInput.value = "   "; titleForm.requestSubmit();
+    check(titleText() === "LED Current", "applying a blank title restores the calculator name");
     openPart("D2", true); removeSeries.click();
     openPart("D1", true); addSeries.click();
     check(led(2) && query('#schematic [data-led-color="2"]').value === "red", "a replacement gets the reused reference and fresh settings");
     const memory = get("calculatorMemory");
     memory.querySelector("summary").click();
     query(`[data-memory-restore="${saved.id}"]`).click(); await wait(60);
+    check(titleText() === customTitle && query(`[data-memory-restore="${saved.id}"]`).closest("details").querySelector("summary").textContent.includes(customTitle),
+      "Memory groups and recalls the titled design");
     get("memoryClose").click();
     openPart("D2");
     check(led(2) && query('#schematic [data-led-color="2"]').value === "blue" && vf("high").value === "3.1"
@@ -261,6 +288,19 @@
 
     for (const width of [390, 320]) {
       frame.style.width = `${width}px`; await wait(160);
+      const viewportBounds = get("schematic").parentElement.getBoundingClientRect();
+      const stampBottom = query("[data-circuit-build-label]").getBoundingClientRect().bottom;
+      const driveTop = get("voltage").getBoundingClientRect().top;
+      check(titleControl().querySelectorAll("text").length > 1 && titleControl().getBoundingClientRect().top > stampBottom
+        && titleControl().getBoundingClientRect().bottom < driveTop, `the title wraps between the stamp and input card at ${width}px`);
+      openTitle();
+      const titleBounds = titleForm.getBoundingClientRect();
+      check(titleBounds.left >= viewportBounds.left && titleBounds.right <= viewportBounds.right
+        && titleBounds.top > query("[data-circuit-build-label]").getBoundingClientRect().bottom
+        && titleBounds.bottom < get("voltage").getBoundingClientRect().top && titleBounds.height >= 44
+        && win.getComputedStyle(titleInput).fontSize === "16px",
+        `the inline title editor fits above the input card at ${width}px`);
+      pressMenuKey("Escape");
       query('[data-resistance-choice="2"]').dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
       const input = get("resistance-2"), box = input.getBoundingClientRect();
       check(doc.documentElement.scrollWidth <= frame.clientWidth && box.right <= frame.clientWidth && box.height >= 44
@@ -286,11 +326,12 @@
     get("downloadCircuit").click();
     for (let attempt = 0; !downloaded && attempt < 30; attempt++) await wait(50);
     const exported = new DOMParser().parseFromString(await downloaded.blob.text(), "image/svg+xml");
-    check(downloaded.name === "LED-Current.svg" && !exported.querySelector("parsererror") && exported.querySelectorAll("[data-led]").length === 2
+    check(downloaded.name === `${customStem}.svg` && !exported.querySelector("parsererror") && exported.querySelectorAll("[data-led]").length === 2
       && exported.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,")
-      && !exported.querySelector("foreignObject, [data-part-options], [data-construction-control]")
+      && titleText(exported.getElementById("schematicTitle")) === customTitle && exported.documentElement.getAttribute("aria-label").startsWith(customTitle)
+      && !exported.querySelector("foreignObject, [data-part-options], [data-construction-control], [aria-controls='titleEditor']")
       && exported.querySelector("[data-resistor='1']").textContent.includes("±1%") && exported.documentElement.textContent.includes("97.5 Ω"),
-      "the SVG includes the values and embedded miniPCB logo with the editing controls removed");
+      "the SVG includes the title, circuit values, and embedded miniPCB logo with the editing controls removed");
 
     await win.ledCatalogReady;
     const device = id => query(`#schematic [data-led-color="${id}"]`);
@@ -575,7 +616,10 @@
     const legacy = JSON.parse(localStorage.getItem(key));
     const rated = legacy.entries.find(entry => entry.state.resistorLimits?.power === 50 && entry.state.resistors[1]?.footprint === "0603");
     check(rated, "memory retains footprint selections and shared design limits");
-    const legacyResistor = legacy.entries.find(entry => entry.id === saved.id).state.resistors[0];
+    const legacyEntry = legacy.entries.find(entry => entry.id === saved.id);
+    legacyEntry.title = "LED Current";
+    delete legacyEntry.state.title;
+    const legacyResistor = legacyEntry.state.resistors[0];
     legacyResistor.tolerance = 10;
     legacyResistor.catalog = { familyId: "vishay-eh-m55342", mpn: "M55342E06B150DRTS", case: "0805",
       resistanceOhms: legacyResistor.value, tolerancePct: legacyResistor.tolerance };
@@ -594,6 +638,7 @@
       "recall restores the footprint and its design-limit stress");
     reopened.querySelector(`[data-memory-restore="${saved.id}"]`).click();
     await wait(60);
+    check(titleText(reopened.getElementById("schematicTitle")) === "LED Current", "older snapshots without a title recall with the calculator name");
     check(recalledTolerance.value === "10" && recalledTolerance.selectedOptions[0].disabled,
       "an older memory retains its resistor tolerance without offering it as a preset");
     check(Number(reopened.getElementById("resistance-1").value) === legacyResistor.value

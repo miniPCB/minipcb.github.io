@@ -574,11 +574,22 @@ const createLedMemory = (function (root) {
 
   const byId = id => document.getElementById(id);
   const schematic = byId("schematic"), viewport = schematic.parentElement;
+  const titleDefault = "LED Current", titleEditor = byId("titleEditor"), titleInput = byId("titleInput");
   const artwork = svg(schematic, "g", {}), editors = svg(schematic, "g", { "data-schematic-editors": "" });
   let state = { version: 1, mode: "current", voltage: 5, current: 0.02, tolerance: 0,
     leds: [create(1)], resistors: [{ id: 1, value: 150, tolerance: 1 }] };
   let nextResistor = 2, result, logo, build, memory;
   const drafts = new Set();
+
+  function circuitTitle(snapshot = state) {
+    return typeof snapshot.title === "string" && snapshot.title.trim() || titleDefault;
+  }
+
+  function setCircuitTitle(value) {
+    const title = typeof value === "string" ? value.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim().slice(0, titleInput.maxLength) : "";
+    if (title && title !== titleDefault) state.title = title;
+    else delete state.title;
+  }
 
   const prefixes = {
     q: 1e-30, r: 1e-27, y: 1e-24, z: 1e-21, a: 1e-18, f: 1e-15, p: 1e-12, n: 1e-9, µ: 1e-6, m: 1e-3,
@@ -1269,6 +1280,7 @@ const createLedMemory = (function (root) {
   });
   document.addEventListener("pointerdown", event => {
     if (!constructionMenu.contains(event.target)) closeConstruction();
+    if (!titleEditor.contains(event.target)) closeTitleEditor(false, false);
     if (nearbyResistor && !resistanceDialog.open && !resistorFields.get(nearbyResistor.id).resistance.host.contains(event.target)
         && !event.target.closest("[data-resistance-choice]")) closeResistorChoices();
   });
@@ -1408,6 +1420,86 @@ const createLedMemory = (function (root) {
     if (length > width) node.setAttribute("font-size", +node.getAttribute("font-size") * width / length);
   }
 
+  function wrapTitle(value, max) {
+    const lines = [];
+    while ([...value].length > max) {
+      const prefix = [...value].slice(0, max + 1).join(""), space = prefix.lastIndexOf(" ");
+      const end = space > 0 ? space : [...prefix].slice(0, max).join("").length;
+      lines.push(value.slice(0, end));
+      value = value.slice(end).trimStart();
+    }
+    return [...lines, value];
+  }
+
+  function drawCircuitTitle(title, lines, width, narrow) {
+    const control = svg(artwork, "g", { id: "schematicTitle", "data-circuit-title": "", tabindex: 0, role: "button",
+      "aria-label": `Edit circuit title: ${title}`, "aria-controls": titleEditor.id });
+    for (const [index, line] of lines.entries()) {
+      fit(text(control, width / 2, 112 + index * 24, line, narrow ? 20 : 34, "#eaf6ff",
+        { "text-anchor": "middle", "font-weight": 600 }), width - 44);
+    }
+    const box = control.getBBox(), height = Math.max(narrow ? 44 : 34, box.height + 8);
+    const hit = svg(control, "rect", { x: box.x - 8, y: box.y - (height - box.height) / 2,
+      width: box.width + 16, height, rx: 6, fill: "transparent", "data-editor-only": "" });
+    control.prepend(hit);
+    control.addEventListener("pointerdown", event => {
+      if (event.button === 0 && drafts.has(document.activeElement)) event.preventDefault();
+    });
+    control.addEventListener("click", openTitleEditor);
+    control.addEventListener("keydown", event => {
+      if (!["Enter", " "].includes(event.key)) return;
+      event.preventDefault();
+      openTitleEditor();
+    });
+  }
+
+  function positionTitleEditor() {
+    if (titleEditor.hidden) return;
+    const label = byId("schematicTitle").getBoundingClientRect(), frame = viewport.getBoundingClientRect();
+    const width = Math.min(Math.max(260, label.width), viewport.clientWidth - 32);
+    titleEditor.style.width = `${width}px`;
+    titleEditor.style.left = `${(viewport.clientWidth - width) / 2}px`;
+    const headerBottom = artwork.querySelector("[data-circuit-build-label]").getBoundingClientRect().bottom;
+    const top = Math.max((label.top + label.bottom - titleEditor.offsetHeight) / 2, headerBottom + 4);
+    titleEditor.style.top = `${top - frame.top}px`;
+  }
+
+  function openTitleEditor() {
+    if (!titleEditor.hidden) return;
+    closeConstruction();
+    closeResistorChoices();
+    titleInput.value = circuitTitle();
+    drafts.add(titleInput);
+    titleEditor.hidden = false;
+    positionTitleEditor();
+    titleInput.focus({ preventScroll: true });
+    titleInput.select();
+    titleEditor.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  function closeTitleEditor(commit, restoreFocus = true) {
+    if (titleEditor.hidden) return;
+    titleEditor.hidden = true;
+    drafts.delete(titleInput);
+    if (commit) {
+      setCircuitTitle(titleInput.value);
+      drawCircuit();
+    }
+    memory?.schedule();
+    if (restoreFocus) byId("schematicTitle").focus({ preventScroll: true });
+  }
+
+  titleEditor.addEventListener("submit", event => { event.preventDefault(); closeTitleEditor(true); });
+  titleEditor.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing) return;
+    event.preventDefault();
+    closeTitleEditor(false);
+  });
+  titleEditor.querySelector("button").addEventListener("pointerdown", event => event.preventDefault());
+  titleEditor.addEventListener("focusout", event => {
+    if (!titleEditor.contains(event.relatedTarget)) closeTitleEditor(false, false);
+  });
+
   function panel(host, x, y, width, height, fill = "#142535") {
     svg(host, "rect", { x, y, width, height, rx: 8, fill, stroke: "#39586f", "stroke-width": 1 });
   }
@@ -1467,12 +1559,12 @@ const createLedMemory = (function (root) {
     }
   }
 
-  function drawDriveFields(host, width, xLeft, center, narrow) {
+  function drawDriveFields(host, width, xLeft, center, narrow, driveTop) {
     const voltage = visibleValue("voltage"), current = visibleValue("current");
     const tolerance = Number.isFinite(state.tolerance) ? `±${state.tolerance}%` : "—";
     const toleranceLabel = state.mode === "voltage" ? "Current" : "Supply";
     if (narrow) {
-      const left = 13, y = 86, cardWidth = width - 26, fieldWidth = Math.max(138, Math.min(200, Math.floor(width * .45)));
+      const left = 13, y = driveTop, cardWidth = width - 26, fieldWidth = Math.max(138, Math.min(200, Math.floor(width * .45)));
       const fieldX = left + cardWidth - fieldWidth - 8;
       panel(host, left, y, cardWidth, 156);
       for (const [index, label] of ["VDC", "LED current", `${toleranceLabel} tol.`].entries()) {
@@ -1640,8 +1732,10 @@ const createLedMemory = (function (root) {
 
   function drawCircuit() {
     const width = Math.max(232, viewport.clientWidth), narrow = width < 850;
+    const title = circuitTitle(), titleLines = narrow ? wrapTitle(title, Math.floor((width - 44) / 12.4)) : [title];
+    const driveTop = 140 + (titleLines.length - 1) * 24;
     const xLeft = narrow ? 23 : 75, xRight = narrow ? Math.max(69, width - 208) : width - 292;
-    const top = narrow ? 258 : 148, ledRow = 146, resistorRow = narrow ? 212 : 182;
+    const top = narrow ? driveTop + 172 : 148, ledRow = 146, resistorRow = narrow ? 212 : 182;
     const components = state.resistors.map((part, index) => {
       const resistance = resistorValue(part, index);
       const voltage = result.current * result.values?.[index], power = voltage * result.current;
@@ -1655,7 +1749,8 @@ const createLedMemory = (function (root) {
     }));
     const bottom = top + state.resistors.length * resistorRow + state.leds.length * ledRow;
     const tilesTop = bottom + 40, tileHeight = narrow ? 76 : 82, footer = tilesTop + tileHeight * 2 + 16;
-    const height = footer + 44, title = "LED Current";
+    const height = footer + 44;
+    const focusedTitle = document.activeElement === byId("schematicTitle");
     const focusedPart = document.activeElement?.getAttribute("data-part-options");
     const focusedConstruction = document.activeElement?.getAttribute("data-construction-control");
     const focusedResistor = document.activeElement?.getAttribute("data-resistance-choice");
@@ -1671,8 +1766,7 @@ const createLedMemory = (function (root) {
       target: "_blank", rel: "noopener noreferrer", "data-build-commit": build.commit, "data-built-at": build.builtAt }) : artwork;
     text(stamp, 16, 64, build ? `${build.builtAt.slice(0, 19).replace("T", " ")} UTC · ${build.commit.slice(0, 7)}` : "Unpublished source", 11, colors.muted,
       { "data-circuit-build-label": "" });
-    fit(text(artwork, narrow ? width - 14 : width / 2, narrow ? 36 : 112, title, narrow ? 20 : 34, "#eaf6ff",
-      { "text-anchor": narrow ? "end" : "middle", "font-weight": 600 }), narrow ? width - 150 : width - 32);
+    drawCircuitTitle(title, titleLines, width, narrow);
 
     const circuit = svg(artwork, "g", { "stroke-width": narrow ? 2.5 : 3, "stroke-linecap": "round" });
     const topColor = state.mode === "voltage" ? colors.calculated : colors.net, center = (top + bottom) / 2;
@@ -1680,7 +1774,7 @@ const createLedMemory = (function (root) {
     drawSupply(circuit, xLeft, center, top, bottom, narrow ? 14 : 28);
     const indicatorX = (xLeft + (narrow ? 14 : 268) + xRight) / 2;
     drawCurrent(circuit, indicatorX, center, narrow ? Math.min(52, xRight - indicatorX - 5) : Math.min(120, xRight - indicatorX - 11), narrow);
-    drawDriveFields(artwork, width, xLeft, center, narrow);
+    drawDriveFields(artwork, width, xLeft, center, narrow, driveTop);
     let partTop = top;
     for (const component of components) {
       const rowHeight = component.diode ? ledRow : resistorRow;
@@ -1708,10 +1802,12 @@ const createLedMemory = (function (root) {
       svg(artwork, "rect", { x, y: footer, width: size, height: 28, rx: 8, fill: background });
       text(artwork, x + 10, footer + 19, label, 14, fill);
     }
+    if (focusedTitle) byId("schematicTitle").focus({ preventScroll: true });
     if (focusedPart) artwork.querySelector(`[data-part-options="${focusedPart}"]`)?.focus({ preventScroll: true });
     if (focusedConstruction) constructionControl(focusedConstruction)?.focus({ preventScroll: true });
     if (focusedResistor) resistorChoiceControl(focusedResistor)?.focus({ preventScroll: true });
     if (nearbyResistor) positionResistorChoices();
+    positionTitleEditor();
   }
 
   function formatRange(range, unit) {
@@ -2140,7 +2236,7 @@ const createLedMemory = (function (root) {
   });
 
   function spiceNetlist() {
-    const lines = ["* miniPCB LED Current - nominal forward model", `V1 SUPPLY 0 DC ${result.voltage}`];
+    const lines = [`* miniPCB ${circuitTitle()} - nominal forward model`, `V1 SUPPLY 0 DC ${result.voltage}`];
     let from = "SUPPLY";
     for (const [index, part] of state.resistors.entries()) {
       const to = `N${index + 1}`;
@@ -2167,7 +2263,8 @@ const createLedMemory = (function (root) {
       .map(([label, value]) => `| ${label} | ${value} |`).join("\n");
     const stamp = build ? `Calculator build ${build.builtAt} · [${build.commit}](https://github.com/miniPCB/minipcb.github.io/commit/${build.commit})`
       : "Calculator build unpublished";
-    return ["# LED Current", stamp, `Solve mode · ${modeName[state.mode]}`, "## Circuit characteristics", table(characteristicRows()),
+    const heading = circuitTitle().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[\\`*_#|\[\]]/g, "\\$&");
+    return [`# ${heading}`, stamp, `Solve mode · ${modeName[state.mode]}`, "## Circuit characteristics", table(characteristicRows()),
       "## Component measurements", ...partMeasurements().flatMap(([name, rows]) => [`### ${name}`, table(rows)]),
       "## Model", "Each LED uses its two forward-voltage points. The range includes resistor and drive tolerances and the entered forward-voltage variation.",
       "## LTspice netlist", `\`\`\`spice\n${spiceNetlist()}\`\`\``, ""].join("\n\n");
@@ -2180,11 +2277,17 @@ const createLedMemory = (function (root) {
     try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
   }
 
+  function circuitFilename(extension, title = circuitTitle()) {
+    const stem = title === titleDefault ? "LED-Current" : title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 64).toLowerCase();
+    return `${stem || "LED-Current"}.${extension}`;
+  }
+
   byId("ltspiceDownload").addEventListener("click", () => {
-    if (!result.error) download(spiceNetlist(), "LED-Current.cir", "text/plain;charset=utf-8");
+    if (!result.error) download(spiceNetlist(), circuitFilename("cir"), "text/plain;charset=utf-8");
   });
   byId("markdownDownload").addEventListener("click", () => {
-    if (!result.error) download(markdownReport(), "LED-Current.md", "text/markdown;charset=utf-8");
+    if (!result.error) download(markdownReport(), circuitFilename("md"), "text/markdown;charset=utf-8");
   });
   const logoReady = fetch("../logo.png").then(response => {
     if (!response.ok) return null;
@@ -2195,7 +2298,7 @@ const createLedMemory = (function (root) {
   })).then(data => { logo = data; drawCircuit(); }).catch(() => {});
 
   byId("downloadCircuit").addEventListener("click", async () => {
-    const status = byId("exportStatus"), copy = schematic.cloneNode(true);
+    const status = byId("exportStatus"), copy = schematic.cloneNode(true), filename = circuitFilename("svg");
     status.hidden = true;
     await logoReady;
     if (!logo) {
@@ -2210,15 +2313,16 @@ const createLedMemory = (function (root) {
       readout.removeAttribute("data-editor-readout");
       readout.removeAttribute("aria-hidden");
     }
-    for (const trigger of copy.querySelectorAll("[data-part-options], [data-construction-control], [data-resistance-choice], [data-rating-part]")) {
-      for (const attribute of ["tabindex", "role", "class", "aria-label", "aria-haspopup", "aria-controls", "aria-expanded", "data-part-options", "data-construction-control", "data-resistance-choice", "data-rating-part"]) trigger.removeAttribute(attribute);
+    for (const trigger of copy.querySelectorAll("[data-part-options], [data-construction-control], [data-resistance-choice], [data-rating-part], [data-circuit-title]")) {
+      for (const attribute of ["tabindex", "role", "class", "aria-label", "aria-haspopup", "aria-controls", "aria-expanded", "data-part-options", "data-construction-control", "data-resistance-choice", "data-rating-part", "data-circuit-title"]) trigger.removeAttribute(attribute);
     }
     copy.querySelector("[data-circuit-logo]").setAttribute("href", logo);
-    download(new XMLSerializer().serializeToString(copy), "LED-Current.svg", "image/svg+xml;charset=utf-8");
+    download(new XMLSerializer().serializeToString(copy), filename, "image/svg+xml;charset=utf-8");
   });
 
   function describe(snapshot) {
-    const fields = [{ id: "mode", label: "Solve mode", value: modeName[snapshot.mode] },
+    const fields = [{ id: "title", label: "Circuit title", value: circuitTitle(snapshot) },
+      { id: "mode", label: "Solve mode", value: modeName[snapshot.mode] },
       { id: "tolerance", label: "Drive tolerance", value: `±${snapshot.tolerance}%` },
       { id: "resistorPowerLimit", label: "Resistor power limit", value: `${snapshot.resistorLimits?.power ?? 100}% of rating` },
       { id: "resistorVoltageLimit", label: "Resistor voltage limit", value: `${snapshot.resistorLimits?.voltage ?? 100}% of rating` }];
@@ -2250,7 +2354,9 @@ const createLedMemory = (function (root) {
       || !Array.isArray(snapshot.resistors) || !snapshot.resistors.length || !unique(snapshot.resistors) || solve(snapshot).error) {
       throw new Error("The saved LED circuit is invalid.");
     }
+    closeTitleEditor(false, false);
     state = snapshot;
+    setCircuitTitle(snapshot.title);
     if (!ratingPercentages.includes(state.resistorLimits?.power) || !ratingPercentages.includes(state.resistorLimits?.voltage)) {
       delete state.resistorLimits;
     }
@@ -2283,8 +2389,8 @@ const createLedMemory = (function (root) {
   });
   window.ledCatalogReady = loadLedCatalog().catch(() => {}).then(syncLedColors);
   memory = createLedMemory({
-    storageKey: "minipcb-led-current-memory-v1", defaultTitle: "LED Current", circuitTitle: () => "", describe, restore,
-    capture: () => result.error || drafts.size ? null : { title: "LED Current",
+    storageKey: "minipcb-led-current-memory-v1", defaultTitle: titleDefault, circuitTitle, describe, restore,
+    capture: () => result.error || drafts.size ? null : { title: circuitTitle(),
       summary: `${format(result.voltage, "V")} · ${format(result.current, "A")} · ${format(result.resistance, "Ω")}`, state }
   });
   new ResizeObserver(() => {
