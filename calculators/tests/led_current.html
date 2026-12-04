@@ -441,12 +441,25 @@
     check(overCurrent.hidden, "a tolerance-only crossing does not turn the generic guideline into a rated limit");
 
     await win.resistorCatalogReady;
+    let copiedBom;
+    Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: { writeText: async text => { copiedBom = text; } } });
+    const copyBom = async () => {
+      get("copyPartsList").click();
+      await wait(30);
+      return copiedBom.trim().split("\r\n");
+    };
     change(device(1), "vishay-vlmo1500-gs08");
     mode("current"); change(tolerance, "0");
     change(get("footprint-1"), "0402"); change(r1Tolerance, "0.5"); change(get("resistance-1"), "5.1 kΩ");
     check(partsList.rows[0].cells[1].textContent === "TNPW04025K10DEED"
       && partsList.rows[0].cells[2].textContent === "5.1 kΩ, ±0.5%, 0402 reference, ±25 ppm/°C",
       "an exact catalog match describes the temperature coefficient in the displayed part number");
+    change(device(2), "vishay-tsal6200");
+    const [, ...packageRows] = (await copyBom()).map(row => row.split("\t"));
+    const footprints = Object.fromEntries(packageRows.map(row => [row[0], row[4]]));
+    check(footprints.R1 === "R0402" && footprints.D1 === "LED0402" && footprints.D2 === "LED 5 mm through-hole",
+      "Copy BOM prefixes size codes and retains the full named LED package");
+    change(device(2), "red");
     change(get("footprint-1"), "0805"); change(r1Tolerance, "1");
     change(get("resistance-1"), "100 Ω"); change(get("resistance-2"), "100 Ω");
     change(supply, "8.06 V");
@@ -519,17 +532,14 @@
       "Find Voltage adopts the selected resistor while preserving target current and the other series value");
 
     if (!get("partsList").open) get("partsListTitle").click();
-    let copiedBom;
-    Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: { writeText: async text => { copiedBom = text; } } });
-    get("copyPartsList").click();
-    await wait(30);
-    const [bomHeader, ...bomRows] = copiedBom?.trim().split("\r\n") ?? [];
+    const [bomHeader, ...bomRows] = await copyBom();
     const orangeDescription = "LED, Orange, Vf 2 V, 0402 SMD";
     check(partsList.rows[1].cells[1].textContent.startsWith("TNPW0805")
       && partsList.rows[2].cells[1].textContent === "VLMO1500-GS08" && ledDescription(1) === orangeDescription
       && bomHeader === "Reference\tQty\tValue\tTolerance\tFootprint\tPN\tDescription\tPstress\tVstress\tPart status"
-      && bomRows.some(row => row.startsWith("R2\t1\t102 Ω") && row.split("\t")[5].startsWith("TNPW0805"))
+      && bomRows.some(row => row.startsWith("R2\t1\t102 Ω") && row.split("\t").slice(4, 6).join("\t").startsWith("R0805\tTNPW0805"))
       && bomRows.some(row => row.startsWith("D1\t") && row.split("\t").slice(5, 7).join("\t") === `VLMO1500-GS08\t${orangeDescription}`)
+      && bomRows.some(row => row.startsWith("D2\t") && row.split("\t")[4] === "—")
       && get("partsListStatus").textContent === "BOM copied.",
       "the parts list and copied BOM share part numbers and the LED description");
     check(partsList.rows[1].cells[3].textContent === "29.14%" && partsList.rows[1].cells[4].textContent === "1.36%"

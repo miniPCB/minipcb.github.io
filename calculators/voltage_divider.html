@@ -3110,7 +3110,16 @@
     }
 
     function schematicBomTsv() {
-      return schematicBomData.length > 1 ? schematicBomData.map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n" : "";
+      return resistorBomTsv(schematicBomData);
+    }
+
+    function resistorBomTsv(rows) {
+      if (rows.length < 2) return "";
+      const footprintColumn = rows[0].indexOf("Footprint");
+      return rows.map(row => row.map((value, column) => {
+        const text = String(value).replace(/[\t\r\n]+/g, " ");
+        return column === footprintColumn && /^\d{4}$/.test(text) ? `R${text}` : text;
+      }).join("\t")).join("\r\n") + "\r\n";
     }
 
     async function copySchematicBom() {
@@ -5154,8 +5163,7 @@
     }
 
     function pairComparisonTsv() {
-      const rows = pairComparisonData();
-      return rows.length > 1 ? rows.map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n" : "";
+      return resistorBomTsv(pairComparisonData());
     }
 
     async function copyPairComparison() {
@@ -5880,7 +5888,7 @@
     }
 
     function parts2BomTsv() {
-      return parts2BomData.length > 1 ? parts2BomData.map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n" : "";
+      return resistorBomTsv(parts2BomData);
     }
 
     async function copyParts2Bom() {

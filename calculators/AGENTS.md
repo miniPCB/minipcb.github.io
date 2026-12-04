@@ -174,6 +174,16 @@ not add a permission or confirmation step to an authorized task.
   precedence over the manual operating-condition default). LED descriptions list LED, color,
   wavelength, Vf, and package in that order. Omit unavailable fields and label the terminal
   voltage as Drop when the LEDs are off. Preserve full BOM/export data.
+- Copy BOM writes plain tab-separated text with a header and one row per physical
+  component in the current report. Honor report filters and column settings. Place
+  any manual-copy fallback next to the button and use the same TSV.
+- In the copied Footprint column, keep size codes as text by adding `R` for resistors
+  (for example `R0402`) and `LED` for LEDs (for example `LED0402`). For numbered LED
+  packages, drop the `SMD` suffix. For named or through-hole LED packages, use `LED`
+  followed by a space and the full package label. Keep the full size code, including
+  leading zeros, and preserve the missing-data marker. Apply this convention to
+  every BOM copy path, including comparison tables. Use the catalog package label
+  in schematic controls and parts-list descriptions.
 - Keep Pstress and Vstress compact and tied to each actual part's ratings. Label
   nominal versus worst-case results accurately. Format stress as nonnegative
   percentages with two decimals; missing ratings are unassessed, not zero.

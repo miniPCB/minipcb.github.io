@@ -1990,18 +1990,20 @@ const createLedMemory = (function (root) {
       const status = chosen ? "Applied" : partNumber !== "—" ? "Exact-value match" : "Unassigned";
       const basis = chosen ? "Nominal load against design limits based on the selected part’s ratings at 70 °C"
         : `Nominal load against design limits based on the TNPW ${footprint} reference ratings at 70 °C`;
-      append([`R${resistor.id}`, "1", shown, tolerance, footprint, partNumber,
+      append([`R${resistor.id}`, "1", shown, tolerance, `R${footprint}`, partNumber,
         description, pstress, vstress, status], basis);
     }
     for (const [index, led] of state.leds.entries()) {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
       const { part } = led;
       const value = formatVf(voltage), footprint = part?.package ?? "—";
+      const sizeCode = /^(\d{4})(?: SMD)?$/i.exec(footprint)?.[1];
+      const bomFootprint = sizeCode ? `LED${sizeCode}` : part ? `LED ${footprint}` : footprint;
       const description = ["LED", presets[led.device].label];
       if (part?.peakWavelengthNm) description.push(`${part.peakWavelengthNm} nm`);
       if (Number.isFinite(voltage)) description.push(`${result.current === 0 ? "Drop" : "Vf"} ${value}`);
       if (part) description.push(footprint);
-      append([`D${led.id}`, "1", value, "—", footprint, part?.partNumber ?? "—",
+      append([`D${led.id}`, "1", value, "—", bomFootprint, part?.partNumber ?? "—",
         description.join(", "), "—", "—", part ? "Applied" : "Unassigned"]);
     }
     const content = rows.map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n";
