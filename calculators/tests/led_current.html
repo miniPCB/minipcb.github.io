@@ -95,7 +95,8 @@
       && led(2).textContent.includes("At target") && field("ledPower") === "—",
       "typing 20mA at 5 V shows the predicted red and blue LED drops without implying a solved resistance or power");
     check(get("designPromptTitle").textContent === "More supply voltage needed"
-      && get("designPromptText").textContent.includes("5.3 V"), "insufficient headroom explains the required forward voltage");
+      && get("designPromptText").textContent.includes("5.3 V") && get("lowCurrentPrompt").hidden,
+      "insufficient headroom explains the required forward voltage without treating the target as a solved current");
     target.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     check(field("current") === "2.6316 mA" && field("resistance") === "150 Ω", "Escape discards the target-current preview");
     change(target, "20mA");
@@ -135,6 +136,11 @@
       && field("voltage") === "8.1 V" && field("current") === "20 mA"
       && range("voltage") === "7.97 V to 8.23 V" && get("designPrompt").hidden
       && tolerance.getAttribute("aria-label") === "Current tolerance (%)", "Find Voltage includes resistor drop, editable diode drops and both tolerances");
+    change(target, "0.499 mA");
+    check(!get("lowCurrentPrompt").hidden && get("designPrompt").hidden, "a valid current just below the threshold shows the low-current notice");
+    change(target, "0.5 mA");
+    check(get("lowCurrentPrompt").hidden, "the low-current notice clears at the threshold");
+    change(target, "20 mA");
     mode("resistance"); change(get("voltage"), "9 V");
     check(get("resistance-1").readOnly && field("resistance") === "195 Ω", "Find Resistance uses the voltage available above the LED string drop");
     openPart("R1"); await closePart("addInSeries");
@@ -142,18 +148,23 @@
       "the resistance solve distributes the result across series resistors");
     change(get("voltage"), "4 V");
     check(!get("calculationStatus").hidden && get("ltspiceDownload").disabled && field("resistance") === "—", "insufficient voltage headroom clears impossible resistance results");
-    check(get("designPromptTitle").textContent === "LEDs are off" && !get("designPrompt").hidden, "Find Resistance reports a supply below turn-on");
+    check(get("designPromptTitle").textContent === "LEDs are off" && !get("designPrompt").hidden && !get("lowCurrentPrompt").hidden,
+      "Find Resistance can show both notices when the supply is below turn-on");
     change(get("voltage"), "9 V");
     mode("current");
     check(field("current") === "20 mA" && field("resistance") === "195 Ω", "switching modes retains the solved operating point");
+    change(get("voltage"), "4.5 V");
+    check(field("current") !== "0 A" && !get("lowCurrentPrompt").hidden && get("designPrompt").hidden,
+      "a conducting string at low current only shows the low-current notice");
     change(get("voltage"), "1 V");
     check(field("current") === "0 A" && field("resistorDrop") === "0 V" && field("ledDrop") === "1 V", "an off LED string takes the supply drop and carries zero modeled current");
-    check(!get("designPrompt").hidden && get("designPromptText").textContent.includes("4.43 V")
+    check(!get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && get("designPromptText").textContent.includes("4.43 V")
       && led(2).querySelector("[data-component-drop]").textContent.startsWith("Drop "), "the off-state prompt reports turn-on and distinguishes terminal drop from Vf");
     change(get("voltage"), "-1 V");
-    check(!get("calculationStatus").hidden && field("current") === "—", "reverse drive is rejected by the forward-only model");
+    check(!get("calculationStatus").hidden && field("current") === "—" && get("lowCurrentPrompt").hidden,
+      "reverse drive is rejected by the forward-only model");
     change(get("voltage"), "9 V");
-    check(get("designPrompt").hidden, "the off-state prompt clears when the string conducts");
+    check(get("designPrompt").hidden && get("lowCurrentPrompt").hidden, "both notices clear at normal current");
 
     get("characteristicsToggle").click();
     check(!get("characteristicsDrawer").inert && doc.querySelectorAll("[data-part-report]").length === 4,

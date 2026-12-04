@@ -929,6 +929,7 @@ const createLedMemory = (function (root) {
     for (const id of ["ltspiceDownload", "markdownDownload"]) byId(id).disabled = Boolean(result.error);
     const prompt = byId("designPrompt");
     const off = result.turnOnVoltage !== undefined;
+    byId("lowCurrentPrompt").hidden = !(off || (Number.isFinite(result.current) && result.current < 0.5e-3));
     prompt.hidden = !off && result.targetVf === undefined;
     if (!prompt.hidden) {
       const title = byId("designPromptTitle"), message = byId("designPromptText");
