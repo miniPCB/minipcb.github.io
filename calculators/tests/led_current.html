@@ -418,9 +418,9 @@
     mode("resistance"); change(target, "20 mA");
     const partsList = get("partsListRows");
     check([...partsList.parentElement.tHead.rows[0].cells].map(cell => cell.textContent).join(",") ===
-      "Ref Des,TNPW PN,M55342 PN,Description,Pstress,Vstress", "the parts list uses the Voltage Divider column order");
-    check(partsList.rows[1].cells[1].textContent === "—" && partsList.rows[1].cells[2].textContent === "—"
-      && partsList.rows[1].cells[3].textContent.includes("101.5 Ω"), "a noncatalog resistance leaves both family columns blank");
+      "Ref Des,PN,Description,Pstress,Vstress", "the parts list has a single part-number column");
+    check(partsList.rows[1].cells[1].textContent === "—" && partsList.rows[1].cells[2].textContent.includes("101.5 Ω"),
+      "a noncatalog resistance displays a dash for its part number");
     const chooser = () => query('[data-resistance-choice="2"]');
     chooser().scrollIntoView({ block: "center" });
     await wait(40);
@@ -430,8 +430,8 @@
     const nearby = [...suggestions.querySelectorAll("button")];
     check(!suggestions.hidden && doc.activeElement === nearby[0] && bounds.left >= 0 && bounds.right <= doc.documentElement.clientWidth
       && bounds.top >= 0 && bounds.bottom <= doc.documentElement.clientHeight
-      && nearby.some(button => button.textContent.includes("TNPW0805")) && nearby.some(button => button.textContent.includes("M55342E06")),
-      "the calculated resistor opens a keyboard-accessible picker with both families on a phone");
+      && nearby.length > 0 && nearby.every(button => button.textContent.includes("TNPW0805")),
+      "the calculated resistor opens a keyboard-accessible TNPW picker on a phone");
     const tnpw = nearby.find(button => button.dataset.resistance === "102" && button.textContent.includes("TNPW"));
     tnpw.click();
     check(confirmation.open && get("resistance-2").value === "101.5", "a suggested resistor waits for the designer to choose a solve mode");
@@ -452,26 +452,30 @@
     await wait(30);
     const [bomHeader, ...bomRows] = copiedBom?.trim().split("\r\n") ?? [];
     check(partsList.rows[1].cells[1].textContent.startsWith("TNPW0805")
-      && partsList.rows[2].cells[3].textContent.includes("VLMO1500-GS08")
-      && bomHeader === "Reference\tQty\tValue\tTolerance\tFootprint\tManufacturer part number\tTNPW PN\tM55342 PN\tDescription\tPstress\tVstress\tPart status"
-      && bomRows.some(row => row.startsWith("R2\t1\t102 Ω")) && bomRows.some(row => row.split("\t")[5] === "VLMO1500-GS08")
+      && partsList.rows[2].cells[1].textContent === "VLMO1500-GS08" && !partsList.rows[2].cells[2].textContent.includes("VLMO1500-GS08")
+      && bomHeader === "Reference\tQty\tValue\tTolerance\tFootprint\tPN\tDescription\tPstress\tVstress\tPart status"
+      && bomRows.some(row => row.startsWith("R2\t1\t102 Ω") && row.split("\t")[5].startsWith("TNPW0805"))
+      && bomRows.some(row => row.startsWith("D1\t") && row.split("\t")[5] === "VLMO1500-GS08")
       && get("partsListStatus").textContent === "BOM copied.",
-      "the parts list retains selected LED numbers and copies the Voltage Divider BOM fields");
-    check(partsList.rows[1].cells[4].textContent === "29.14%" && partsList.rows[1].cells[5].textContent === "1.36%"
-      && partsList.rows[0].cells[5].textContent === "4.06%" && partsList.rows[2].cells[4].textContent === "—",
-      "stress columns use actual resistor ratings, the lowest 0805 reference, or a dash when unassessed");
+      "the parts list and copied BOM share a PN column populated with resistor and LED numbers");
+    check(partsList.rows[1].cells[3].textContent === "29.14%" && partsList.rows[1].cells[4].textContent === "1.36%"
+      && partsList.rows[0].cells[4].textContent === "1.35%" && partsList.rows[2].cells[3].textContent === "—",
+      "stress columns use actual resistor ratings, the TNPW 0805 reference, or a dash when unassessed");
 
     mode("resistance");
     chooser().dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
-    const military = [...suggestions.querySelectorAll("button")].find(button => button.dataset.resistance !== "102" && button.textContent.includes("M55342"));
-    military.click();
+    const alternative = [...suggestions.querySelectorAll("button")].find(button => button.dataset.resistance !== "102");
+    alternative.click();
     query('[data-resistance-solve="current"]').click();
-    check(field("voltage") === "8.07 V" && field("current") !== "20 mA" && get("resistance-2").value === military.dataset.resistance
-      && partsList.textContent.includes("M55342E06"), "Find Current retains the supply and recalculates with the adopted military resistor");
+    check(field("voltage") === "8.07 V" && field("current") !== "20 mA" && get("resistance-2").value === alternative.dataset.resistance
+      && partsList.rows[1].cells[1].textContent.startsWith("TNPW0805"), "Find Current retains the supply and recalculates with the adopted resistor");
 
     await wait(1150);
     const legacy = JSON.parse(localStorage.getItem(key));
-    legacy.entries.find(entry => entry.id === saved.id).state.resistors[0].tolerance = 10;
+    const legacyResistor = legacy.entries.find(entry => entry.id === saved.id).state.resistors[0];
+    legacyResistor.tolerance = 10;
+    legacyResistor.catalog = { familyId: "vishay-eh-m55342", mpn: "M55342E06B150DRTS", case: "0805",
+      resistanceOhms: legacyResistor.value, tolerancePct: legacyResistor.tolerance };
     localStorage.setItem(key, JSON.stringify(legacy));
     const reloaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
     win.location.reload();
@@ -484,6 +488,9 @@
     await wait(60);
     check(recalledTolerance.value === "10" && recalledTolerance.selectedOptions[0].disabled,
       "an older memory retains its resistor tolerance without offering it as a preset");
+    check(Number(reopened.getElementById("resistance-1").value) === legacyResistor.value
+      && !reopened.getElementById("partsListRows").textContent.includes(legacyResistor.catalog.mpn),
+      "recall preserves the resistance from a retired catalog assignment and omits its part number");
     change(recalledTolerance, "5");
     check(![...recalledTolerance.options].some(option => option.value === "10"),
       "choosing a supported resistor tolerance clears the recalled legacy option");
