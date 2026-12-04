@@ -67,14 +67,28 @@
     check(!get("customTolerance").open && tolerance.value === "3.3", "a custom tolerance is accepted into the dropdown");
     change(tolerance, "0");
     const r1Tolerance = get("tolerance-1");
-    check(r1Tolerance.closest("#schematic") && r1Tolerance.selectedOptions[0].textContent === "±1%", "R1 tolerance is editable on the schematic");
+    check(r1Tolerance.closest("#schematic") && r1Tolerance.selectedOptions[0].textContent === "±1%"
+      && [...r1Tolerance.options].map(option => option.value).join(",") === "0.1,0.25,0.5,1,2,5,custom",
+      "R1 has an editable schematic selector with the standard resistor tolerances");
     change(r1Tolerance, "5");
     check(field("current") === "20 mA" && range("current") !== initialRange, "resistor tolerance changes the range and keeps the nominal result");
     change(r1Tolerance, "custom");
-    get("customToleranceInput").value = "4.2";
-    get("customTolerance").querySelector("form").requestSubmit();
+    const toleranceInput = get("customToleranceInput"), toleranceForm = get("customTolerance").querySelector("form");
+    toleranceInput.value = "0.05";
+    toleranceForm.requestSubmit();
+    check(get("customTolerance").open && toleranceInput.validity.rangeUnderflow, "the resistor dialog rejects a custom tolerance below the range");
+    toleranceInput.value = "5.1";
+    toleranceForm.requestSubmit();
+    check(get("customTolerance").open && toleranceInput.validity.rangeOverflow, "the resistor dialog rejects a custom tolerance above the range");
+    toleranceInput.value = "4.2";
+    toleranceForm.requestSubmit();
     check(r1Tolerance.value === "4.2" && tolerance.value === "0", "custom R1 tolerance is applied independently of supply tolerance");
     change(r1Tolerance, "1");
+    change(tolerance, "custom");
+    toleranceInput.value = "10";
+    toleranceForm.requestSubmit();
+    check(tolerance.value === "10" && r1Tolerance.value === "1", "the shared dialog restores the drive tolerance range for drive edits");
+    change(tolerance, "0");
     const arrows = led(1).querySelector("[data-emission-arrows]");
     check(arrows.getAttribute("d").includes("l-13 13m0 -6v6h6"), "the LED arrows point down and away from the junction");
     const construction = get("constructionMenu");
@@ -310,6 +324,53 @@
     openPart("D2");
     check(device(2).value === "cree-xp-g3" && vf("high").value === "2.91", "Memory restores both the part selection and a custom forward-voltage point");
     await closePart();
+
+    const sourceUnits = input => input.nextElementSibling;
+    const unitList = input => [...sourceUnits(input).options].map(option => option.text).join(",");
+    const supply = get("voltage");
+    mode("voltage");
+    change(target, "2 nA");
+    check(unitList(target) === "µA,mA,A" && sourceUnits(target).value === "µ" && target.value === "0.002" && field("current") === "2 nA",
+      "a tiny target current uses the lowest selectable multiplier and retains its value");
+    change(target, "1 kA");
+    check(unitList(target) === "µA,mA,A" && sourceUnits(target).value === "" && target.value === "1000" && field("current") === "1 kA",
+      "a large target current uses amperes without adding a dropdown option");
+    change(target, "0.25 mA");
+    change(sourceUnits(target), "m");
+    check(target.value === "250" && field("current") === "250 mA", "selecting a current multiplier applies it to the field value");
+    mode("current");
+    change(supply, "2 µV");
+    check(unitList(supply) === "mV,V" && sourceUnits(supply).value === "m" && supply.value === "0.002" && field("voltage") === "2 µV",
+      "a tiny supply voltage uses millivolts in the editor and retains its value");
+    change(supply, "1 kV");
+    check(unitList(supply) === "mV,V" && sourceUnits(supply).value === "" && supply.value === "1000" && field("voltage") === "1 kV",
+      "a large supply voltage uses volts without adding a dropdown option");
+    const resistance = get("resistance-1");
+    change(resistance, "250 mΩ");
+    check(unitList(resistance) === "Ω,kΩ" && sourceUnits(resistance).value === "" && resistance.value === "0.25",
+      "a fractional resistance uses ohms in the editor");
+    change(resistance, "2 MΩ");
+    check(unitList(resistance) === "Ω,kΩ" && sourceUnits(resistance).value === "k" && resistance.value === "2000",
+      "a large resistance uses kilohms without adding a dropdown option");
+
+    await wait(1150);
+    const legacy = JSON.parse(localStorage.getItem(key));
+    legacy.entries.find(entry => entry.id === saved.id).state.resistors[0].tolerance = 10;
+    localStorage.setItem(key, JSON.stringify(legacy));
+    const reloaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+    win.location.reload();
+    await reloaded;
+    const reopened = frame.contentDocument;
+    const recalledTolerance = reopened.getElementById("tolerance-1");
+    const recall = reopened.querySelector(`[data-memory-restore="${saved.id}"]`);
+    if (!reopened.getElementById("calculatorMemory").open) reopened.querySelector("#calculatorMemory summary").click();
+    recall.click();
+    await wait(60);
+    check(recalledTolerance.value === "10" && recalledTolerance.selectedOptions[0].disabled,
+      "an older memory retains its resistor tolerance without offering it as a preset");
+    change(recalledTolerance, "5");
+    check(![...recalledTolerance.options].some(option => option.value === "10"),
+      "choosing a supported resistor tolerance clears the recalled legacy option");
     document.body.dataset.status = "PASS";
   } catch (error) {
     messages.push(`FAIL ${error.stack || error}`);

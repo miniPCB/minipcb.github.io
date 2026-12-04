@@ -576,11 +576,12 @@ const createLedMemory = (function (root) {
     "": 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18, Z: 1e21, Y: 1e24, R: 1e27, Q: 1e30
   };
   const prefixOrder = Object.keys(prefixes);
-  const fixedChoices = { V: ["f", "k"], A: ["f", "k"], Ω: ["µ", "G"] };
+  const fixedChoices = { V: ["m", ""], A: ["µ", "m", ""], Ω: ["", "k"] };
 
-  function scaled(value) {
+  function scaled(value, choices) {
     const magnitude = Number(Math.abs(value).toPrecision(5));
-    const prefix = magnitude >= 1e33 ? "" : prefixOrder.findLast(key => magnitude >= prefixes[key]) ?? "";
+    const prefix = !value || (!choices && magnitude >= 1e33) ? ""
+      : (choices ?? prefixOrder).findLast(key => magnitude >= prefixes[key]) ?? choices?.[0] ?? "";
     const precision = (value / prefixes[prefix]).toPrecision(5), number = Number(precision);
     return { prefix, amount: Number.isFinite(number) ? String(number) : precision };
   }
@@ -615,12 +616,12 @@ const createLedMemory = (function (root) {
   function quantityField(host, id, label, unit, write, preview = false) {
     const field = byId("quantityTemplate").content.firstElementChild.cloneNode(true);
     const input = field.querySelector("input"), select = field.querySelector("select");
-    const [minimum, maximum] = fixedChoices[unit];
-    const choices = prefixOrder.slice(prefixOrder.indexOf(minimum), prefixOrder.indexOf(maximum) + 1);
-    let prefix, value, displayed, activeChoice;
+    const choices = fixedChoices[unit];
+    let prefix, value, displayed;
     input.id = id;
     input.setAttribute("aria-label", label);
     select.setAttribute("aria-label", `${label} unit`);
+    select.replaceChildren(...choices.map(key => new Option(key + unit, key)));
     host.append(field);
 
     const commit = () => {
@@ -663,18 +664,13 @@ const createLedMemory = (function (root) {
         if (!calculated && drafts.has(input)) return;
         value = next;
         const validValue = Number.isFinite(value);
-        const quantity = validValue ? scaled(value) : { amount: calculated ? "—" : input.value, prefix: prefix ?? "" };
+        const quantity = validValue ? scaled(value, choices) : { amount: calculated ? "—" : input.value, prefix: prefix ?? "" };
         prefix = quantity.prefix;
         displayed = quantity.amount;
         input.readOnly = calculated;
         select.disabled = calculated;
         input.setAttribute("aria-invalid", String(!validValue && !calculated));
         if (input.value !== displayed) input.value = displayed;
-        const extended = choices.includes(prefix) ? "" : prefix;
-        if (activeChoice !== extended) {
-          select.replaceChildren(...prefixOrder.filter(key => choices.includes(key) || key === extended).map(key => new Option(key + unit, key)));
-          activeChoice = extended;
-        }
         select.value = prefix;
       }
     };
@@ -687,6 +683,7 @@ const createLedMemory = (function (root) {
   const driveTolerance = byId("driveTolerance"), customTolerance = byId("customTolerance");
   const customToleranceInput = byId("customToleranceInput");
   const toleranceChoices = [0, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20];
+  const resistorToleranceChoices = [0.1, 0.25, 0.5, 1, 2, 5];
   const variationChoices = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5];
   const resistorFields = new Map(), ledColors = new Map();
   const options = byId("partOptions"), partSettings = byId("partSettings");
@@ -864,7 +861,7 @@ const createLedMemory = (function (root) {
       select.id = `tolerance-${id}`;
       select.setAttribute("aria-label", `R${id} tolerance (%)`);
       toleranceHost.append(select);
-      const updateTolerance = toleranceField(select, () => findPart().tolerance, value => { findPart().tolerance = value; });
+      const updateTolerance = toleranceField(select, () => findPart().tolerance, value => { findPart().tolerance = value; }, resistorToleranceChoices);
       resistorFields.set(id, { resistance, toleranceHost, updateTolerance });
     }
   }
@@ -929,11 +926,14 @@ const createLedMemory = (function (root) {
     }
   }
 
-  function toleranceField(select, read, write) {
+  function toleranceField(select, read, write, choices = toleranceChoices) {
+    const min = choices[0], max = choices === resistorToleranceChoices ? choices.at(-1) : 100;
     select.addEventListener("change", () => {
       if (select.value === "custom") {
         select.value = read();
         customToleranceWrite = write;
+        customToleranceInput.min = min;
+        customToleranceInput.max = max;
         customToleranceInput.value = read();
         customToleranceInput.setCustomValidity("");
         customTolerance.showModal();
@@ -945,9 +945,15 @@ const createLedMemory = (function (root) {
     });
     return () => {
       const value = read();
-      if (![...select.options].some(option => option.value === String(value))) {
-        const values = [...new Set([...toleranceChoices, value])].sort((a, b) => a - b);
-        select.replaceChildren(...values.map(entry => new Option(`±${entry}%`, entry)), new Option("Custom…", "custom"));
+      const options = [...select.options], selected = options.find(option => option.value === String(value));
+      if (!selected || options.some(option => option.disabled && option !== selected)) {
+        const values = [...new Set([...choices, value])].sort((a, b) => a - b);
+        select.replaceChildren(...values.map(entry => {
+          const option = new Option(`±${entry}%`, entry);
+          // Display a recalled out-of-range tolerance without offering it for new designs.
+          option.disabled = entry < min || entry > max;
+          return option;
+        }), new Option("Custom…", "custom"));
       }
       select.value = value;
     };
