@@ -1349,30 +1349,33 @@ const createLedMemory = (function (root) {
     if (body.textContent !== message) body.textContent = message;
   }
 
+  function exceedsCurrentLimit(amps, limit) {
+    // Ignore rounding noise when the nominal current equals the rating.
+    return amps > limit * (1 + 1e-12);
+  }
+
   function updateOverCurrentPrompt() {
     const target = Boolean(result.targetDrops);
     const current = target ? state.current : result.current;
     const { current: maximum, fixedSupply } = currentExtreme(1);
     const upper = Number.isFinite(maximum) ? maximum : current;
-    // Ignore floating-point noise when the current equals the rating.
-    const exceeds = (amps, limit) => amps > limit * (1 + 1e-12);
     const limit = Math.min(...state.leds.filter(led => led.part).map(led => led.part.maxDcCurrentMa / 1000));
     const generic = state.leds.find(led => !led.part);
     const advisory = 0.02;
     const reading = target ? "The target current" : "The LED current";
     const prompt = byId("overCurrentPrompt");
     let heading, message;
-    if (exceeds(upper, limit)) {
+    if (exceedsCurrentLimit(upper, limit)) {
       const led = state.leds.find(led => led.part?.maxDcCurrentMa / 1000 === limit);
       const rating = `D${led.id}’s continuous-current limit of ${format(limit, "A")}`;
-      const nominalOver = exceeds(current, limit);
+      const nominalOver = exceedsCurrentLimit(current, limit);
       heading = nominalOver ? "LED overcurrent" : "Possible LED overcurrent";
       message = nominalOver ? `${reading} of ${format(current, "A")} exceeds ${rating}.`
         : `Nominal current is ${format(current, "A")}, within ${rating}. ${currentCorner(1, fixedSupply)}, current could reach ${format(upper, "A")}.`;
-    } else if (generic && exceeds(upper, advisory)) {
+    } else if (generic && exceedsCurrentLimit(upper, advisory)) {
       heading = "Possible LED overcurrent";
       const guideline = `the generic ${format(advisory, "A")} guideline`;
-      const note = exceeds(current, advisory) ? `${reading} is ${format(current, "A")}, above ${guideline}.`
+      const note = exceedsCurrentLimit(current, advisory) ? `${reading} is ${format(current, "A")}, above ${guideline}.`
         : `Nominal current is ${format(current, "A")}. ${currentCorner(1, fixedSupply)}, current could reach ${format(upper, "A")}, above ${guideline}.`;
       message = `${note} Check D${generic.id}’s datasheet for its limit.`;
     }
@@ -1653,7 +1656,22 @@ const createLedMemory = (function (root) {
     }
   }
 
-  function drawComponent(host, { id, caption, voltage, power, fill, diode, resistance, tolerance, footprint, stress, device }, x, width, top, rowHeight, narrow, topColor) {
+  function ledFailure(led) {
+    if (result.current === 0 || result.turnOnVoltage !== undefined) return "LED is off at nominal values";
+    const limit = led.part?.maxDcCurrentMa / 1000;
+    if (exceedsCurrentLimit(result.current, limit)) {
+      return `Nominal current of ${format(result.current, "A")} exceeds the continuous-current rating of ${format(limit, "A")}`;
+    }
+    return "";
+  }
+
+  function drawPartFailure(group, caption, reason, right, top) {
+    const badge = svg(group, "g", { "data-part-fail": caption, role: "img", "aria-label": `${caption} FAIL: ${reason}`, "pointer-events": "none" });
+    svg(badge, "rect", { x: right - 46, y: top + 6, width: 46, height: 22, rx: 6, fill: "#502b35", stroke: colors.calculated });
+    text(badge, right - 23, top + 21, "FAIL", 12, colors.calculated, { "text-anchor": "middle" });
+  }
+
+  function drawComponent(host, { id, caption, voltage, power, fill, diode, resistance, tolerance, footprint, stress, device, failure }, x, width, top, rowHeight, narrow, topColor) {
     const y = top + rowHeight / 2, half = diode ? 10 : narrow ? 19 : 26;
     const group = svg(host, "g", { [diode ? "data-led" : "data-resistor"]: id });
     line(group, x, top, x, y - half - lead, topColor);
@@ -1669,9 +1687,8 @@ const createLedMemory = (function (root) {
     }
     line(group, x, y + half, x, y + half + lead, fill);
     line(group, x, y + half + lead, x, top + rowHeight);
-    const left = x + (!diode && narrow ? 17 : 24), cardWidth = width - left - 16, cardTop = top + 7;
-    if (diode) panel(group, left, cardTop, cardWidth, rowHeight - 14);
-    else svg(group, "rect", { x: left, y: cardTop, width: cardWidth, height: narrow ? 198 : 156, rx: 10,
+    const left = x + (narrow ? 17 : 24), cardWidth = width - left - 16, cardTop = top + 7;
+    svg(group, "rect", { x: left, y: cardTop, width: cardWidth, height: diode ? rowHeight - 14 : narrow ? 198 : 156, rx: 10,
       fill: "#142535", "data-schematic-info-box": "" });
     const hit = svg(group, "rect", { x: x - 31, y: y - 30, width: 53, height: 60, rx: 6, fill: "transparent",
       class: "symbol-hit", "data-editor-only": "", ...constructionAttributes(`${caption}-symbol`, caption) });
@@ -1698,37 +1715,23 @@ const createLedMemory = (function (root) {
         else openConstruction(target);
       });
     }
-    const inset = diode ? 10 : narrow ? 8 : 12;
-    const fieldX = left + inset, fieldWidth = cardWidth - 2 * inset, fieldHeight = narrow ? 44 : 34;
-    let dividerY = y + 28, readingY = y + 59;
-    if (diode) {
-      const referenceWidth = Math.max(27, caption.length * 11 + 4);
-      fit(text(group, fieldX, y - 36, caption, 17, fill, { "font-weight": 700 }), referenceWidth - 4);
-      const colorX = fieldX + referenceWidth, colorWidth = fieldWidth - referenceWidth + (narrow ? 3 : 0);
-      positionEditor(ledColors.get(id).host, colorX, y - 66 + (narrow ? 1 : 8), colorWidth, fieldHeight);
-      fit(text(group, colorX + 7, y - 36, device, 16, fill, { "data-editor-readout": "", "aria-hidden": "true" }), colorWidth - 10);
-      const dropLabel = result.current === 0 ? "Drop" : "Vf";
-      drawReadout(trigger, fieldX, y - 18, fieldWidth, fieldHeight, `${dropLabel} ${formatVf(voltage)}`, colors.calculated,
-        { "data-component-drop": "" }, narrow ? 18 : 22, 16);
-      text(trigger, fieldX + fieldWidth - 8, y - 18 + fieldHeight / 2, "⋯", 18, colors.muted,
-        { "text-anchor": "end", "dominant-baseline": "central", "data-editor-only": "" });
-      svg(trigger, "rect", { x: fieldX, y: y - 18, width: fieldWidth, height: fieldHeight,
-        rx: 6, fill: "transparent", "data-editor-only": "" });
-    } else {
+    const inset = narrow ? 8 : 12, controlHeight = narrow ? 44 : 36;
+    const fieldX = left + inset, fieldWidth = cardWidth - 2 * inset;
+    const valueY = cardTop + (narrow ? 44 : 34), secondRowY = valueY + controlHeight + (narrow ? 8 : 12);
+    const menuWidth = diode ? 0 : 44, referenceWidth = cardWidth - 24 - menuWidth - (failure ? 52 : 0);
+    if (!diode) {
       svg(trigger, "rect", { x: left + 2, y: cardTop, width: cardWidth - 4, height: narrow ? 44 : 34,
         rx: 6, fill: "transparent", "data-editor-only": "" });
-      fit(text(trigger, left + 12, cardTop + 24, caption, 18, fill), cardWidth - 44);
-      if (stress.failed) {
-        const badge = svg(group, "g", { "aria-label": "Nominal resistor stress exceeds the design limit", "pointer-events": "none" });
-        svg(badge, "rect", { x: left + cardWidth - 92, y: cardTop + 6, width: 46, height: 22, rx: 6, fill: "#502b35", stroke: colors.calculated });
-        text(badge, left + cardWidth - 69, cardTop + 21, "FAIL", 12, colors.calculated, { "text-anchor": "middle" });
-      }
+    }
+    fit(text(diode ? group : trigger, left + 12, cardTop + 24, caption, 18, fill, { "data-component-reference": "" }), referenceWidth);
+    if (failure) drawPartFailure(group, caption, failure, left + cardWidth - (diode ? 12 : 46), cardTop);
+
+    if (!diode) {
       if (narrow) svg(trigger, "rect", { x: left + cardWidth - 44, y: cardTop, width: 44, height: 44,
         rx: 8, fill: "#20394a", "data-editor-only": "" });
       text(trigger, left + cardWidth - 22, cardTop + 25, "⋯", 21, narrow ? colors.net : colors.muted,
         { "text-anchor": "middle", "data-editor-only": "" });
-      const field = resistorFields.get(id), valueY = cardTop + (narrow ? 44 : 34), controlHeight = narrow ? 44 : 36;
-      const toleranceY = valueY + controlHeight + (narrow ? 8 : 12);
+      const field = resistorFields.get(id), toleranceY = secondRowY;
       field.valueBox = [fieldX, valueY, fieldWidth, controlHeight];
       const chooser = svg(group, "g", { "data-resistance-choice": id, "data-part-control": "value" });
       drawReadout(chooser, fieldX, valueY, fieldWidth, controlHeight, format(resistance, "Ω"), fill, {}, narrow ? 18 : 24);
@@ -1760,7 +1763,18 @@ const createLedMemory = (function (root) {
       drawResistorStress(group, id, stress, fieldX, toleranceY + controlHeight + 8, fieldWidth);
       return;
     }
-    const targetOnly = diode && result.targetDrops;
+    positionEditor(ledColors.get(id).host, fieldX, valueY, fieldWidth, controlHeight);
+    drawReadout(group, fieldX, valueY, fieldWidth, controlHeight, device, fill,
+      { "data-editor-readout": "", "aria-hidden": "true" }, narrow ? 16 : 23);
+    const dropLabel = result.current === 0 ? "Drop" : "Vf";
+    drawReadout(trigger, fieldX, secondRowY, fieldWidth, controlHeight, `${dropLabel} ${formatVf(voltage)}`, colors.calculated,
+      { "data-component-drop": "" }, narrow ? 18 : 22, 16);
+    text(trigger, fieldX + fieldWidth - 8, secondRowY + controlHeight / 2, "⋯", 18, colors.muted,
+      { "text-anchor": "end", "dominant-baseline": "central", "data-editor-only": "" });
+    svg(trigger, "rect", { x: fieldX, y: secondRowY, width: fieldWidth, height: controlHeight,
+      rx: 6, fill: "transparent", "data-editor-only": "" });
+    const dividerY = secondRowY + controlHeight + 8, readingY = dividerY + 18;
+    const targetOnly = result.targetDrops;
     const readingLabel = targetOnly ? "At target" : "Power";
     line(group, fieldX, dividerY, fieldX + fieldWidth, dividerY, "#39586f").setAttribute("stroke-width", 1);
     const label = text(group, fieldX, readingY, readingLabel, 12, colors.muted);
@@ -1773,17 +1787,18 @@ const createLedMemory = (function (root) {
     const title = circuitTitle(), titleLines = narrow ? wrapTitle(title, Math.floor((width - 44) / 12.4)) : [title];
     const driveTop = 140 + (titleLines.length - 1) * 24;
     const xLeft = narrow ? 23 : 75, xRight = narrow ? Math.max(69, width - 208) : width - 292;
-    const top = narrow ? driveTop + 172 : 148, ledRow = 146, resistorRow = narrow ? 212 : 182;
+    const top = narrow ? driveTop + 172 : 148, ledRow = narrow ? 186 : 170, resistorRow = narrow ? 212 : 182;
     const components = state.resistors.map((part, index) => {
       const resistance = resistorValue(part, index);
       const voltage = result.current * result.values?.[index], power = voltage * result.current;
+      const stress = resistorStress(part, resistance, voltage, power);
       return { id: part.id, caption: `R${part.id}`, resistance, tolerance: part.tolerance, voltage,
-        power, footprint: resistorFootprint(part), stress: resistorStress(part, resistance, voltage, power),
+        power, footprint: resistorFootprint(part), stress, failure: stress.failed ? "Nominal resistor stress exceeds the design limit" : "",
         fill: valueColor(resistance, "resistance") };
     }).concat(state.leds.map((led, index) => {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
       return { id: led.id, caption: `D${led.id}`, device: led.part?.label ?? presets[led.device].label, voltage,
-        power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true };
+        power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true, failure: ledFailure(led) };
     }));
     const bottom = top + state.resistors.length * resistorRow + state.leds.length * ledRow;
     const tilesTop = bottom + 40, tileHeight = narrow ? 76 : 82, footer = tilesTop + tileHeight * 2 + 16;

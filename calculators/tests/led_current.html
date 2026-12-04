@@ -35,6 +35,7 @@
       element.dispatchEvent(new win.Event("change", { bubbles: true }));
     };
     const led = id => query(`#schematic [data-led="${id}"]`);
+    const ledFail = id => led(id).querySelector("[data-part-fail]");
     const symbol = id => query(`[data-construction-control="D${id}-symbol"]`);
     const vf = key => query(`#partOptions [data-led-field="${key}"]`);
     const openPart = (part, bySymbol = false) => query(bySymbol || part.startsWith("R")
@@ -226,16 +227,19 @@
     check(!get("calculationStatus").hidden && get("ltspiceDownload").disabled && field("resistance") === "—", "insufficient voltage headroom clears impossible resistance results");
     check(get("designPromptTitle").textContent === "LEDs are off" && !get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && highCurrent.hidden,
       "Find Resistance can show both notices when the supply is below turn-on");
+    check([1, 2].every(id => ledFail(id)?.textContent === "FAIL" && ledFail(id).getAttribute("aria-label").includes("LED is off")),
+      "supply below turn-on marks each LED card even when there is no solved resistance");
     change(get("voltage"), "9 V");
     mode("current");
     check(field("current") === "20 mA" && field("resistance") === "195 Ω", "switching modes retains the solved operating point");
     change(get("voltage"), "4.5 V");
-    check(field("current") !== "0 A" && !get("lowCurrentPrompt").hidden && get("designPrompt").hidden,
+    check(field("current") !== "0 A" && !get("lowCurrentPrompt").hidden && get("designPrompt").hidden && !ledFail(1) && !ledFail(2),
       "a conducting string at low current only shows the low-current notice");
     change(get("voltage"), "1 V");
     check(field("current") === "0 A" && field("resistorDrop") === "0 V" && field("ledDrop") === "1 V", "an off LED string takes the supply drop and carries zero modeled current");
     check(!get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && get("designPromptText").textContent.includes("4.43 V")
       && led(2).querySelector("[data-component-drop]").textContent.startsWith("Drop "), "the off-state prompt reports turn-on and distinguishes terminal drop from Vf");
+    check(ledFail(1)?.textContent === "FAIL" && ledFail(2)?.textContent === "FAIL", "a solved zero-current string flags both LED cards");
     check(ledDescription(2) === `LED, Blue, ${led(2).querySelector("[data-component-drop]").textContent}`,
       "an off LED description labels the actual terminal drop");
     change(get("voltage"), "-1 V");
@@ -314,8 +318,10 @@
       const resistorFootprint = get("footprint-2").getBoundingClientRect();
       check(resistorTolerance.height >= 44 && resistorFootprint.height >= 44 && resistorTolerance.right <= resistorFootprint.left
         && resistorFootprint.right <= frame.clientWidth, `the side-by-side resistor controls fit at ${width}px`);
-      const color = query('#schematic [data-led-color="2"]');
-      check(color.getBoundingClientRect().height >= 44 && color.getBoundingClientRect().right <= frame.clientWidth, `the color dropdown fits at ${width}px`);
+      const color = query('#schematic [data-led-color="2"]'), valueBounds = color.getBoundingClientRect();
+      const ref = led(2).querySelector("[data-component-reference]").getBoundingClientRect();
+      check(valueBounds.height >= 44 && valueBounds.right <= frame.clientWidth && ref.bottom < valueBounds.top,
+        `the LED reference sits above its device dropdown at ${width}px`);
       symbol(2).scrollIntoView({ block: "center" }); await wait(40);
       openPart("D2", true);
       const menuBox = construction.getBoundingClientRect();
@@ -467,7 +473,7 @@
     check(overCurrent.hidden, "the overcurrent warning stays hidden when the full range meets the rating");
     change(target, "20 mA");
     check(!overCurrent.hidden && overCurrent.textContent.includes("Nominal current is 20 mA, within D1")
-      && overCurrent.textContent.includes("the calculated") && overCurrent.textContent.includes("total resistance"),
+      && overCurrent.textContent.includes("the calculated") && overCurrent.textContent.includes("total resistance") && !ledFail(1),
       "Find Voltage checks the upper current corner at its calculated supply as well as the entered current tolerance");
     change(tolerance, "10");
     check(!overCurrent.hidden && overCurrent.textContent.includes("could reach 22 mA") && overCurrent.textContent.includes("D1")
@@ -475,6 +481,8 @@
       "the largest current extreme flags the lowest-rated LED in a mixed string and identifies the scenario");
     change(tolerance, "0"); change(target, "25 mA");
     check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds D1"), "Find Voltage warns when the target exceeds a rated LED limit");
+    check(ledFail(1)?.textContent === "FAIL" && ledFail(1).getAttribute("aria-label").includes("rating of 20 mA") && !ledFail(2),
+      "only the LED above its own continuous-current rating receives a FAIL badge");
     mode("current");
     check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds D1") && highCurrent.hidden,
       "in Find Current the actual overcurrent warning takes priority over the advisory");
@@ -485,7 +493,8 @@
     change(device(1), "red");
     change(device(2), "red");
     mode("voltage"); change(target, "25 mA");
-    check(!overCurrent.hidden && overCurrent.textContent.includes("Possible LED overcurrent") && overCurrent.textContent.includes("20 mA guideline"),
+    check(!overCurrent.hidden && overCurrent.textContent.includes("Possible LED overcurrent") && overCurrent.textContent.includes("20 mA guideline")
+      && !ledFail(1) && !ledFail(2),
       "generic devices use an advisory threshold instead of a datasheet rating");
     change(target, "20 mA"); change(tolerance, "10");
     check(!overCurrent.hidden && overCurrent.textContent.includes("Nominal current is 20 mA")
@@ -505,7 +514,7 @@
       && lowCurrent.textContent.includes("At 3.5815 V and 200.2 Ω total resistance") && lowCurrent.textContent.includes("could fall to"),
       "the low-current alert compares nominal current with the low supply and high series-resistance corner");
     change(tolerance, "10");
-    check(lowCurrent.textContent.includes("the LEDs could turn off (0 A)") && get("designPrompt").hidden,
+    check(lowCurrent.textContent.includes("the LEDs could turn off (0 A)") && get("designPrompt").hidden && !ledFail(1) && !ledFail(2),
       "the alert distinguishes tolerance-only turn-off from an LED string that is already off");
     change(tolerance, "0"); change(supply, "3.695 V");
     check(lowCurrent.hidden, "the tighter resistor tolerances keep the current above the guideline");
