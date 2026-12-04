@@ -464,10 +464,15 @@ const createLedMemory = (function (root) {
     const turnOnVoltage = mode !== "voltage" && voltage <= model.knee ? model.knee : undefined;
     let values = resistors.map(part => part.value), resistance = nominal;
     if (mode === "resistance") {
-      resistance = (voltage - model.voltageAt(current)) / current;
-      if (!(current > 0 && resistance > 0 && Number.isFinite(resistance))) {
-        return { turnOnVoltage, error: "Enter a positive target current and a supply voltage above the string’s forward voltage at that current." };
+      if (!(current > 0)) return { turnOnVoltage, error: "Enter a positive target LED current." };
+      const targetVf = model.voltageAt(current);
+      if (!Number.isFinite(targetVf)) return { error: "This operating point exceeds the calculator’s numeric range." };
+      if (voltage <= targetVf) {
+        return { turnOnVoltage, targetVf, targetDrops: model.dropsAt(current, voltage),
+          error: "The supply must exceed the LED string’s forward voltage to calculate a positive resistance." };
       }
+      resistance = (voltage - targetVf) / current;
+      if (!(resistance > 0 && Number.isFinite(resistance))) return { error: "The solved resistance exceeds the calculator’s numeric range." };
       values = values.map(value => resistance * (value / nominal));
       if (values.some(value => !(value > 0))) return { error: "The solved resistor values exceed the calculator’s numeric range." };
     } else if (mode === "current") current = model.currentAt(voltage, resistance);
@@ -500,7 +505,7 @@ const createLedMemory = (function (root) {
   const artwork = svg(schematic, "g", {}), editors = svg(schematic, "g", { "data-schematic-editors": "" });
   let state = { version: 1, mode: "current", voltage: 5, current: 0.02, tolerance: 0,
     leds: [create(1)], resistors: [{ id: 1, value: 150, tolerance: 1 }] };
-  let nextLed = 2, nextResistor = 2, result, logo, build, memory;
+  let nextResistor = 2, result, logo, build, memory;
   const drafts = new Set();
 
   const prefixes = {
@@ -544,7 +549,7 @@ const createLedMemory = (function (root) {
     return Number.isFinite(value) ? value : null;
   }
 
-  function quantityField(host, id, label, unit, write) {
+  function quantityField(host, id, label, unit, write, preview = false) {
     const field = byId("quantityTemplate").content.firstElementChild.cloneNode(true);
     const input = field.querySelector("input"), select = field.querySelector("select");
     const [minimum, maximum] = fixedChoices[unit];
@@ -562,13 +567,23 @@ const createLedMemory = (function (root) {
       write(parseQuantity(input.value, unit, prefix));
       refresh();
     };
-    input.addEventListener("input", () => drafts.add(input));
+    input.addEventListener("input", () => {
+      drafts.add(input);
+      if (!preview) return;
+      const next = input.value === displayed ? value : parseQuantity(input.value, unit, prefix);
+      if (!Number.isFinite(next)) return;
+      write(next);
+      refresh();
+    });
     input.addEventListener("change", commit);
     input.addEventListener("blur", () => { if (drafts.has(input)) commit(); });
     input.addEventListener("keydown", event => {
       if (event.key === "Enter") input.blur();
       if (event.key === "Escape") {
-        input.value = displayed; drafts.delete(input); memory?.schedule();
+        input.value = displayed;
+        const hadDraft = drafts.delete(input);
+        if (preview && hadDraft) { write(value); refresh(); }
+        else memory?.schedule();
       }
     });
     select.addEventListener("change", () => {
@@ -603,16 +618,17 @@ const createLedMemory = (function (root) {
   }
 
   const voltageField = quantityField(svg(editors, "foreignObject", {}), "voltage", "Supply voltage", "V", value => { state.voltage = value; });
-  const currentField = quantityField(svg(editors, "foreignObject", {}), "targetCurrent", "LED current", "A", value => { state.current = value; });
+  const currentField = quantityField(svg(editors, "foreignObject", {}), "targetCurrent", "LED current", "A", value => { state.current = value; }, true);
   const toleranceEditor = svg(editors, "foreignObject", {});
   toleranceEditor.append(byId("driveToleranceTemplate").content.cloneNode(true));
   const driveTolerance = byId("driveTolerance"), customTolerance = byId("customTolerance");
   const customToleranceInput = byId("customToleranceInput");
   const toleranceChoices = [0, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20];
+  const variationChoices = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5];
   const resistorFields = new Map(), ledColors = new Map();
   const options = byId("partOptions"), partSettings = byId("partSettings");
   const addPart = byId("addInSeries"), removePart = byId("removePart");
-  const constructionMenu = byId("ledConstructionMenu"), addLed = byId("addLedInSeries");
+  const constructionMenu = byId("ledConstructionMenu"), addLed = byId("addLedInSeries"), removeLed = byId("removeLed");
   let selectedPart, constructionLed;
 
   function trackNumber(input, write, round = value => value) {
@@ -644,6 +660,7 @@ const createLedMemory = (function (root) {
     const led = state.leds.find(part => part.id === id);
     constructionLed = id;
     byId("ledConstructionTarget").textContent = `D${id} · ${presets[led.device].label}`;
+    removeLed.disabled = state.leds.length === 1;
     constructionMenu.hidden = false;
     addLed.focus({ preventScroll: true });
     const symbol = ledSymbol(id);
@@ -662,21 +679,67 @@ const createLedMemory = (function (root) {
     constructionLed = undefined;
   }
 
+  function availableLedId() {
+    const used = new Set(state.leds.map(led => led.id));
+    let id = 1;
+    while (used.has(id)) id++;
+    return id;
+  }
+
   function insertSeriesPart(diode, id) {
     const parts = diode ? state.leds : state.resistors;
-    const added = diode ? create(nextLed++) : { id: nextResistor++, value: 150, tolerance: 1 };
+    const added = diode ? create(availableLedId()) : { id: nextResistor++, value: 150, tolerance: 1 };
     parts.splice(parts.findIndex(part => part.id === id) + 1, 0, added);
     return added.id;
+  }
+
+  function removeSeriesPart(diode, id) {
+    const parts = diode ? state.leds : state.resistors;
+    const index = parts.findIndex(part => part.id === id);
+    if (parts.length === 1 || index < 0) return null;
+    parts.splice(index, 1);
+    return parts[Math.min(index, parts.length - 1)].id;
   }
 
   function updateForwardSummary() {
     const summary = partSettings.querySelector("[data-forward-summary]");
     if (!summary || !selectedPart) return;
     const index = state.leds.findIndex(led => led.id === selectedPart.id);
-    const drop = formatVf(result.ledDrops?.[index]);
-    summary.textContent = result.error ? "Enter valid model values to estimate the forward voltage."
+    const drop = formatVf((result.targetDrops ?? result.ledDrops)?.[index]);
+    summary.textContent = result.targetDrops ? `This LED needs about ${drop} at the ${format(state.current, "A")} target.`
+      : result.error ? "Enter valid model values to estimate the forward voltage."
       : result.current === 0 ? `At 0 A, ${drop} is across this LED.`
       : `At ${format(result.current, "A")}, the estimated Vf is ${drop}.`;
+    const part = state.leds[index];
+    for (const choice of partSettings.querySelector('[data-led-field="spread"]').options) {
+      if (choice.value && choice.value !== "custom") choice.disabled = Number(choice.value) >= part.low && part.low > 0;
+    }
+  }
+
+  function setupVariation(part) {
+    const select = partSettings.querySelector('[data-led-field="spread"]');
+    const custom = partSettings.querySelector("[data-custom-vf]"), input = custom.querySelector("input");
+    const values = [...new Set([...variationChoices, part.spread])].filter(Number.isFinite).sort((a, b) => a - b);
+    select.replaceChildren(...values.map(value => new Option(`±${formatVf(value)}`, value)), new Option("Custom…", "custom"));
+    if (!Number.isFinite(part.spread)) {
+      const unset = new Option("—", "");
+      unset.disabled = true;
+      select.prepend(unset);
+    }
+    select.value = part.spread ?? "";
+    trackNumber(input, value => { part.spread = value; }, roundVf);
+    select.addEventListener("change", () => {
+      custom.hidden = select.value !== "custom";
+      if (!custom.hidden) {
+        input.value = Number.isFinite(part.spread) ? roundVf(part.spread) : "";
+        input.focus();
+        input.select();
+        return;
+      }
+      drafts.delete(input);
+      part.spread = Number(select.value);
+      refresh();
+    });
   }
 
   function openPart(diode, id) {
@@ -691,11 +754,12 @@ const createLedMemory = (function (root) {
     removePart.disabled = parts.length === 1;
     partSettings.replaceChildren(byId(diode ? "ledTemplate" : "resistorTemplate").content.cloneNode(true));
     if (diode) {
-      for (const input of partSettings.querySelectorAll("[data-led-field]")) {
+      for (const input of partSettings.querySelectorAll("input[data-led-field]")) {
         const name = input.dataset.ledField;
         input.value = Number.isFinite(part[name]) ? roundVf(part[name]) : "";
         trackNumber(input, value => { part[name] = value; }, roundVf);
       }
+      setupVariation(part);
       updateForwardSummary();
     } else {
       const tolerance = partSettings.querySelector("[data-tolerance]");
@@ -786,10 +850,23 @@ const createLedMemory = (function (root) {
     refresh();
     ledSymbol(newId).focus();
   });
+  removeLed.addEventListener("click", () => {
+    const nextId = removeSeriesPart(true, constructionLed);
+    if (nextId === null) return;
+    closeConstruction();
+    refresh();
+    ledSymbol(nextId).focus();
+  });
   constructionMenu.addEventListener("keydown", event => {
     if (event.key === "Escape" || event.key === "Tab") {
       if (event.key === "Escape") event.preventDefault();
       closeConstruction(true);
+    } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const buttons = [...constructionMenu.querySelectorAll("button:not(:disabled)")];
+      const index = buttons.indexOf(document.activeElement);
+      buttons[event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+        : (index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length].focus();
     }
   });
   document.addEventListener("pointerdown", event => {
@@ -813,11 +890,9 @@ const createLedMemory = (function (root) {
   });
   removePart.addEventListener("click", () => {
     const { diode, id } = selectedPart;
-    const parts = diode ? state.leds : state.resistors;
-    if (parts.length === 1) return;
-    const index = parts.findIndex(part => part.id === id);
-    parts.splice(index, 1);
-    selectedPart.id = parts[Math.min(index, parts.length - 1)].id;
+    const nextId = removeSeriesPart(diode, id);
+    if (nextId === null) return;
+    selectedPart.id = nextId;
     options.close();
     refresh();
   });
@@ -853,11 +928,15 @@ const createLedMemory = (function (root) {
     });
     for (const id of ["ltspiceDownload", "markdownDownload"]) byId(id).disabled = Boolean(result.error);
     const prompt = byId("designPrompt");
-    prompt.hidden = result.turnOnVoltage === undefined;
+    const off = result.turnOnVoltage !== undefined;
+    prompt.hidden = !off && result.targetVf === undefined;
     if (!prompt.hidden) {
       const title = byId("designPromptTitle"), message = byId("designPromptText");
-      const description = `The modeled turn-on voltage is about ${formatVf(result.turnOnVoltage)}. Raise the supply voltage or use fewer LEDs in series.`;
-      if (title.textContent !== "LEDs are off") title.textContent = "LEDs are off";
+      const heading = off ? "LEDs are off" : "More supply voltage needed";
+      const turnOn = off ? `The modeled turn-on voltage is about ${formatVf(result.turnOnVoltage)}. ` : "";
+      const description = result.targetVf === undefined ? turnOn + "Raise the supply voltage or use fewer LEDs in series."
+        : turnOn + `At ${format(state.current, "A")}, the LEDs need about ${formatVf(result.targetVf)}. Use a higher supply voltage to leave room for the resistor.`;
+      if (title.textContent !== heading) title.textContent = heading;
       if (message.textContent !== description) message.textContent = description;
     }
     if (options.open) updateForwardSummary();
@@ -1050,11 +1129,12 @@ const createLedMemory = (function (root) {
       fit(text(group, fieldX + fieldWidth, y + 43, format(voltage, "V"), 16, "#eaf6ff",
         { "text-anchor": "end", "data-component-drop": "" }), fieldWidth - 32);
     }
-    const readings = group;
-    line(readings, fieldX, y + 28, fieldX + fieldWidth, y + 28, "#39586f").setAttribute("stroke-width", 1);
-    text(readings, fieldX, y + 59, "Power", 12, colors.muted);
-    fit(text(readings, fieldX + fieldWidth, y + 59, format(power, "W"), 16, "#eaf6ff",
-      { "text-anchor": "end" }), fieldWidth - 39);
+    const targetOnly = diode && result.targetDrops;
+    const readingLabel = targetOnly ? "At target" : "Power";
+    line(group, fieldX, y + 28, fieldX + fieldWidth, y + 28, "#39586f").setAttribute("stroke-width", 1);
+    const label = text(group, fieldX, y + 59, readingLabel, 12, colors.muted);
+    fit(text(group, fieldX + fieldWidth, y + 59, targetOnly ? format(state.current, "A") : format(power, "W"), 16, "#eaf6ff",
+      { "text-anchor": "end" }), fieldWidth - label.getComputedTextLength() - 5);
   }
 
   function drawCircuit() {
@@ -1067,7 +1147,7 @@ const createLedMemory = (function (root) {
       return { id: part.id, caption: `R${part.id}`, resistance, voltage,
         power: voltage * result.current, fill: valueColor(resistance, "resistance") };
     }).concat(state.leds.map((led, index) => {
-      const voltage = result.ledDrops?.[index];
+      const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
       return { id: led.id, caption: `D${led.id}`, device: led.device, voltage,
         power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true };
     }));
@@ -1081,7 +1161,7 @@ const createLedMemory = (function (root) {
     schematic.setAttribute("width", width);
     schematic.setAttribute("height", height);
     schematic.toggleAttribute("data-compact", narrow);
-    schematic.setAttribute("aria-label", `${title}. Supply ${format(visibleValue("voltage"), "V")}. Current ${format(visibleValue("current"), "A")}.`);
+    schematic.setAttribute("aria-label", `${title}. Supply ${format(visibleValue("voltage"), "V")}. ${result.targetDrops ? "Target current" : "Current"} ${format(visibleValue("current"), "A")}.`);
     svg(artwork, "rect", { x: 1, y: 1, width: width - 2, height: height - 2, rx: 12, fill: "#101823", stroke: "#39586f" });
     svg(artwork, "image", { x: 16, y: 13, width: 112, height: 36, href: logo || "../logo.png", "data-circuit-logo": "" });
     const stamp = build ? svg(artwork, "a", { href: `https://github.com/miniPCB/minipcb.github.io/commit/${build.commit}`,
@@ -1111,7 +1191,7 @@ const createLedMemory = (function (root) {
       const tile = svg(artwork, "g", { "data-operating-point": key });
       svg(tile, "rect", { x, y, width: tileWidth, height: tileHeight, rx: 8, fill: background });
       svg(tile, "rect", { x, y: y + 9, width: 4, height: tileHeight - 18, rx: 2, fill: accent });
-      fit(text(tile, x + 12, y + 19, label, narrow ? 15 : 17, accent), tileWidth - 24);
+      fit(text(tile, x + 12, y + 19, key === "current" && result.targetDrops ? "Target current" : label, narrow ? 15 : 17, accent), tileWidth - 24);
       fit(text(tile, x + tileWidth - 12, y + 46, format(visibleValue(key), unit), narrow ? 29 : 32, accent,
         { "data-operating-value": key, "text-anchor": "end", "font-weight": 700 }), tileWidth - 24);
       fit(text(tile, x + tileWidth - 12, y + tileHeight - 10, formatRange(result.ranges?.[key], unit), narrow ? 16 : 18, accent,
@@ -1131,10 +1211,10 @@ const createLedMemory = (function (root) {
   }
 
   function characteristicRows() {
-    const rows = quantities.map(([key, label, unit]) => [label, format(visibleValue(key), unit), key]);
+    const rows = quantities.map(([key, label, unit]) => [key === "current" && result.targetDrops ? "Target LED current" : label, format(visibleValue(key), unit), key]);
     for (const [key, label, unit] of quantities) rows.push([`${label} range`, formatRange(result.ranges?.[key], unit), `${key}Range`]);
-    const drop = result.ledDrops?.reduce((sum, value) => sum + value, 0);
-    rows.push(["LED string drop", formatVf(drop), "ledDrop"], ["Resistor voltage drop", format(result.current * result.resistance, "V"), "resistorDrop"],
+    const drop = result.targetVf ?? result.ledDrops?.reduce((sum, value) => sum + value, 0);
+    rows.push([result.targetDrops ? "LED string Vf at target" : "LED string drop", formatVf(drop), "ledDrop"], ["Resistor voltage drop", format(result.current * result.resistance, "V"), "resistorDrop"],
       ["LED power", format(drop * result.current, "W"), "ledPower"],
       ["Resistor power", format(result.current * (result.current * result.resistance), "W"), "resistorPower"]);
     return rows;
@@ -1147,9 +1227,10 @@ const createLedMemory = (function (root) {
         ["Voltage drop", format(voltage, "V")], ["Power", format(voltage * result.current, "W")]]];
     });
     const leds = state.leds.map((led, index) => {
-      const voltage = result.ledDrops?.[index];
+      const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
       return [`D${led.id} · ${presets[led.device].label}`, [["Vf at 5 mA", formatVf(led.low)], ["Vf at 20 mA", formatVf(led.high)],
-        ["Vf variation", `±${formatVf(led.spread)}`], ["Voltage drop", formatVf(voltage)], ["Power", format(voltage * result.current, "W")]]];
+        ["Vf variation", `±${formatVf(led.spread)}`], [result.targetDrops ? "Vf at target" : "Voltage drop", formatVf(voltage)],
+        ["Power", format(voltage * result.current, "W")]]];
     });
     return [...resistors, ...leds];
   }
@@ -1330,7 +1411,6 @@ const createLedMemory = (function (root) {
     state = snapshot;
     closeConstruction();
     drafts.clear();
-    nextLed = Math.max(nextLed, ...state.leds.map(led => led.id + 1));
     nextResistor = Math.max(nextResistor, ...state.resistors.map(part => part.id + 1));
     refresh();
   }

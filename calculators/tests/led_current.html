@@ -67,12 +67,14 @@
     change(tolerance, "0");
     const arrows = led(1).querySelector("[data-emission-arrows]");
     check(arrows.getAttribute("d").includes("l-13 13m0 -6v6h6"), "the LED arrows point down and away from the junction");
-    const construction = get("ledConstructionMenu"), addLed = get("addLedInSeries");
+    const construction = get("ledConstructionMenu"), addLed = get("addLedInSeries"), removeLed = get("removeLed");
     const pressMenuKey = key => doc.activeElement.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
     openPart("D1", true);
     check(!construction.hidden && construction.getAttribute("role") === "menu" && !get("partOptions").open
       && get("ledConstructionTarget").textContent === "D1 · Red" && doc.activeElement === addLed,
       "clicking the LED symbol opens its construction menu and focuses the series action");
+    check(addLed.nextElementSibling === removeLed && removeLed.disabled,
+      "Remove LED appears below insertion and is disabled for the last LED");
     pressMenuKey("Escape");
     check(construction.hidden && !led(2) && doc.activeElement === symbol(1), "Escape dismisses the menu and returns focus to D1");
     openPart("D1", true);
@@ -84,14 +86,49 @@
     change(query('#schematic [data-led-color="2"]'), "blue");
     check(doc.querySelectorAll("#schematic [data-led]").length === 2 && field("current") === "2.6316 mA", "inserting a blue LED lowers the current at the same supply");
     check(led(2).querySelector("[data-component-drop]").textContent === "Vf 2.84 V", "the estimated forward drop displays two decimal places");
+    mode("resistance");
+    const target = get("targetCurrent");
+    target.value = "20mA";
+    target.dispatchEvent(new win.Event("input", { bubbles: true }));
+    check(field("current") === "20 mA" && field("resistance") === "—" && field("ledDrop") === "5.3 V"
+      && led(2).querySelector("[data-component-drop]").textContent === "Vf 3.3 V"
+      && led(2).textContent.includes("At target") && field("ledPower") === "—",
+      "typing 20mA at 5 V shows the predicted red and blue LED drops without implying a solved resistance or power");
+    check(get("designPromptTitle").textContent === "More supply voltage needed"
+      && get("designPromptText").textContent.includes("5.3 V"), "insufficient headroom explains the required forward voltage");
+    target.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    check(field("current") === "2.6316 mA" && field("resistance") === "150 Ω", "Escape discards the target-current preview");
+    change(target, "20mA");
+    change(get("voltage"), "5.3 V");
+    check(field("resistance") === "—" && field("ledDrop") === "5.3 V", "a supply equal to the string drop leaves no resistor headroom");
+    change(get("voltage"), "6.5 V");
+    check(field("resistance") === "60 Ω" && field("ledDrop") === "5.3 V" && get("designPrompt").hidden,
+      "raising the supply calculates the limiting resistance at 20 mA");
+    mode("current"); change(get("resistance-1"), "150 Ω"); change(get("voltage"), "5 V");
     openPart("D2");
     check(query("[data-forward-summary]").textContent.includes("2.84 V") && vf("high").step === "0.01", "the forward-voltage editor explains the operating-point estimate");
+    const spread = vf("spread");
+    check(spread.tagName === "SELECT" && spread.selectedOptions[0].textContent === "±0 V", "Vf variation uses a labeled dropdown");
+    change(spread, "custom");
+    check(!query("[data-custom-vf]").hidden, "custom variation has its own volts input");
+    change(query("[data-custom-vf] input"), "0.123");
+    await closePart();
+    openPart("D2");
+    check(vf("spread").value === "0.12", "the dropdown retains a custom variation rounded to hundredths");
     change(vf("low"), "2.8"); change(vf("high"), "3.104"); change(vf("spread"), "0.1");
     check(vf("high").value === "3.1", "the forward-voltage editor rounds committed values to hundredths");
     await closePart();
     openPart("D1", true); addLed.click();
     check([...doc.querySelectorAll("#schematic [data-led]")].map(part => part.dataset.led).join(",") === "1,3,2",
       "series insertion places the new LED after the selected device");
+    openPart("D3", true);
+    pressMenuKey("ArrowDown");
+    check(doc.activeElement === removeLed && !removeLed.disabled, "the keyboard reaches the removal action");
+    removeLed.click();
+    check(construction.hidden && !led(3) && doc.activeElement === symbol(2), "the menu removes the selected LED and focuses its neighbor");
+    openPart("D2", true); addLed.click();
+    check([...doc.querySelectorAll("#schematic [data-led]")].map(part => part.dataset.led).join(",") === "1,2,3",
+      "insertion reuses the freed reference at the selected series position");
     openPart("D3"); await closePart("removePart");
     mode("voltage"); change(get("targetCurrent"), "20 mA");
     check(get("voltage").readOnly && !get("targetCurrent").readOnly && get("targetCurrent").closest("#schematic")
@@ -136,7 +173,9 @@
     const stored = JSON.parse(localStorage.getItem(key));
     const saved = stored.entries.find(entry => entry.state.leds.length === 2 && entry.state.resistors.length === 2 && entry.state.mode === "current");
     check(saved?.state.leds[1].high === 3.1 && saved.state.leds[1].spread === 0.1, "Memory saves physical topology and independently edited LED values");
-    openPart("D2"); await closePart("removePart");
+    openPart("D2", true); removeLed.click();
+    openPart("D1", true); addLed.click();
+    check(led(2) && query('#schematic [data-led-color="2"]').value === "red", "a replacement gets the reused reference and fresh settings");
     const memory = get("calculatorMemory");
     memory.querySelector("summary").click();
     query(`[data-memory-restore="${saved.id}"]`).click(); await wait(60);
