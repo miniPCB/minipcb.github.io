@@ -4,6 +4,28 @@ These are established miniPCB calculator conventions. Preserve them when making
 changes to calculator pages, shared JavaScript, schematics and exports. They do
 not add a permission or confirmation step to an authorized task.
 
+## Using an existing calculator as a reference
+
+- Use [Ohm's Law](ohms_law.html) as the default reference for basic schematic
+  editing and construction menus. Follow the user's named reference where one
+  is specified.
+- Inspect the reference calculator's HTML, CSS, and JavaScript for the relevant
+  controls before implementing them. Match where the controls appear, how they
+  open, and how users apply changes. Use the reference implementation as the
+  baseline for layout, styling, and behavior.
+- Place resistor values and tolerance dropdowns on the schematic. Use the
+  reference calculator's percentage choices and custom-entry behavior. Match
+  field sizes, unit selectors, and known and calculated states.
+- Open construction actions in a compact menu anchored to the selected symbol
+  or part control. Match the reference's click, tap, context menu, and keyboard
+  entry points. Apply supported series, parallel, and removal actions directly
+  from the menu. Protect the last required part, keep the menu in the viewport,
+  and return focus to the appropriate schematic control.
+- Port the relevant implementation into the new calculator's own files when
+  the calculator is standalone. Verify the affected workflows in both pages
+  at desktop and phone widths, including layout, activation, dismissal, focus,
+  and result updates. Use the new circuit's own components and supported topology.
+
 ## Schematic drawing
 
 - Use blue `#54d2ff` for ordinary nets, including internal connections and ground.

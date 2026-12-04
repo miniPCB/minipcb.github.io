@@ -627,9 +627,9 @@ const createLedMemory = (function (root) {
   const variationChoices = [0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.5];
   const resistorFields = new Map(), ledColors = new Map();
   const options = byId("partOptions"), partSettings = byId("partSettings");
-  const addPart = byId("addInSeries"), removePart = byId("removePart");
-  const constructionMenu = byId("ledConstructionMenu"), addLed = byId("addLedInSeries"), removeLed = byId("removeLed");
-  let selectedPart, constructionLed;
+  const removePart = byId("removePart"), constructionMenu = byId("constructionMenu");
+  const addSeries = constructionMenu.querySelector("[data-connect]"), removeSeries = constructionMenu.querySelector("[data-component-action]");
+  let selectedLed, constructionTarget, customToleranceWrite;
 
   function trackNumber(input, write, round = value => value) {
     const update = event => {
@@ -647,25 +647,26 @@ const createLedMemory = (function (root) {
     input.addEventListener("blur", event => { if (drafts.has(input)) update(event); });
   }
 
-  function focusPart({ diode, id }) {
-    artwork.querySelector(`[data-part-options="${diode ? "D" : "R"}${id}"]`)?.focus();
+  function constructionControl(key) {
+    return artwork.querySelector(`[data-construction-control="${key}"]`);
   }
 
-  function ledSymbol(id) {
-    return artwork.querySelector(`[data-insert-led="${id}"]`);
-  }
-
-  function openConstruction(id, clientX, clientY) {
+  function openConstruction(target, clientX, clientY) {
     closeConstruction();
-    const led = state.leds.find(part => part.id === id);
-    constructionLed = id;
-    byId("ledConstructionTarget").textContent = `D${id} · ${presets[led.device].label}`;
-    removeLed.disabled = state.leds.length === 1;
+    const { diode, id, key } = target;
+    const parts = diode ? state.leds : state.resistors;
+    const type = diode ? "LED" : "resistor";
+    constructionTarget = target;
+    byId("constructionTarget").textContent = diode ? `D${id} · ${presets[parts.find(part => part.id === id).device].label}` : `R${id}`;
+    addSeries.textContent = `Add ${type} in series`;
+    removeSeries.textContent = `Remove ${type}`;
+    removeSeries.disabled = parts.length === 1;
+    removeSeries.hidden = !diode && removeSeries.disabled;
     constructionMenu.hidden = false;
-    addLed.focus({ preventScroll: true });
-    const symbol = ledSymbol(id);
-    symbol.setAttribute("aria-expanded", "true");
-    const bounds = symbol.getBoundingClientRect(), { clientWidth, clientHeight } = document.documentElement;
+    addSeries.focus({ preventScroll: true });
+    const control = constructionControl(key);
+    control.setAttribute("aria-expanded", "true");
+    const bounds = control.getBoundingClientRect(), { clientWidth, clientHeight } = document.documentElement;
     constructionMenu.style.left = `${Math.max(12, Math.min(clientX ?? bounds.left, clientWidth - constructionMenu.offsetWidth - 12))}px`;
     constructionMenu.style.top = `${Math.max(12, Math.min(clientY ?? bounds.bottom, clientHeight - constructionMenu.offsetHeight - 12))}px`;
   }
@@ -673,10 +674,10 @@ const createLedMemory = (function (root) {
   function closeConstruction(restoreFocus = false) {
     if (constructionMenu.hidden) return;
     constructionMenu.hidden = true;
-    const symbol = ledSymbol(constructionLed);
-    symbol?.setAttribute("aria-expanded", "false");
-    if (restoreFocus) symbol?.focus({ preventScroll: true });
-    constructionLed = undefined;
+    const control = constructionControl(constructionTarget.key);
+    control?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) control?.focus({ preventScroll: true });
+    constructionTarget = undefined;
   }
 
   function availableLedId() {
@@ -703,8 +704,8 @@ const createLedMemory = (function (root) {
 
   function updateForwardSummary() {
     const summary = partSettings.querySelector("[data-forward-summary]");
-    if (!summary || !selectedPart) return;
-    const index = state.leds.findIndex(led => led.id === selectedPart.id);
+    if (!summary || !selectedLed) return;
+    const index = state.leds.findIndex(led => led.id === selectedLed);
     const drop = formatVf((result.targetDrops ?? result.ledDrops)?.[index]);
     summary.textContent = result.targetDrops ? `This LED needs about ${drop} at the ${format(state.current, "A")} target.`
       : result.error ? "Enter valid model values to estimate the forward voltage."
@@ -742,47 +743,44 @@ const createLedMemory = (function (root) {
     });
   }
 
-  function openPart(diode, id) {
+  function openLedModel(id) {
     closeConstruction();
-    const parts = diode ? state.leds : state.resistors;
-    const part = parts.find(part => part.id === id);
-    const type = diode ? "LED" : "resistor";
-    selectedPart = { diode, id };
-    byId("partOptionsTitle").textContent = diode ? `D${id} forward voltage` : `R${id} options`;
-    addPart.hidden = diode;
-    removePart.textContent = `Remove ${type}`;
-    removePart.disabled = parts.length === 1;
-    partSettings.replaceChildren(byId(diode ? "ledTemplate" : "resistorTemplate").content.cloneNode(true));
-    if (diode) {
-      for (const input of partSettings.querySelectorAll("input[data-led-field]")) {
-        const name = input.dataset.ledField;
-        input.value = Number.isFinite(part[name]) ? roundVf(part[name]) : "";
-        trackNumber(input, value => { part[name] = value; }, roundVf);
-      }
-      setupVariation(part);
-      updateForwardSummary();
-    } else {
-      const tolerance = partSettings.querySelector("[data-tolerance]");
-      tolerance.value = part.tolerance;
-      byId("resistanceHelp").hidden = state.mode !== "resistance";
-      trackNumber(tolerance, value => { part.tolerance = value; });
+    const part = state.leds.find(part => part.id === id);
+    selectedLed = id;
+    byId("partOptionsTitle").textContent = `D${id} forward voltage`;
+    removePart.disabled = state.leds.length === 1;
+    partSettings.replaceChildren(byId("ledTemplate").content.cloneNode(true));
+    for (const input of partSettings.querySelectorAll("input[data-led-field]")) {
+      const name = input.dataset.ledField;
+      input.value = Number.isFinite(part[name]) ? roundVf(part[name]) : "";
+      trackNumber(input, value => { part[name] = value; }, roundVf);
     }
+    setupVariation(part);
+    updateForwardSummary();
     options.showModal();
   }
 
   function syncResistorFields() {
     for (const [id, field] of resistorFields) {
       if (state.resistors.some(part => part.id === id)) continue;
-      drafts.delete(field.input);
-      field.host.remove();
+      drafts.delete(field.resistance.input);
+      field.resistance.host.remove();
+      field.toleranceHost.remove();
       resistorFields.delete(id);
     }
     for (const part of state.resistors) {
       if (resistorFields.has(part.id)) continue;
-      const host = svg(editors, "foreignObject", {});
-      resistorFields.set(part.id, quantityField(host, `resistance-${part.id}`, `R${part.id} resistance`, "Ω", value => {
-        state.resistors.find(entry => entry.id === part.id).value = value;
-      }));
+      const id = part.id, findPart = () => state.resistors.find(entry => entry.id === id);
+      const resistance = quantityField(svg(editors, "foreignObject", {}), `resistance-${id}`, `R${id} resistance`, "Ω", value => {
+        findPart().value = value;
+      });
+      const toleranceHost = svg(editors, "foreignObject", {}), select = document.createElement("select");
+      select.className = "schematic-tolerance";
+      select.id = `tolerance-${id}`;
+      select.setAttribute("aria-label", `R${id} tolerance (%)`);
+      toleranceHost.append(select);
+      const updateTolerance = toleranceField(select, () => findPart().tolerance, value => { findPart().tolerance = value; });
+      resistorFields.set(id, { resistance, toleranceHost, updateTolerance });
     }
   }
 
@@ -816,46 +814,57 @@ const createLedMemory = (function (root) {
     }
   }
 
-  driveTolerance.addEventListener("change", () => {
-    if (driveTolerance.value === "custom") {
-      driveTolerance.value = state.tolerance;
-      customToleranceInput.value = state.tolerance;
-      customToleranceInput.setCustomValidity("");
-      customTolerance.showModal();
-      customToleranceInput.select();
-      return;
-    }
-    state.tolerance = Number(driveTolerance.value);
-    refresh();
-  });
+  function toleranceField(select, read, write) {
+    select.addEventListener("change", () => {
+      if (select.value === "custom") {
+        select.value = read();
+        customToleranceWrite = write;
+        customToleranceInput.value = read();
+        customToleranceInput.setCustomValidity("");
+        customTolerance.showModal();
+        customToleranceInput.select();
+        return;
+      }
+      write(Number(select.value));
+      refresh();
+    });
+    return () => {
+      const value = read();
+      if (![...select.options].some(option => option.value === String(value))) {
+        const values = [...new Set([...toleranceChoices, value])].sort((a, b) => a - b);
+        select.replaceChildren(...values.map(entry => new Option(`±${entry}%`, entry)), new Option("Custom…", "custom"));
+      }
+      select.value = value;
+    };
+  }
+
+  const updateDriveTolerance = toleranceField(driveTolerance, () => state.tolerance, value => { state.tolerance = value; });
   customToleranceInput.addEventListener("input", () => customToleranceInput.setCustomValidity(""));
   byId("cancelTolerance").addEventListener("click", () => customTolerance.close());
+  customTolerance.addEventListener("close", () => { if (!customTolerance.open) customToleranceWrite = undefined; });
   customTolerance.querySelector("form").addEventListener("submit", event => {
     event.preventDefault();
+    if (!customToleranceWrite) return;
     const value = customToleranceInput.valueAsNumber;
     if (!(value >= 0 && value < 100)) {
       customToleranceInput.setCustomValidity("Enter a tolerance from 0% up to, but below, 100%.");
       customToleranceInput.reportValidity();
       return;
     }
-    state.tolerance = value;
+    customToleranceWrite(value);
     customTolerance.close();
     refresh();
   });
   byId("partOptionsClose").addEventListener("click", () => options.close());
-  addLed.addEventListener("click", () => {
-    if (constructionLed === undefined) return;
-    const newId = insertSeriesPart(true, constructionLed);
-    closeConstruction();
-    refresh();
-    ledSymbol(newId).focus();
-  });
-  removeLed.addEventListener("click", () => {
-    const nextId = removeSeriesPart(true, constructionLed);
+  constructionMenu.addEventListener("click", event => {
+    const action = event.target.closest("button:not([hidden]):not(:disabled)");
+    if (!action || !constructionTarget) return;
+    const { diode, id } = constructionTarget;
+    const nextId = action === addSeries ? insertSeriesPart(diode, id) : removeSeriesPart(diode, id);
     if (nextId === null) return;
     closeConstruction();
     refresh();
-    ledSymbol(nextId).focus();
+    constructionControl(`${diode ? "D" : "R"}${nextId}-symbol`)?.focus();
   });
   constructionMenu.addEventListener("keydown", event => {
     if (event.key === "Escape" || event.key === "Tab") {
@@ -863,7 +872,7 @@ const createLedMemory = (function (root) {
       closeConstruction(true);
     } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
       event.preventDefault();
-      const buttons = [...constructionMenu.querySelectorAll("button:not(:disabled)")];
+      const buttons = [...constructionMenu.querySelectorAll("button:not([hidden]):not(:disabled)")];
       const index = buttons.indexOf(document.activeElement);
       buttons[event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
         : (index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length].focus();
@@ -877,22 +886,16 @@ const createLedMemory = (function (root) {
   }, true);
   window.addEventListener("resize", () => closeConstruction(true));
   options.addEventListener("close", () => {
-    if (!selectedPart || options.open) return;
+    if (!selectedLed || options.open) return;
     for (const input of partSettings.querySelectorAll("input")) drafts.delete(input);
-    focusPart(selectedPart);
-    selectedPart = null;
+    artwork.querySelector(`[data-part-options="D${selectedLed}"]`)?.focus();
+    selectedLed = undefined;
     memory?.schedule();
   });
-  addPart.addEventListener("click", () => {
-    selectedPart.id = insertSeriesPart(false, selectedPart.id);
-    options.close();
-    refresh();
-  });
   removePart.addEventListener("click", () => {
-    const { diode, id } = selectedPart;
-    const nextId = removeSeriesPart(diode, id);
+    const nextId = removeSeriesPart(true, selectedLed);
     if (nextId === null) return;
-    selectedPart.id = nextId;
+    selectedLed = nextId;
     options.close();
     refresh();
   });
@@ -916,15 +919,13 @@ const createLedMemory = (function (root) {
     voltageField.update(solving === "voltage" ? result.voltage : state.voltage, solving === "voltage");
     currentField.update(solving === "current" ? result.current : state.current, solving === "current");
     driveTolerance.setAttribute("aria-label", solving === "voltage" ? "Current tolerance (%)" : "Supply tolerance (%)");
-    if (!driveTolerance.options.length || ![...driveTolerance.options].some(option => option.value === String(state.tolerance))) {
-      const values = [...new Set([...toleranceChoices, state.tolerance])].sort((a, b) => a - b);
-      driveTolerance.replaceChildren(...values.map(value => new Option(`±${value}%`, value)), new Option("Custom…", "custom"));
-    }
-    driveTolerance.value = state.tolerance;
+    updateDriveTolerance();
     syncLedColors();
     syncResistorFields();
     state.resistors.forEach((part, index) => {
-      resistorFields.get(part.id).update(solving === "resistance" ? result.values?.[index] : part.value, solving === "resistance");
+      const field = resistorFields.get(part.id);
+      field.resistance.update(solving === "resistance" ? result.values?.[index] : part.value, solving === "resistance");
+      field.updateTolerance();
     });
     for (const id of ["ltspiceDownload", "markdownDownload"]) byId(id).disabled = Boolean(result.error);
     const prompt = byId("designPrompt");
@@ -1062,7 +1063,12 @@ const createLedMemory = (function (root) {
     }
   }
 
-  function drawComponent(host, { id, caption, voltage, power, fill, diode, resistance, device }, x, width, top, rowHeight, narrow, topColor) {
+  function constructionAttributes(key, caption) {
+    return { tabindex: 0, role: "button", "aria-label": `${caption} construction options`, "aria-haspopup": "menu",
+      "aria-controls": "constructionMenu", "aria-expanded": String(constructionTarget?.key === key), "data-construction-control": key };
+  }
+
+  function drawComponent(host, { id, caption, voltage, power, fill, diode, resistance, tolerance, device }, x, width, top, rowHeight, narrow, topColor) {
     const y = top + rowHeight / 2, half = diode ? 10 : narrow ? 19 : 26;
     const group = svg(host, "g", { [diode ? "data-led" : "data-resistor"]: id });
     line(group, x, top, x, y - half - lead, topColor);
@@ -1078,35 +1084,35 @@ const createLedMemory = (function (root) {
     }
     line(group, x, y + half, x, y + half + lead, fill);
     line(group, x, y + half + lead, x, top + rowHeight);
-    const left = x + 24, cardWidth = width - left - 16;
-    panel(group, left, y - 66, cardWidth, 132);
+    const left = x + 24, cardWidth = width - left - 16, cardHeight = rowHeight - 14, cardTop = top + 7;
+    panel(group, left, cardTop, cardWidth, cardHeight);
     const hit = svg(group, "rect", { x: x - 31, y: y - 30, width: 53, height: 60, rx: 6, fill: "transparent",
-      class: "symbol-hit", "data-editor-only": "", ...(diode ? { tabindex: 0, role: "button",
-        "aria-label": `D${id} construction options`, "aria-haspopup": "menu", "aria-controls": "ledConstructionMenu",
-        "aria-expanded": String(constructionLed === id), "data-insert-led": id } : {}) });
-    const trigger = svg(group, "g", { tabindex: 0, role: "button", class: "part-trigger",
-      "aria-label": diode ? `Edit D${id} forward voltage` : `Options for ${caption}`, "aria-haspopup": "dialog", "aria-controls": "partOptions",
-      "data-part-options": `${diode ? "D" : "R"}${id}` });
+      class: "symbol-hit", "data-editor-only": "", ...constructionAttributes(`${caption}-symbol`, caption) });
+    const trigger = svg(group, "g", { class: "part-trigger", ...(diode
+      ? { tabindex: 0, role: "button", "aria-label": `Edit D${id} forward voltage`, "aria-haspopup": "dialog",
+        "aria-controls": "partOptions", "data-part-options": caption }
+      : constructionAttributes(`${caption}-label`, caption)) });
     for (const control of [hit, trigger]) {
-      const isLedSymbol = diode && control === hit;
-      const activate = isLedSymbol ? () => openConstruction(id) : () => openPart(diode, id);
+      const key = control.dataset.constructionControl, target = { diode, id, key };
+      const activate = key ? () => openConstruction(target) : () => openLedModel(id);
       control.addEventListener("pointerdown", event => {
         // Keep the click target in place if committing a value will redraw the symbols.
         if (event.button === 0 && drafts.has(document.activeElement)) event.preventDefault();
       });
       control.addEventListener("click", activate);
       control.addEventListener("keydown", event => {
-        if (!["Enter", " "].includes(event.key) && !(isLedSymbol && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")))) return;
+        if (!["Enter", " "].includes(event.key) && !(key && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")))) return;
         event.preventDefault();
         activate();
       });
+      if (key) control.addEventListener("contextmenu", event => {
+        event.preventDefault();
+        if (event.button === 2 || event.clientX || event.clientY) openConstruction(target, event.clientX, event.clientY);
+        else openConstruction(target);
+      });
     }
-    if (diode) hit.addEventListener("contextmenu", event => {
-      event.preventDefault();
-      if (event.button === 2 || event.clientX || event.clientY) openConstruction(id, event.clientX, event.clientY);
-      else openConstruction(id);
-    });
     const fieldX = left + 10, fieldWidth = cardWidth - 20, fieldHeight = narrow ? 44 : 34;
+    let dividerY = y + 28, readingY = y + 59;
     if (diode) {
       const referenceWidth = Math.max(31, caption.length * 11 + 7);
       fit(text(group, fieldX, y - 36, caption, 17, fill, { "font-weight": 700 }), referenceWidth - 4);
@@ -1121,42 +1127,49 @@ const createLedMemory = (function (root) {
       svg(trigger, "rect", { x: fieldX, y: y - 18, width: fieldWidth, height: fieldHeight,
         rx: 6, fill: "transparent", "data-editor-only": "" });
     } else {
-      svg(trigger, "rect", { x: left + 2, y: y - 64, width: cardWidth - 4, height: 44,
+      svg(trigger, "rect", { x: left + 2, y: cardTop + 2, width: cardWidth - 4, height: 44,
         rx: 6, fill: "transparent", "data-editor-only": "" });
-      fit(text(trigger, left + 12, y - 37, caption, 17, fill, { "font-weight": 700 }), cardWidth - 44);
-      text(trigger, left + cardWidth - 27, y - 37, "⋯", 21, colors.muted, { "data-editor-only": "" });
-      drawQuantity(group, resistorFields.get(id), fieldX, y - 20, fieldWidth, fieldHeight, resistance, "Ω", fill);
-      text(group, fieldX, y + 43, "Drop", 12, colors.muted);
-      fit(text(group, fieldX + fieldWidth, y + 43, format(voltage, "V"), 16, "#eaf6ff",
+      fit(text(trigger, left + 12, cardTop + 29, caption, 17, fill, { "font-weight": 700 }), cardWidth - 44);
+      text(trigger, left + cardWidth - 27, cardTop + 29, "⋯", 21, colors.muted, { "data-editor-only": "" });
+      const field = resistorFields.get(id), valueY = cardTop + 46, toleranceY = valueY + fieldHeight + 7;
+      drawQuantity(group, field.resistance, fieldX, valueY, fieldWidth, fieldHeight, resistance, "Ω", fill);
+      if (state.mode === "resistance") svg(group, "title", {}, "Find Resistance scales the existing resistor values proportionally.");
+      positionEditor(field.toleranceHost, fieldX, toleranceY, fieldWidth, fieldHeight);
+      drawReadout(group, fieldX, toleranceY, fieldWidth, fieldHeight, `±${tolerance}%`, colors.muted,
+        { "data-editor-readout": "", "aria-hidden": "true" }, narrow ? 16 : 20);
+      dividerY = toleranceY + fieldHeight + 7;
+      readingY = dividerY + 31;
+      text(group, fieldX, dividerY + 15, "Drop", 12, colors.muted);
+      fit(text(group, fieldX + fieldWidth, dividerY + 15, format(voltage, "V"), 16, "#eaf6ff",
         { "text-anchor": "end", "data-component-drop": "" }), fieldWidth - 32);
     }
     const targetOnly = diode && result.targetDrops;
     const readingLabel = targetOnly ? "At target" : "Power";
-    line(group, fieldX, y + 28, fieldX + fieldWidth, y + 28, "#39586f").setAttribute("stroke-width", 1);
-    const label = text(group, fieldX, y + 59, readingLabel, 12, colors.muted);
-    fit(text(group, fieldX + fieldWidth, y + 59, targetOnly ? format(state.current, "A") : format(power, "W"), 16, "#eaf6ff",
+    line(group, fieldX, dividerY, fieldX + fieldWidth, dividerY, "#39586f").setAttribute("stroke-width", 1);
+    const label = text(group, fieldX, readingY, readingLabel, 12, colors.muted);
+    fit(text(group, fieldX + fieldWidth, readingY, targetOnly ? format(state.current, "A") : format(power, "W"), 16, "#eaf6ff",
       { "text-anchor": "end" }), fieldWidth - label.getComputedTextLength() - 5);
   }
 
   function drawCircuit() {
     const width = Math.max(232, viewport.clientWidth), narrow = width < 850;
     const xLeft = narrow ? 23 : 75, xRight = narrow ? Math.max(75, width - 198) : width - 278;
-    const top = narrow ? 258 : 148, row = 146;
+    const top = narrow ? 258 : 148, ledRow = 146, resistorRow = narrow ? 202 : 182;
     const components = state.resistors.map((part, index) => {
       const resistance = result.values?.[index] ?? (state.mode === "resistance" ? undefined : part.value);
       const voltage = result.current * result.values?.[index];
-      return { id: part.id, caption: `R${part.id}`, resistance, voltage,
+      return { id: part.id, caption: `R${part.id}`, resistance, tolerance: part.tolerance, voltage,
         power: voltage * result.current, fill: valueColor(resistance, "resistance") };
     }).concat(state.leds.map((led, index) => {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
       return { id: led.id, caption: `D${led.id}`, device: led.device, voltage,
         power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true };
     }));
-    const loopHeight = Math.max(2 * row, components.length * row), bottom = top + loopHeight;
+    const bottom = top + state.resistors.length * resistorRow + state.leds.length * ledRow;
     const tilesTop = bottom + 40, tileHeight = narrow ? 76 : 82, footer = tilesTop + tileHeight * 2 + 16;
     const height = footer + 44, title = "LED Current";
     const focusedPart = document.activeElement?.getAttribute("data-part-options");
-    const focusedInsert = document.activeElement?.getAttribute("data-insert-led");
+    const focusedConstruction = document.activeElement?.getAttribute("data-construction-control");
     artwork.replaceChildren();
     schematic.setAttribute("viewBox", `0 0 ${width} ${height}`);
     schematic.setAttribute("width", width);
@@ -1179,8 +1192,12 @@ const createLedMemory = (function (root) {
     const indicatorX = (xLeft + (narrow ? 14 : 268) + xRight) / 2;
     drawCurrent(circuit, indicatorX, center, narrow ? Math.min(52, xRight - indicatorX - 5) : Math.min(120, xRight - indicatorX - 11), narrow);
     drawDriveFields(artwork, width, xLeft, center, narrow);
-    components.forEach((component, index) => drawComponent(circuit, component, xRight, width, top + index * row, row, narrow,
-      index ? colors.net : topColor));
+    let partTop = top;
+    for (const component of components) {
+      const rowHeight = component.diode ? ledRow : resistorRow;
+      drawComponent(circuit, component, xRight, width, partTop, rowHeight, narrow, partTop === top ? topColor : colors.net);
+      partTop += rowHeight;
+    }
     svg(circuit, "circle", { cx: xLeft, cy: bottom, r: narrow ? 4 : 5, fill: colors.net });
     line(circuit, xLeft, bottom, xLeft, bottom + lead);
     for (const [index, size] of [18, 11, 4].entries()) line(circuit, xLeft - size, bottom + lead + index * 7, xLeft + size, bottom + lead + index * 7);
@@ -1203,7 +1220,7 @@ const createLedMemory = (function (root) {
       text(artwork, x + 10, footer + 19, label, 14, fill);
     }
     if (focusedPart) artwork.querySelector(`[data-part-options="${focusedPart}"]`)?.focus({ preventScroll: true });
-    if (focusedInsert) artwork.querySelector(`[data-insert-led="${focusedInsert}"]`)?.focus({ preventScroll: true });
+    if (focusedConstruction) constructionControl(focusedConstruction)?.focus({ preventScroll: true });
   }
 
   function formatRange(range, unit) {
@@ -1375,8 +1392,8 @@ const createLedMemory = (function (root) {
       readout.removeAttribute("data-editor-readout");
       readout.removeAttribute("aria-hidden");
     }
-    for (const trigger of copy.querySelectorAll("[data-part-options]")) {
-      for (const attribute of ["tabindex", "role", "class", "aria-label", "aria-haspopup", "aria-controls", "data-part-options"]) trigger.removeAttribute(attribute);
+    for (const trigger of copy.querySelectorAll("[data-part-options], [data-construction-control]")) {
+      for (const attribute of ["tabindex", "role", "class", "aria-label", "aria-haspopup", "aria-controls", "aria-expanded", "data-part-options", "data-construction-control"]) trigger.removeAttribute(attribute);
     }
     copy.querySelector("[data-circuit-logo]").setAttribute("href", logo);
     download(new XMLSerializer().serializeToString(copy), "LED-Current.svg", "image/svg+xml;charset=utf-8");
