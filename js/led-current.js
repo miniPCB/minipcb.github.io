@@ -1982,8 +1982,8 @@ const createLedMemory = (function (root) {
       const value = resistorValue(resistor, index);
       const chosen = Number.isFinite(value) ? assignedResistor(resistor, value) : null;
       const footprint = resistorFootprint(resistor), shown = format(value, "Ω"), tolerance = `±${resistor.tolerance}%`;
-      const partNumber = chosen?.mpn ?? exactResistorPart(value, resistor.tolerance, footprint)?.mpn ?? "—";
-      const { tcrPpm } = chosen ?? {};
+      const catalogPart = selectedResistorRatings(chosen) ?? exactResistorPart(value, resistor.tolerance, footprint);
+      const { mpn: partNumber = "—", tcrPpm } = catalogPart ?? {};
       const description = `${shown}, ${tolerance}, ${footprint}${chosen ? "" : " reference"}, ${Number.isFinite(tcrPpm) ? `±${tcrPpm} ppm/°C` : "TCR not set"}`;
       const drop = result.current * result.values?.[index], power = drop * result.current;
       const { p: pstress, v: vstress } = resistorStress(resistor, value, drop, power);
