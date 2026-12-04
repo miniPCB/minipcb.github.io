@@ -16,8 +16,11 @@
   let frameExportSnapshot, resistanceEdit, toleranceEdit;
   const modes = { current: "Current", voltage: "Voltage", resistance: "Resistance" };
   const sourceModes = { voltage: ["current", "resistance"], current: ["voltage"] };
-  const standardPrefixes = { µ: 1e-6, m: 1e-3, "": 1, k: 1e3, M: 1e6, G: 1e9 };
-  const prefixes = { f: 1e-15, p: 1e-12, n: 1e-9, ...standardPrefixes };
+  const prefixes = {
+    q: 1e-30, r: 1e-27, y: 1e-24, z: 1e-21, a: 1e-18, f: 1e-15, p: 1e-12, n: 1e-9, µ: 1e-6, m: 1e-3,
+    "": 1, k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18, Z: 1e21, Y: 1e24, R: 1e27, Q: 1e30
+  };
+  const prefixesByMagnitude = Object.keys(prefixes).reverse();
   const units = { voltage: "V", current: "A", resistance: "Ω" };
   const packages = ["0201", "0402", "0603", "0805", "1206", "1210", "2010", "2512"];
   const legacyPackages = ["Through-hole", "Other"];
@@ -210,39 +213,38 @@
     return children.length === 1 ? children[0] : { kind: node.kind, children };
   }
 
-  function prefixesFor(unit) { return unit === "A" ? prefixes : standardPrefixes; }
-
-  function engineeringPrefix(value, unit) {
-    if (!value) return "";
-    const magnitude = Number(Math.abs(value).toPrecision(15));
-    const available = Object.keys(prefixesFor(unit));
-    const smallest = available[0];
-    return available.reverse().find(prefix => magnitude >= prefixes[prefix]) ?? smallest;
+  function engineeringPrefix(value) {
+    const magnitude = Number(Math.abs(value).toPrecision(quantityPrecision));
+    if (magnitude >= 1e33) return "";
+    return prefixesByMagnitude.find(prefix => magnitude >= prefixes[prefix]) ?? "";
   }
-  function inputPrefix(key, value, unit) {
-    return compactPrefix(value, unit, selectedPrefixes.get(key));
+  function inputPrefix(key, value) {
+    return compactPrefix(value, selectedPrefixes.get(key));
   }
 
-  function compactPrefix(value, unit, prefix) {
-    if (prefix === undefined) return engineeringPrefix(value, unit);
+  function compactPrefix(value, prefix) {
+    if (prefix === undefined) return engineeringPrefix(value);
     if (value === null || value === 0) return prefix;
     const amount = quantityAmount(Math.abs(value), prefix);
-    return /^\d+(?:\.\d+)?$/.test(amount) && amount.replace(".", "").length <= quantityPrecision && Number(amount) > 0
-      ? prefix : engineeringPrefix(value, unit);
+    const rounded = Number(amount), scaled = Math.abs(value) / prefixes[prefix];
+    return rounded >= 1 && (rounded < 1000 || scaled >= 1000)
+      && /^\d+(?:\.\d+)?$/.test(amount) && amount.replace(".", "").length <= quantityPrecision
+      ? prefix : engineeringPrefix(value);
   }
 
   function unitOptions(kind) {
     const unit = units[kind];
-    return Object.keys(prefixesFor(unit)).map(prefix => new Option(prefix + unit, prefix));
+    return Object.keys(prefixes).map(prefix => new Option(prefix + unit, prefix));
   }
 
   function quantityAmount(value, prefix) {
-    return String(Number((value / prefixes[prefix]).toPrecision(quantityPrecision)));
+    const formatted = (value / prefixes[prefix]).toPrecision(quantityPrecision), rounded = Number(formatted);
+    return Number.isFinite(rounded) ? String(rounded) : formatted;
   }
 
   function format(value, unit) {
     if (!Number.isFinite(value)) return "—";
-    const prefix = engineeringPrefix(value, unit);
+    const prefix = engineeringPrefix(value);
     return `${quantityAmount(value, prefix)} ${prefix}${unit}`;
   }
 
@@ -281,11 +283,12 @@
   }
   function parseQuantity(text, unit, defaultPrefix) {
     const normalized = text.trim().replaceAll("μ", "µ").replaceAll("u", "µ").replace(/ohms?$/i, "Ω");
-    const match = normalized.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([fpnµmkKMG]?)([VAΩ])?$/i);
-    if (!match || match[3] && match[3].toUpperCase() !== unit) return null;
-    const typedUnit = !!(match[2] || match[3]);
-    const prefix = typedUnit ? match[2].replace("K", "k") : defaultPrefix;
-    const value = Number(match[1]) * prefixesFor(unit)[prefix];
+    const match = normalized.match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([a-zµΩ]{0,2})$/i);
+    if (!match) return null;
+    const suffix = match[2];
+    const typedPrefix = suffix.slice(-1).toUpperCase() === unit ? suffix.slice(0, -1) : suffix;
+    const prefix = suffix ? typedPrefix.replace("K", "k") : defaultPrefix;
+    const value = Number(match[1]) * prefixes[prefix];
     return Number.isFinite(value) ? { value, prefix } : null;
   }
 
@@ -327,12 +330,12 @@
       const kind = getKind(), parsed = parseInputQuantity(input.value, kind, selector.value);
       const value = parsed?.value ?? null, key = getKey(), previous = read();
       const prefix = parsed?.prefix ?? (changingUnit && !input.value.trim() ? selector.value : undefined);
-      const prefixChanged = commit && prefix !== undefined && prefix !== inputPrefix(key, previous, units[kind]);
+      const prefixChanged = commit && prefix !== undefined && prefix !== inputPrefix(key, previous);
       write(value);
       input.setAttribute("aria-invalid", String(!parsed));
       if (commit && prefix !== undefined) {
         selectedPrefixes.set(key, prefix);
-        selector.value = inputPrefix(key, value, units[kind]);
+        selector.value = inputPrefix(key, value);
         if (parsed) input.value = value / prefixes[selector.value];
       }
       finishEdit(input, commit, value !== previous || prefixChanged);
@@ -346,7 +349,7 @@
         selector.dataset.kind = kind;
       }
       const value = read();
-      selector.value = inputPrefix(getKey(), value, units[kind]);
+      selector.value = inputPrefix(getKey(), value);
       input.value = value === null ? "" : value / prefixes[selector.value];
       input.setAttribute("aria-invalid", String(value === null));
     };
@@ -466,7 +469,7 @@
       label.textContent = "—";
       return;
     }
-    const prefix = engineeringPrefix(value, unit);
+    const prefix = engineeringPrefix(value);
     label.textContent = fitQuantity(quantityAmount(value, prefix), ` ${prefix}${unit}`, quantityFits(width, getComputedStyle(label)));
   }
 
@@ -591,7 +594,7 @@
             event.preventDefault();
             const parsed = parseInputQuantity(text, kind, selector.value);
             if (!parsed) return;
-            const prefix = compactPrefix(parsed.value, units[kind], parsed.prefix);
+            const prefix = compactPrefix(parsed.value, parsed.prefix);
             entry.pastedQuantity = { value: parsed.value, prefix };
             input.value = fitQuantity(quantityAmount(parsed.value, prefix), "", editorTextFits(input));
             selector.value = prefix;
@@ -637,7 +640,7 @@
       }
       input.replaceChildren(...options);
     }
-    const prefix = selector ? inputPrefix(key, value, units[kind]) : "";
+    const prefix = selector ? inputPrefix(key, value) : "";
     if (!box.class) object.removeAttribute("class");
     for (const [attr, dimension] of Object.entries(box)) object.setAttribute(attr, dimension);
     input.setAttribute("aria-label", label);

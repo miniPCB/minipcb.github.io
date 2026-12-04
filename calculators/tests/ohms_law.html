@@ -118,6 +118,8 @@
     };
     const schematicInput = key => query(`#schematic [data-schematic-input="${key}"]`);
     const schematicUnit = key => query(`#schematic [data-schematic-unit="${key}"]`);
+    const engineeringUnitsMatch = (key, unit) => [...schematicUnit(key).options].map(option => option.text).join()
+      === "q,r,y,z,a,f,p,n,µ,m,,k,M,G,T,P,E,Z,Y,R,Q".split(",").map(prefix => prefix + unit).join();
     const quantityTypographyMatches = (...keys) => keys.every(key => [schematicInput(key), schematicUnit(key)].every(control =>
       win.getComputedStyle(control).fontSize === "24px" && control.offsetHeight === 34));
     const chooseUnit = (key, prefix) => {
@@ -334,8 +336,7 @@
     check(schematicInput("voltage").tagName === "INPUT" && schematicInput("voltage").value === "12"
       && schematicUnit("voltage").selectedOptions[0].textContent === "V" && !schematicInput("current") && !schematicUnit("current"),
       "the known voltage has a numeric field and a unit selector while calculated current is read-only");
-    check([...schematicUnit("voltage").options].map(option => option.text).join() === "µV,mV,V,kV,MV,GV",
-      "the voltage selector retains its original unit choices");
+    check(engineeringUnitsMatch("voltage", "V"), "the voltage selector offers the engineering unit sequence");
     const sourceInput = schematicInput("voltage");
     enterValue("voltage", "-6 V");
     check(field("voltage") === "-6 V" && field("current") === "-6 mA" && doc.activeElement === sourceInput,
@@ -425,8 +426,7 @@
     change("voltage", "10 V");
     const resistanceInput = schematicInput("resistance-1");
     const resistanceUnit = schematicUnit("resistance-1");
-    check([...resistanceUnit.options].map(option => option.text).join() === "µΩ,mΩ,Ω,kΩ,MΩ,GΩ",
-      "the resistor dropdown offers the supported engineering units");
+    check(engineeringUnitsMatch("resistance-1", "Ω"), "the resistor dropdown offers the engineering unit sequence");
     check(resistanceUnit.offsetWidth >= 72 && resistanceInput.offsetWidth > resistanceUnit.offsetWidth
       && resistanceUnit.offsetWidth > schematicUnit("voltage").offsetWidth, "the desktop resistor field reserves space for the multiplier and its arrow");
     enterValue("resistance-1", "0 Ω");
@@ -757,14 +757,13 @@
     edit("source", "Bench driver");
     const meterGeometry = circuitGeometry();
     const currentEditor = schematicInput("current");
-    check([...schematicUnit("current").options].map(option => option.text).join() === "fA,pA,nA,µA,mA,A,kA,MA,GA",
-      "the current-source selector offers the additional small-current units");
+    check(engineeringUnitsMatch("current", "A"), "the current source offers the same engineering unit sequence");
     enterValue("current", "4"); chooseUnit("current", "n");
     check(currentEditor.value === "4" && get("currentUnit").value === "n" && field("current") === "4 nA" && voltmeterMatches("6 µV"),
       "selecting the nanoampere multiplier scales the source value and solved voltage");
     chooseUnit("current", "p");
     check(currentEditor.value === "4" && get("currentUnit").value === "p" && field("current") === "4 pA"
-      && voltmeterMatches("0.006 µV"), "the picoampere multiplier updates the source and solved voltage");
+      && voltmeterMatches("6 nV"), "the picoampere multiplier updates the source and solved voltage");
     enterValue("current", "-2.5 pA");
     get("ltspiceDownload").click();
     check(currentEditor.value === "-2.5" && schematicUnit("current").value === "p" && field("current") === "-2.5 pA"
@@ -775,7 +774,7 @@
       "an equivalent ampere input chooses the picoampere multiplier automatically");
     chooseUnit("current", "f");
     check(currentEditor.value === "4" && get("currentUnit").value === "f" && field("current") === "4 fA"
-      && voltmeterMatches("0.000006 µV"), "selecting the femtoampere multiplier updates the calculation and readout");
+      && voltmeterMatches("6 pV"), "selecting the femtoampere multiplier updates the calculation and readout");
     enterValue("current", "-2.5 nA");
     check(schematicUnit("current").value === "n" && field("current") === "-2.5 nA" && voltmeterMatches("-3.75 µV"),
       "a typed current suffix replaces the selected multiplier and preserves polarity");
@@ -992,8 +991,11 @@
       "a small entered amount shifts to the microampere multiplier");
     enterValue("current", "-0.00000123456789012 fA");
     schematicInput("current").blur();
-    check(/^-1\.23\d*e-6$/.test(schematicInput("current").value) && Number(get("current").value) < 0,
-      "the current preview preserves the sign and magnitude of a small value with scientific notation");
+    check(currentField.value === "-1.2346" && schematicUnit("current").value === "z",
+      "the editor selects zeptoamperes for a fractional femtoampere amount");
+    enterValue("current", "1.23e-34 A");
+    check(currentField.value === "1.23e-34" && schematicUnit("current").value === "" && field("power") === "1.5129e-62 W",
+      "values beyond the engineering prefixes use scientific notation in base units");
     const meterValue = query("[data-voltmeter-value]");
     downloaded = undefined;
     requestImage("svg");
@@ -1001,6 +1003,29 @@
     const meterExport = new DOMParser().parseFromString(await downloaded.text(), "image/svg+xml").querySelector("[data-voltmeter-value]");
     check(meterExport.textContent === meterValue.textContent && meterExport.getAttribute("font-size") === "24",
       "a framed download preserves the fitted voltage reading at its fixed size");
+
+    enterValue("resistance-1", "1 kΩ");
+    enterValue("current", "12 fA");
+    pickTolerance("current", "0"); pickTolerance(1, "0");
+    check(voltmeterMatches("12 pV") && operatingValue("voltage").textContent === "12 pV"
+      && operatingRange("voltage") === "12 pV to 12 pV", "Find Voltage uses picovolts for nominal readings and bounds");
+    check(field("power") === "144 rW" && resistorPower(1) === "144 rW" && operatingRange("power") === "144 rW to 144 rW",
+      "power at the same operating point uses rontowatts throughout the calculator");
+    get("markdownDownload").click();
+    const smallReport = await downloaded.text();
+    check(smallReport.includes("| Voltage across load | 12 pV |") && smallReport.includes("| Total power | 144 rW |"),
+      "the Markdown report uses the same voltage and power prefixes as the schematic");
+    mode("current");
+    check(centeredCurrent("12 fA") && schematicInput("voltage").value === "12" && schematicUnit("voltage").value === "p"
+      && operatingValue("power").textContent === "144 rW", "Find Current preserves the operating point with a picovolt source");
+    enterValue("voltage", "-999.999 nV");
+    check(schematicInput("voltage").value === "-1" && schematicUnit("voltage").value === "µ"
+      && field("voltage") === "-1 µV" && centeredCurrent("-1 nA"), "rounding across a prefix boundary promotes both signed readings");
+    mode("resistance");
+    enterValue("voltage", "12 pV"); enterValue("current", "1 A");
+    check(resistorValue(1).textContent === "12 pΩ" && schematicInput("resistance-1").value === "12"
+      && schematicUnit("resistance-1").value === "p" && field("power") === "12 pW",
+      "Find Resistance uses the same engineering prefixes for solved resistance and power");
     document.body.dataset.status = "PASS";
   } catch (error) {
     messages.push(`FAIL ${error.stack || error}`);
