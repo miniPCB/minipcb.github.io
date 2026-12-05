@@ -38,9 +38,10 @@
     const ledFail = id => led(id).querySelector("[data-part-fail]");
     const symbol = id => query(`[data-construction-control="D${id}-symbol"]`);
     const vf = key => query(`#partOptions [data-led-field="${key}"]`);
+    const selectResistor = id => query(`[data-construction-control="R${id}-symbol"]`).dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
     const openPart = (part, bySymbol = false) => query(bySymbol || part.startsWith("R")
       ? `[data-construction-control="${part}-${bySymbol ? "symbol" : "label"}"]` : `[data-part-options="${part}"]`)
-      .dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      .dispatchEvent(new win.MouseEvent(bySymbol && part.startsWith("R") ? "contextmenu" : "click", { bubbles: true }));
     const closePart = async () => { get("partOptionsClose").click(); await wait(40); };
     const files = new Map();
     const capture = win.URL.createObjectURL.bind(win.URL);
@@ -212,7 +213,7 @@
     check(get("resistance-1").readOnly && field("resistance") === "195 Ω", "Find Resistance uses the voltage available above the LED string drop");
     openPart("R1", true);
     check(!construction.hidden && !constructionLabel.hidden && constructionLabel.textContent === "R1" && addSeries.textContent === "Add resistor in series"
-      && removeSeries.hidden && !get("partOptions").open, "the resistor symbol opens its anchored series menu");
+      && removeSeries.hidden && !get("partOptions").open, "the resistor symbol opens its anchored context menu");
     addSeries.click();
     check(get("resistance-1").value === "97.5" && get("resistance-2").value === "97.5" && field("resistance") === "195 Ω",
       "the resistance solve distributes the result across series resistors");
@@ -334,6 +335,7 @@
         && win.getComputedStyle(titleInput).fontSize === "16px",
         `the inline title editor fits above the input card at ${width}px`);
       pressMenuKey("Escape");
+      selectResistor(2);
       query('[data-resistance-choice="2"]').dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
       const input = get("resistance-2"), box = input.getBoundingClientRect();
       check(doc.documentElement.scrollWidth <= frame.clientWidth && box.right <= frame.clientWidth && box.height >= 44
@@ -365,7 +367,7 @@
       && exported.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,")
       && titleText(exported.getElementById("schematicTitle")) === customTitle && exported.documentElement.getAttribute("aria-label").startsWith(customTitle)
       && !exported.querySelector("foreignObject, [data-part-options], [data-construction-control], [aria-controls='titleEditor']")
-      && exported.querySelector("[data-resistor='1']").textContent.includes("±1%") && exported.documentElement.textContent.includes("97.5 Ω"),
+      && exported.querySelector("[data-resistor-info]").textContent.includes("±1%") && exported.documentElement.textContent.includes("97.5 Ω"),
       "the SVG includes the title, circuit values, and embedded miniPCB logo with the editing controls removed");
 
     await win.ledCatalogReady;
@@ -628,6 +630,7 @@
     change(get("footprint-1"), "0805"); change(r1Tolerance, "1");
     change(get("resistance-1"), "100 Ω"); change(get("resistance-2"), "100 Ω");
     change(supply, "8.06 V");
+    selectResistor(2);
     const chooser = () => query('[data-resistance-choice="2"]');
     const openChooser = () => chooser().dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
     const suggestions = get("resistor-nearby-2"), resistanceInput = get("resistance-2"), footprint = get("footprint-2");
@@ -753,6 +756,7 @@
     await frame.contentWindow.resistorCatalogReady;
     reopened.querySelector(`[data-memory-restore="${rated.id}"]`).click();
     await wait(60);
+    reopened.querySelector('[data-construction-control="R2-symbol"]').dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
     check(reopened.getElementById("footprint-2").value === "0603"
       && reopened.querySelector('[data-rating-part="2"][data-stress-metric="p"] [data-stress-value]').textContent === recalledStress,
       "recall restores the footprint and its design-limit stress");

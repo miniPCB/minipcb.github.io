@@ -30,6 +30,7 @@
     };
     const ref = (id, control = "symbol") => query(`[data-construction-control="R${id}-${control}"]`);
     const press = node => node.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    const openResistorMenu = id => { press(ref(id)); press(ref(id, "label")); };
     const keyPress = (node, key) => node.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
     const menu = get("constructionMenu"), series = menu.querySelector('[data-connect="series"]');
     const parallel = menu.querySelector('[data-connect="parallel"]'), remove = menu.querySelector('[data-component-action]');
@@ -46,9 +47,10 @@
       downloaded = blobs.get(event.target.href);
     });
 
-    const boundsForCard = id => query(`[data-resistor="${id}"] [data-schematic-info-box]`).getBBox();
-    const initialCard = boundsForCard(1);
-    keyPress(ref(1), "Enter");
+    const boundsForCard = () => query("[data-resistor-info] [data-schematic-info-box]").getBBox();
+    const selectedCard = id => doc.querySelectorAll("[data-resistor-info]").length === 1 && Boolean(query(`[data-resistor-info="${id}"]`));
+    const initialCard = boundsForCard(), initialHeight = get("schematic").getAttribute("height");
+    keyPress(ref(1), "ContextMenu");
     check(!menu.hidden && doc.activeElement === series && !parallel.hidden && remove.hidden,
       "a resistor opens the reference construction menu with both insert actions");
     keyPress(series, "ArrowDown");
@@ -58,9 +60,17 @@
       "two equal parallel resistors halve the equivalent value and focus the inserted part");
     check(query("#schematic [data-resistor-junction]") && ref(1).getBoundingClientRect().top === ref(2).getBoundingClientRect().top,
       "parallel symbols share a row and connect at junctions");
-    check(boundsForCard(1).x === initialCard.x && boundsForCard(1).y === initialCard.y && boundsForCard(1).width === initialCard.width
-      && boundsForCard(2).x === initialCard.x && boundsForCard(2).y > initialCard.y,
-      "adding a branch keeps the usual size and column of the resistor cards");
+    check(selectedCard(2) && boundsForCard().x === initialCard.x && boundsForCard().y === initialCard.y
+      && boundsForCard().width === initialCard.width && get("schematic").getAttribute("height") === initialHeight,
+      "adding a parallel branch uses the same card space and does not add another row");
+    keyPress(ref(1), "Enter");
+    check(selectedCard(1) && menu.hidden && ref(1).getAttribute("aria-pressed") === "true" && ref(2).getAttribute("aria-pressed") === "false"
+      && query('[data-selected-resistor="1"]') && !query('[data-selected-resistor="2"]')
+      && get("tolerance-2").getBoundingClientRect().height === 0,
+      "keyboard selection moves the outline and exposes only the selected resistor’s controls");
+    press(ref(2));
+    check(selectedCard(2) && ref(2).getAttribute("aria-pressed") === "true" && doc.activeElement === ref(2),
+      "clicking a different resistor moves the selection and focus to that symbol");
     press(query('[data-construction-control="D1-symbol"]'));
     check(parallel.hidden, "LED construction offers series insertion");
     keyPress(series, "Escape");
@@ -69,6 +79,11 @@
     change("targetCurrent", "20 mA");
     change("resistance-1", "100 Ω");
     change("resistance-2", "300 Ω");
+    press(ref(1));
+    const firstValue = query('[data-resistance-choice="1"]').textContent;
+    press(ref(2));
+    check(selectedCard(2) && firstValue === "100 Ω" && query('[data-resistance-choice="2"]').textContent === "300 Ω",
+      "the shared information card switches to each resistor’s own value");
     check(field("voltage") === "3.5 V" && partReading(1, "Voltage drop") === "1.5 V" && partReading(2, "Voltage drop") === "1.5 V"
       && partReading(1, "Current") === "15 mA" && partReading(2, "Current") === "5 mA"
       && partReading(1, "Power") === "22.5 mW" && partReading(2, "Power") === "7.5 mW",
@@ -84,7 +99,7 @@
       "Find Resistance scales both branches and preserves their ratio");
     mode("voltage");
     change("resistance-1", "100 Ω");
-    press(ref(2)); series.click();
+    openResistorMenu(2); series.click();
     change("resistance-2", "150 Ω");
     change("resistance-3", "150 Ω");
     check(field("resistorNetwork") === "R1 ∥ (R2 + R3)" && field("resistance") === "75 Ω"
@@ -108,20 +123,20 @@
     frame.style.width = "320px"; await wait(200);
     const arrow = query("#schematic [data-current-indicator] > path").getBBox();
     check(doc.documentElement.scrollWidth <= 320
-      && [1, 2, 3].map(id => get(`tolerance-${id}`).getBoundingClientRect()).every(box => box.height >= 44 && box.right <= 320)
+      && selectedCard(3) && get("tolerance-3").getBoundingClientRect().height >= 44 && get("footprint-3").getBoundingClientRect().right <= 320
       && query("#schematic [data-resistor-junction]")
-      && arrow.y > ref(3).getBBox().y + ref(3).getBBox().height
+      && arrow.x + arrow.width < ref(1).getBBox().x + 22
       && [...doc.querySelectorAll("#schematic [data-symbol-reference]")].map(label => label.textContent).join() === "R1,R2,R3",
-      "the phone labels the wired network and fits each physical resistor editor");
+      "the phone fits the compact circuit and the selected resistor editor");
     get("memorySave").click();
     const saved = JSON.parse(localStorage.getItem(key)).entries.find(entry => entry.state.resistors[0]?.kind === "parallel");
     check(saved?.state.resistors[0].children[1].kind === "series", "Memory saves the nested physical topology");
-    press(ref(2, "label")); remove.click();
+    openResistorMenu(2); remove.click();
     check(partIds().join() === "1,3" && field("resistorNetwork") === "R1 ∥ R3", "removal collapses a single-part branch");
-    press(ref(3, "label")); parallel.click();
+    openResistorMenu(3); parallel.click();
     check(partIds().join() === "1,3,2", "parallel insertion fills the numbering gap while keeping the surviving parts");
-    press(ref(2, "label")); remove.click();
-    press(ref(3, "label")); remove.click();
+    openResistorMenu(2); remove.click();
+    openResistorMenu(3); remove.click();
     check(partIds().join() === "1" && field("resistance") === "100 Ω", "removing the extra branch restores a single resistor");
     if (!get("calculatorMemory").open) query("#calculatorMemory summary").click();
     query(`[data-memory-restore="${saved.id}"]`).click();
@@ -129,6 +144,7 @@
     check(partIds().join() === "1,2,3" && field("resistorNetwork") === "R1 ∥ (R2 + R3)" && field("resistance") === "75 Ω",
       "recall restores the mixed network and recomputes its equivalent resistance");
     mode("resistance"); change("voltage", "5 V");
+    press(ref(2));
     press(query('[data-resistance-choice="2"]'));
     const choice = [...get("resistor-nearby-2").querySelectorAll("button[data-resistance]")]
       .find(button => button.dataset.resistance !== "300");
@@ -139,6 +155,14 @@
     check(get("resistance-1").value === "200" && get("resistance-2").value === chosenValue && get("resistance-3").value === "300"
       && field("current") === "20 mA" && field("resistorNetwork") === "R1 ∥ (R2 + R3)",
       "adopting the catalog value retains the other calculated values and topology");
+    for (let count = 0; count < 4; count++) {
+      press(query('[data-resistor-info] [data-construction-control]')); parallel.click();
+    }
+    const picker = query('select[aria-label="Select resistor"]');
+    picker.value = "1";
+    picker.dispatchEvent(new win.Event("change", { bubbles: true }));
+    check(selectedCard(1) && picker.getBoundingClientRect().height >= 44 && picker.options.length === 7
+      && doc.documentElement.scrollWidth <= 320, "an oversized network still exposes every resistor in the phone’s shared card");
   } catch (error) { failures.push(error.stack || String(error)); }
   finally {
     frame.remove();
