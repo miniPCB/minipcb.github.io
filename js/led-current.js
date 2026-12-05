@@ -153,7 +153,54 @@
     };
   }
 
-  function solve({ mode, voltage, current, resistors, leds, tolerance }) {
+  function resistorNetwork(snapshot = state) {
+    return { kind: "series", children: snapshot.resistors };
+  }
+
+  function resistorLeaves(node) {
+    return node.children ? node.children.flatMap(resistorLeaves) : [node];
+  }
+
+  function resistorsIn(snapshot = state) {
+    return resistorLeaves(resistorNetwork(snapshot));
+  }
+
+  function hasParallelResistors(snapshot = state) {
+    return snapshot.resistors.some(part => part.kind === "parallel");
+  }
+
+  function resistorNetworkText(node) {
+    if (!node.children) return `R${node.id}`;
+    if (node.children.length === 1) return resistorNetworkText(node.children[0]);
+    return node.children.map(child => {
+      const label = resistorNetworkText(child);
+      return child.children && child.kind !== node.kind ? `(${label})` : label;
+    }).join(node.kind === "series" ? " + " : " ∥ ");
+  }
+
+  function equivalentResistance(node, valueFor) {
+    if (!node.children) return valueFor(node);
+    const values = node.children.map(child => equivalentResistance(child, valueFor));
+    if (node.kind === "series") return values.reduce((sum, value) => sum + value, 0);
+    const minimum = Math.min(...values);
+    return minimum / values.reduce((sum, value) => sum + minimum / value, 0);
+  }
+
+  function resistorReadings(node, voltage, current, valueFor, readings) {
+    if (!node.children) {
+      readings.set(node.id, { voltage, current, power: voltage * current });
+      return;
+    }
+    for (const child of node.children) {
+      const resistance = equivalentResistance(child, valueFor);
+      if (node.kind === "series") resistorReadings(child, current * resistance, current, valueFor, readings);
+      else resistorReadings(child, voltage, voltage / resistance, valueFor, readings);
+    }
+  }
+
+  function solve(snapshot) {
+    let { voltage, current } = snapshot;
+    const { mode, leds, tolerance } = snapshot, network = resistorNetwork(snapshot), resistors = resistorLeaves(network);
     if (mode !== "voltage" && !(Number.isFinite(voltage) && voltage >= 0)) return { error: "Enter a nonnegative supply voltage." };
     if (mode !== "current" && !(Number.isFinite(current) && current >= 0)) return { error: "Enter a nonnegative target LED current." };
     const invalid = leds.find(led => !valid(led));
@@ -165,14 +212,14 @@
     if (!validTolerance(tolerance) || resistors.some(part => !validTolerance(part.tolerance))) return { error: "Enter tolerances from 0% up to, but below, 100%." };
     if (resistors.some(part => !(Number.isFinite(part.value) && part.value > 0))) return { error: "Enter a positive resistance for each resistor." };
 
-    const add = values => values.reduce((total, value) => total + value, 0);
-    const nominal = add(resistors.map(part => part.value));
-    if (!Number.isFinite(nominal)) return { error: "These values exceed the calculator’s numeric range." };
+    const nominal = equivalentResistance(network, part => part.value);
+    if (!(nominal > 0 && Number.isFinite(nominal))) return { error: "These values exceed the calculator’s numeric range." };
     const diodeModels = leds.map(diodeModel), unfit = diodeModels.indexOf(null);
     if (unfit >= 0) return { error: `D${leds[unfit].id}’s reference points do not fit the diode model. Check both Vf values.` };
     const model = string(diodeModels), turnOn = model.voltageAt(negligibleCurrent);
     const belowTurnOn = voltage => voltage < turnOn ? turnOn : undefined;
-    let values = resistors.map(part => part.value), resistance = nominal;
+    let resistance = nominal;
+    const values = new Map(resistors.map(part => [part.id, part.value]));
     if (mode === "resistance") {
       if (!(current > 0)) return { turnOnVoltage: belowTurnOn(voltage), error: "Enter a positive target LED current." };
       const targetVf = model.voltageAt(current);
@@ -183,8 +230,12 @@
       }
       resistance = (voltage - targetVf) / current;
       if (!(resistance > 0 && Number.isFinite(resistance))) return { error: "The solved resistance exceeds the calculator’s numeric range." };
-      values = values.map(value => resistance * (value / nominal));
-      if (values.some(value => !(value > 0))) return { error: "The solved resistor values exceed the calculator’s numeric range." };
+      // Uniform scaling preserves the equivalent resistance ratios in series and parallel.
+      for (const part of resistors) {
+        const value = resistance * (part.value / nominal);
+        if (!(value > 0 && Number.isFinite(value))) return { error: "The solved resistor values exceed the calculator’s numeric range." };
+        values.set(part.id, value);
+      }
     } else if (mode === "current") current = model.currentAt(voltage, resistance);
     else voltage = current * resistance + model.voltageAt(current);
 
@@ -192,7 +243,9 @@
     const ledDrops = model.dropsAt(current);
     const turnOnVoltage = current < negligibleCurrent ? turnOn : undefined;
     if (![voltage, current, power, ...ledDrops].every(Number.isFinite)) return { error: "This operating point exceeds the calculator’s numeric range." };
-    const rRange = [-1, 1].map(sign => add(values.map((value, index) => value * (1 + sign * resistors[index].tolerance / 100))));
+    const readings = new Map(), valueFor = part => values.get(part.id);
+    resistorReadings(network, current * resistance, current, valueFor, readings);
+    const rRange = [-1, 1].map(sign => equivalentResistance(network, part => valueFor(part) * (1 + sign * part.tolerance / 100)));
     const drivenByCurrent = mode === "voltage", drive = drivenByCurrent ? current : voltage;
     const limits = [-1, 1].map(sign => drive * (1 + sign * tolerance / 100));
     const ledCorners = [-1, 1].map(offset => string(diodeModels, offset));
@@ -209,7 +262,7 @@
       const readings = corners.map(corner => corner[key]);
       ranges[key] = [Math.min(...readings), Math.max(...readings)];
     }
-    return { voltage, current, resistance, power, ranges, values, ledDrops, turnOnVoltage, fixedSupplyCurrent, diodeModels };
+    return { voltage, current, resistance, power, ranges, values, readings, ledDrops, turnOnVoltage, fixedSupplyCurrent, diodeModels };
   }
 
   const byId = id => document.getElementById(id);
@@ -360,7 +413,9 @@
   let resistorOptionContext, ratingResistor;
   const options = byId("partOptions"), partSettings = byId("partSettings");
   const constructionMenu = byId("constructionMenu");
-  const addSeries = constructionMenu.querySelector("[data-connect]"), removeSeries = constructionMenu.querySelector("[data-component-action]");
+  const addSeries = constructionMenu.querySelector('[data-connect="series"]');
+  const addParallel = constructionMenu.querySelector('[data-connect="parallel"]');
+  const removeComponent = constructionMenu.querySelector("[data-component-action]");
   let selectedLed, constructionTarget, customToleranceWrite;
 
   function trackNumber(input, write, round = value => value) {
@@ -453,8 +508,8 @@
   }
 
   function openResistorChoices(id, activateFirst = false) {
-    const index = state.resistors.findIndex(part => part.id === id), part = state.resistors[index];
-    const calculated = state.mode === "resistance", value = resistorValue(part, index);
+    const part = resistorsIn().find(part => part.id === id);
+    const calculated = state.mode === "resistance", value = resistorValue(part);
     if (calculated && !Number.isFinite(value)) return;
     if (nearbyResistor?.id === id) return;
     closeConstruction();
@@ -502,7 +557,7 @@
       resistance.input.focus();
       return;
     }
-    const part = state.resistors.find(part => part.id === id);
+    const part = resistorsIn().find(part => part.id === id);
     updateResistor(part, { value });
     refresh();
     resistorChoiceControl(id)?.focus({ preventScroll: true });
@@ -527,14 +582,16 @@
     if (!nearbyResistor?.part) return;
     const { id, part: catalog, calculated } = nearbyResistor;
     const { resistanceOhms, tolerancePct } = catalog;
-    const resistors = state.resistors.map((part, index) => {
+    function updateNode(part) {
+      if (part.children) return { ...part, children: part.children.map(updateNode) };
       if (part.id !== id && !calculated) return part;
       const next = { ...part };
       updateResistor(next, part.id === id
         ? { value: resistanceOhms, tolerance: tolerancePct, footprint: catalog.case, catalog }
-        : { value: result.values[index] });
+        : { value: result.values.get(part.id) });
       return next;
-    });
+    }
+    const resistors = state.resistors.map(updateNode);
     const next = calculated ? { ...state, mode, resistors, voltage: result.voltage, current: result.current }
       : { ...state, resistors };
     const error = calculated && solve(next).error;
@@ -554,16 +611,17 @@
     closeResistorChoices();
     closeConstruction();
     const { diode, id, key } = target;
-    const parts = diode ? state.leds : state.resistors;
+    const parts = diode ? state.leds : resistorsIn();
     const type = diode ? "LED" : "resistor";
     constructionTarget = target;
     const label = byId("constructionTarget");
     label.textContent = diode ? "LED actions" : `R${id}`;
     label.hidden = diode;
     addSeries.textContent = `Add ${type} in series`;
-    removeSeries.textContent = `Remove ${type}`;
-    removeSeries.disabled = parts.length === 1;
-    removeSeries.hidden = !diode && removeSeries.disabled;
+    addParallel.hidden = diode;
+    removeComponent.textContent = `Remove ${type}`;
+    removeComponent.disabled = parts.length === 1;
+    removeComponent.hidden = !diode && removeComponent.disabled;
     constructionMenu.hidden = false;
     addSeries.focus({ preventScroll: true });
     const control = constructionControl(key);
@@ -589,20 +647,44 @@
     return id;
   }
 
-  function insertSeriesPart(diode, id) {
-    const parts = diode ? state.leds : state.resistors;
-    const newId = availablePartId(parts);
-    const added = diode ? create(newId) : { id: newId, value: 150, tolerance: 1 };
-    parts.splice(parts.findIndex(part => part.id === id) + 1, 0, added);
-    return added.id;
+  function insertResistor(node, id, kind, added) {
+    if (node.id === id) return { kind, children: [node, added] };
+    if (!node.children) return node;
+    const index = node.children.findIndex(child => child.id === id);
+    if (index !== -1 && node.kind === kind) {
+      const children = node.children.slice();
+      children.splice(index + 1, 0, added);
+      return { kind, children };
+    }
+    return { kind: node.kind, children: node.children.map(child => insertResistor(child, id, kind, added)) };
   }
 
-  function removeSeriesPart(diode, id) {
-    const parts = diode ? state.leds : state.resistors;
+  function removeResistor(node, id) {
+    if (!node.children) return node.id === id ? null : node;
+    const children = node.children.map(child => removeResistor(child, id)).filter(Boolean)
+      .flatMap(child => child.children && child.kind === node.kind ? child.children : [child]);
+    return children.length === 1 ? children[0] : { kind: node.kind, children };
+  }
+
+  function insertComponent(diode, id, kind) {
+    const parts = diode ? state.leds : resistorsIn();
+    const newId = availablePartId(parts);
+    if (diode) parts.splice(parts.findIndex(part => part.id === id) + 1, 0, create(newId));
+    else state.resistors = insertResistor(resistorNetwork(), id, kind, { id: newId, value: 150, tolerance: 1 }).children;
+    return newId;
+  }
+
+  function removeCircuitComponent(diode, id) {
+    const parts = diode ? state.leds : resistorsIn();
     const index = parts.findIndex(part => part.id === id);
     if (parts.length === 1 || index < 0) return null;
-    parts.splice(index, 1);
-    return parts[Math.min(index, parts.length - 1)].id;
+    const next = parts[index + 1] ?? parts[index - 1];
+    if (diode) parts.splice(index, 1);
+    else {
+      const network = removeResistor(resistorNetwork(), id);
+      state.resistors = network.kind === "series" ? network.children : [network];
+    }
+    return next.id;
   }
 
   function updateForwardSummary() {
@@ -694,17 +776,18 @@
   }
 
   function syncResistorFields() {
+    const parts = resistorsIn();
     for (const [id, field] of resistorFields) {
-      if (state.resistors.some(part => part.id === id)) continue;
+      if (parts.some(part => part.id === id)) continue;
       drafts.delete(field.resistance.input);
       field.resistance.host.remove();
       field.toleranceHost.remove();
       field.footprintHost.remove();
       resistorFields.delete(id);
     }
-    for (const part of state.resistors) {
+    for (const part of parts) {
       if (resistorFields.has(part.id)) continue;
-      const id = part.id, findPart = () => state.resistors.find(entry => entry.id === id);
+      const id = part.id, findPart = () => resistorsIn().find(entry => entry.id === id);
       const resistance = quantityField(svg(editors, "foreignObject", {}), `resistance-${id}`, `R${id} resistance`, "Ω", value => {
         updateResistor(findPart(), { value });
       }, { inline: true });
@@ -906,11 +989,13 @@
     const action = event.target.closest("button:not([hidden]):not(:disabled)");
     if (!action || !constructionTarget) return;
     const { diode, id } = constructionTarget;
-    const nextId = action === addSeries ? insertSeriesPart(diode, id) : removeSeriesPart(diode, id);
+    const kind = action.dataset.connect;
+    const nextId = kind ? insertComponent(diode, id, kind) : removeCircuitComponent(diode, id);
     if (nextId === null) return;
     closeConstruction();
     refresh();
-    constructionControl(`${diode ? "D" : "R"}${nextId}-symbol`)?.focus();
+    const reference = `${diode ? "D" : "R"}${nextId}`;
+    (constructionControl(`${reference}-symbol`) ?? constructionControl(`${reference}-label`))?.focus();
   });
   constructionMenu.addEventListener("keydown", event => {
     if (event.key === "Escape" || event.key === "Tab") {
@@ -956,7 +1041,9 @@
     if (!result.error) {
       state.voltage = result.voltage;
       state.current = result.current;
-      if (state.mode === "resistance") state.resistors.forEach((part, index) => updateResistor(part, { value: result.values[index] }));
+      if (state.mode === "resistance") {
+        for (const part of resistorsIn()) updateResistor(part, { value: result.values.get(part.id) });
+      }
     }
     state.mode = button.dataset.mode;
     refresh();
@@ -1071,12 +1158,12 @@
     updateDriveTolerance();
     syncLedColors();
     syncResistorFields();
-    state.resistors.forEach((part, index) => {
+    for (const part of resistorsIn()) {
       const field = resistorFields.get(part.id);
-      field.resistance.update(resistorValue(part, index), solving === "resistance");
+      field.resistance.update(resistorValue(part), solving === "resistance");
       field.updateTolerance();
       updateResistorFootprint(field.footprint, resistorFootprint(part));
-    });
+    }
     for (const id of ["ltspiceDownload", "markdownDownload"]) byId(id).disabled = Boolean(result.error);
     const prompt = byId("designPrompt");
     const off = result.turnOnVoltage !== undefined;
@@ -1340,9 +1427,58 @@
     text(badge, right - 23, top + 21, "FAIL", 12, colors.calculated, { "text-anchor": "middle" });
   }
 
-  function drawComponent(host, { id, caption, voltage, power, fill, diode, resistance, tolerance, footprint, stress, device, failure }, x, width, top, rowHeight, narrow, topColor) {
+  function resistorLayout(node, columnWidth, rowHeight, railSpace, alignWithCards = false) {
+    if (!node.children) return { node, width: columnWidth, height: rowHeight };
+    const children = node.children.map(child => resistorLayout(child, columnWidth, rowHeight, railSpace, alignWithCards));
+    const widths = children.map(child => child.width), heights = children.map(child => child.height);
+    const totalHeight = heights.reduce((sum, height) => sum + height, 0);
+    if (node.kind === "series") return { node, children, width: Math.max(...widths), height: totalHeight };
+    return { node, children, width: widths.reduce((sum, width) => sum + width, 0),
+      height: alignWithCards ? totalHeight : Math.max(...heights) + 2 * railSpace, railSpace };
+  }
+
+  function drawResistorNetwork(box, x, top, drawing, topColor) {
+    const { node, children, width, height, railSpace } = box;
+    if (!children) { drawing.part(node, x, top, height, topColor); return; }
+    if (node.kind === "series") {
+      for (const child of children) {
+        drawResistorNetwork(child, x, top, drawing, topColor);
+        top += child.height;
+        topColor = colors.net;
+      }
+      return;
+    }
+    let left = x - (drawing.columnWidth ? width - drawing.columnWidth / 2 : width / 2);
+    const centers = children.map(child => {
+      const center = left + (drawing.columnWidth ? child.width - drawing.columnWidth / 2 : child.width / 2);
+      left += child.width;
+      return center;
+    });
+    const contacts = [...new Set([x, ...centers])].sort((a, b) => a - b);
+    const bottom = top + height, upper = top + railSpace, lower = bottom - railSpace;
+    drawing.wire(x, top, x, upper, topColor);
+    drawing.wire(x, lower, x, bottom, colors.net);
+    contacts.forEach((anchor, index) => {
+      if (index) {
+        drawing.wire(contacts[index - 1], upper, anchor, upper, topColor);
+        drawing.wire(contacts[index - 1], lower, anchor, lower, colors.net);
+      }
+      const connections = Number(anchor === x) + Number(centers.includes(anchor)) + Number(index > 0) + Number(index < contacts.length - 1);
+      if (connections > 2) {
+        drawing.junction?.(anchor, upper, topColor);
+        drawing.junction?.(anchor, lower, colors.net);
+      }
+    });
+    children.forEach((child, index) => {
+      const center = centers[index], start = upper + (lower - upper - child.height) / 2;
+      drawing.wire(center, upper, center, start, topColor);
+      drawResistorNetwork(child, center, start, drawing, topColor);
+      drawing.wire(center, start + child.height, center, lower, colors.net);
+    });
+  }
+
+  function drawComponentSymbol(group, { diode, fill }, x, top, rowHeight, narrow, topColor) {
     const y = top + rowHeight / 2, half = diode ? 10 : narrow ? 19 : 26;
-    const group = svg(host, "g", { [diode ? "data-led" : "data-resistor"]: id });
     line(group, x, top, x, y - half - lead, topColor);
     line(group, x, y - half - lead, x, y - half, fill);
     if (diode) {
@@ -1356,16 +1492,32 @@
     }
     line(group, x, y + half, x, y + half + lead, fill);
     line(group, x, y + half + lead, x, top + rowHeight);
-    const left = x + (narrow ? 17 : 24), cardWidth = width - left - 16, cardTop = top + 7;
-    svg(group, "rect", { x: left, y: cardTop, width: cardWidth, height: diode ? rowHeight - 14 : narrow ? 198 : 156, rx: 10,
+  }
+
+  function drawComponent(host, component, { width, x, top, rowHeight, narrow, symbol, labelSymbol }) {
+    const { id, caption, voltage, power, fill, diode, resistance, tolerance, footprint, stress, device, failure } = component;
+    const group = svg(host, "g", { [diode ? "data-led" : "data-resistor"]: id });
+    let hit;
+    if (symbol) {
+      drawComponentSymbol(group, component, symbol.x, symbol.top, symbol.height, narrow, symbol.tint);
+      const center = symbol.top + symbol.height / 2;
+      if (labelSymbol) {
+        const right = narrow && symbol.x < x;
+        text(group, symbol.x + (right ? 10 : -12), center + (narrow ? right ? -7 : 10 : 4), caption, narrow ? 10 : 12, fill,
+          { "text-anchor": right ? "start" : "end", "data-symbol-reference": "" });
+      }
+      hit = svg(group, "rect", { x: symbol.x - (labelSymbol ? 22 : 31), y: center - 30, width: labelSymbol ? 44 : 53, height: 60,
+        rx: 6, fill: "transparent", class: "symbol-hit", "data-editor-only": "", ...constructionAttributes(`${caption}-symbol`, caption) });
+    }
+    const left = x + (narrow ? 17 : 24), cardTop = top + 7, cardWidth = width - left - 16;
+    const cardHeight = diode ? rowHeight - 14 : narrow ? 198 : 156;
+    svg(group, "rect", { x: left, y: cardTop, width: cardWidth, height: cardHeight, rx: 10,
       fill: "#142535", "data-schematic-info-box": "" });
-    const hit = svg(group, "rect", { x: x - 31, y: y - 30, width: 53, height: 60, rx: 6, fill: "transparent",
-      class: "symbol-hit", "data-editor-only": "", ...constructionAttributes(`${caption}-symbol`, caption) });
     const trigger = svg(group, "g", { class: "part-trigger", ...(diode
       ? { tabindex: 0, role: "button", "aria-label": `Edit D${id} forward voltage`, "aria-haspopup": "dialog",
         "aria-controls": "partOptions", "data-part-options": caption }
       : constructionAttributes(`${caption}-label`, caption)) });
-    for (const control of [hit, trigger]) {
+    for (const control of hit ? [hit, trigger] : [trigger]) {
       const key = control.dataset.constructionControl, target = { diode, id, key };
       const activate = key ? () => openConstruction(target) : () => openLedModel(id);
       control.addEventListener("pointerdown", event => {
@@ -1452,25 +1604,35 @@
   }
 
   function drawCircuit() {
-    const width = Math.max(232, viewport.clientWidth), narrow = width < 850;
+    const width = Math.max(232, viewport.clientWidth), network = resistorNetwork();
+    const narrow = width < 850, resistorRow = narrow ? 212 : 182, ledRow = narrow ? 186 : 170;
+    const columnWidth = narrow ? 32 : 56, layout = resistorLayout(network, columnWidth, resistorRow, 22, true);
+    const parallel = layout.width > columnWidth;
     const title = circuitTitle(), titleLines = narrow ? wrapTitle(title, Math.floor((width - 44) / 12.4)) : [title];
     const driveTop = 140 + (titleLines.length - 1) * 24;
-    const xLeft = narrow ? 23 : 75, xRight = narrow ? Math.max(69, width - 208) : width - 292;
-    const top = narrow ? driveTop + 172 : 148, ledRow = narrow ? 186 : 170, resistorRow = narrow ? 212 : 182;
-    const components = state.resistors.map((part, index) => {
-      const resistance = resistorValue(part, index);
-      const voltage = result.current * result.values?.[index], power = voltage * result.current;
+    const xLeft = narrow ? 23 : 75;
+    const xRight = narrow ? Math.max(69, width - 208) : width - 292;
+    const firstBranchX = xRight - layout.width + columnWidth;
+    const equivalentOnly = parallel && firstBranchX < (narrow ? xLeft + 14 : xLeft + 372);
+    const top = narrow ? driveTop + 172 : 148;
+    const parts = resistorsIn();
+    const resistorCards = new Map(parts.map(part => {
+      const resistance = resistorValue(part);
+      const { voltage, power } = result.readings?.get(part.id) ?? {};
       const stress = resistorStress(part, resistance, voltage, power);
-      return { id: part.id, caption: `R${part.id}`, resistance, tolerance: part.tolerance, voltage,
+      return [part.id, { id: part.id, caption: `R${part.id}`, resistance, tolerance: part.tolerance, voltage,
         power, footprint: resistorFootprint(part), stress, failure: stress.failed ? "Nominal resistor stress exceeds the design limit" : "",
-        fill: valueColor(resistance, "resistance") };
-    }).concat(state.leds.map((led, index) => {
+        fill: valueColor(resistance, "resistance") }];
+    }));
+    const ledCards = state.leds.map((led, index) => {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
       return { id: led.id, caption: `D${led.id}`, device: led.part?.label ?? presets[led.device].label, voltage,
         power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true, failure: ledFailure(led) };
-    }));
-    const bottom = top + state.resistors.length * resistorRow + state.leds.length * ledRow;
-    const tilesTop = bottom + 40, tileHeight = narrow ? 76 : 82, footer = tilesTop + tileHeight * 2 + 16;
+    });
+    const ledTop = top + layout.height;
+    const bottom = ledTop + state.leds.length * ledRow;
+    const tilesTop = bottom + 40;
+    const tileHeight = narrow ? 76 : 82, footer = tilesTop + tileHeight * 2 + 16;
     const height = footer + 44;
     const focusedTitle = document.activeElement === byId("schematicTitle");
     const focusedPart = document.activeElement?.getAttribute("data-part-options");
@@ -1494,15 +1656,35 @@
     const topColor = state.mode === "voltage" ? colors.calculated : colors.net, center = (top + bottom) / 2;
     line(circuit, xLeft, top, xRight, top, topColor); line(circuit, xLeft, bottom, xRight, bottom);
     drawSupply(circuit, xLeft, center, top, bottom, narrow ? 14 : 28);
-    const indicatorX = (xLeft + (narrow ? 14 : 268) + xRight) / 2;
-    drawCurrent(circuit, indicatorX, center, narrow ? Math.min(52, xRight - indicatorX - 5) : Math.min(120, xRight - indicatorX - 11), narrow);
+    const indicatorLeft = xLeft + (narrow ? 14 : 268);
+    const indicatorRight = equivalentOnly || narrow ? xRight : firstBranchX;
+    const indicatorX = (indicatorLeft + indicatorRight) / 2;
+    const moveIndicator = narrow && parallel && !equivalentOnly;
+    const maxRadius = moveIndicator ? 28 : narrow ? 52 : 120;
+    const indicatorRadius = Math.min(maxRadius, indicatorRight - indicatorX - (narrow ? 5 : 11));
+    const indicatorY = moveIndicator ? ledTop + indicatorRadius + 10 : center;
+    drawCurrent(circuit, indicatorX, indicatorY, indicatorRadius, narrow);
     drawDriveFields(artwork, width, xLeft, center, narrow, driveTop);
-    let partTop = top;
-    for (const component of components) {
-      const rowHeight = component.diode ? ledRow : resistorRow;
-      drawComponent(circuit, component, xRight, width, partTop, rowHeight, narrow, partTop === top ? topColor : colors.net);
-      partTop += rowHeight;
+    const symbols = new Map();
+    if (equivalentOnly) {
+      const caption = svg(circuit, "g", { role: "img", "aria-label": resistorNetworkText(network) });
+      drawComponentSymbol(caption, { fill: valueColor(result.resistance, "resistance") }, xRight, top, layout.height, narrow, topColor);
+      svg(caption, "title", {}, resistorNetworkText(network));
+    } else {
+      drawResistorNetwork(layout, xRight, top, {
+        columnWidth,
+        wire: (x1, y1, x2, y2, tint) => { if (x1 !== x2 || y1 !== y2) line(circuit, x1, y1, x2, y2, tint); },
+        junction: (x, y, fill) => svg(circuit, "circle", { cx: x, cy: y, r: narrow ? 3.5 : 4, fill, "data-resistor-junction": "" }),
+        part: (part, x, top, height, tint) => symbols.set(part.id, { x, top, height, tint })
+      }, topColor);
     }
+    parts.forEach((part, index) => drawComponent(circuit, resistorCards.get(part.id), { width, x: xRight, top: top + index * resistorRow,
+      rowHeight: resistorRow, narrow, symbol: symbols.get(part.id), labelSymbol: parallel }));
+    ledCards.forEach((component, index) => {
+      const top = ledTop + index * ledRow;
+      drawComponent(circuit, component, { width, x: xRight, top, rowHeight: ledRow, narrow,
+        symbol: { x: xRight, top, height: ledRow, tint: colors.net } });
+    });
     svg(circuit, "circle", { cx: xLeft, cy: bottom, r: narrow ? 4 : 5, fill: colors.net });
     line(circuit, xLeft, bottom, xLeft, bottom + lead);
     for (const [index, size] of [18, 11, 4].entries()) line(circuit, xLeft - size, bottom + lead + index * 7, xLeft + size, bottom + lead + index * 7);
@@ -1541,14 +1723,15 @@
     const rows = quantities.map(([key, label, unit]) => [key === "current" && result.targetDrops ? "Target LED current" : label, format(visibleValue(key), unit), key]);
     for (const [key, label, unit] of quantities) rows.push([`${label} range`, formatRange(result.ranges?.[key], unit), `${key}Range`]);
     const drop = result.targetVf ?? result.ledDrops?.reduce((sum, value) => sum + value, 0);
+    if (hasParallelResistors()) rows.push(["Resistor network", resistorNetworkText(resistorNetwork()), "resistorNetwork"]);
     rows.push([result.targetDrops ? "LED string Vf at target" : "LED string drop", formatVf(drop), "ledDrop"], ["Resistor voltage drop", format(result.current * result.resistance, "V"), "resistorDrop"],
       ["LED power", format(drop * result.current, "W"), "ledPower"],
       ["Resistor power", format(result.current * (result.current * result.resistance), "W"), "resistorPower"]);
     return rows;
   }
 
-  function resistorValue(part, index) {
-    return result.values?.[index] ?? (state.mode === "resistance" ? undefined : part.value);
+  function resistorValue(part) {
+    return result.values?.get(part.id) ?? (state.mode === "resistance" ? undefined : part.value);
   }
 
   function resistorFootprint(part) {
@@ -1655,7 +1838,7 @@
   function openResistorOptions(id) {
     const value = resistorFields.get(id).resistance.read();
     if (!(value > 0) || !Number.isFinite(value)) { acceptResistorValue(id); return; }
-    const part = state.resistors.find(entry => entry.id === id), footprint = resistorFootprint(part);
+    const part = resistorsIn().find(entry => entry.id === id), footprint = resistorFootprint(part);
     const selected = assignedResistor(part);
     resistorOptionContext = { id, value, tolerance: part.tolerance, tcrCode: selected?.tcrCode };
     closeResistorChoices();
@@ -1699,7 +1882,7 @@
     event.preventDefault();
     if (byId("resistorOptionsSave").disabled || !resistorOptionContext) return;
     const { id, value, catalog } = resistorOptionContext;
-    const part = state.resistors.find(entry => entry.id === id);
+    const part = resistorsIn().find(entry => entry.id === id);
     if (part) {
       updateResistor(part, { value, catalog, footprint: byId("resistorOptionFootprint").value,
         tolerance: Number(byId("resistorOptionTolerance").value) });
@@ -1726,8 +1909,8 @@
   }
 
   function updateRatingLimits() {
-    const { id } = ratingResistor, index = state.resistors.findIndex(entry => entry.id === id), part = state.resistors[index];
-    const { powerW, workingVoltageV } = resistorRatings(part, resistorValue(part, index));
+    const { id } = ratingResistor, part = resistorsIn().find(entry => entry.id === id);
+    const { powerW, workingVoltageV } = resistorRatings(part, resistorValue(part));
     const table = byId("resistorRatingLimits"), [power, voltage] = ratingControls;
     table.replaceChildren();
     appendRatingRow(table, "Power", [format(powerW, "W"), format(powerW * Number(power.value) / 100, "W")]);
@@ -1737,8 +1920,8 @@
   function openResistorRatings(id, metric) {
     closeConstruction();
     closeResistorChoices();
-    const index = state.resistors.findIndex(entry => entry.id === id), part = state.resistors[index];
-    const value = resistorValue(part, index), footprint = resistorFootprint(part);
+    const part = resistorsIn().find(entry => entry.id === id);
+    const value = resistorValue(part), footprint = resistorFootprint(part);
     const selected = Number.isFinite(value) && assignedResistor(part, value);
     ratingResistor = { id, metric };
     byId("resistorRatingsTitle").textContent = `R${id} ${footprint} ratings`;
@@ -1796,15 +1979,15 @@
       }
       rows.push(data);
     }
-    for (const [index, resistor] of state.resistors.entries()) {
-      const value = resistorValue(resistor, index);
+    for (const resistor of resistorsIn()) {
+      const value = resistorValue(resistor);
       const chosen = Number.isFinite(value) ? assignedResistor(resistor, value) : null;
       const footprint = resistorFootprint(resistor), shown = format(value, "Ω"), tolerance = `±${resistor.tolerance}%`;
       const catalogPart = selectedResistorRatings(chosen) ?? exactResistorPart(value, resistor.tolerance, footprint);
       const { mpn: partNumber = "—", tcrPpm } = catalogPart ?? {};
       const description = `${shown}, ${tolerance}, ${footprint}${chosen ? "" : " reference"}, ${Number.isFinite(tcrPpm) ? `±${tcrPpm} ppm/°C` : "TCR not set"}`;
-      const drop = result.current * result.values?.[index], power = drop * result.current;
-      const { p: pstress, v: vstress } = resistorStress(resistor, value, drop, power);
+      const { voltage, power } = result.readings?.get(resistor.id) ?? {};
+      const { p: pstress, v: vstress } = resistorStress(resistor, value, voltage, power);
       const status = chosen ? "Applied" : partNumber !== "—" ? "Exact-value match" : "Unassigned";
       const basis = chosen ? "Nominal load against design limits based on the selected part’s ratings at 70 °C"
         : `Nominal load against design limits based on the TNPW ${footprint} reference ratings at 70 °C`;
@@ -1855,13 +2038,15 @@
   });
 
   function partMeasurements() {
-    const resistors = state.resistors.map((part, index) => {
-      const value = resistorValue(part, index), voltage = result.current * result.values?.[index], power = voltage * result.current;
+    const parallel = hasParallelResistors();
+    const resistors = resistorsIn().map(part => {
+      const value = resistorValue(part), { voltage, current, power } = result.readings?.get(part.id) ?? {};
       const stress = resistorStress(part, value, voltage, power);
       const rows = [["Resistance", format(value, "Ω")], ["Tolerance", `±${part.tolerance ?? "—"}%`],
         ["Package", resistorFootprint(part)], ["Voltage drop", format(voltage, "V")], ["Power", format(power, "W")],
         ["Pstress", stress.p], ["Vstress", stress.v], ["Design power limit", format(stress.powerLimit, "W")],
         ["Design voltage limit", format(stress.voltageLimit, "V")]];
+      if (parallel) rows.splice(4, 0, ["Current", format(current, "A")]);
       const chosen = Number.isFinite(value) && assignedResistor(part, value);
       if (chosen) rows.push(["Part number", chosen.mpn]);
       return [`R${part.id}`, rows];
@@ -1958,21 +2143,35 @@
   });
 
   function spiceCircuit() {
-    const resistors = state.resistors.map((part, index) => {
-      const value = result.values[index];
-      return { name: `R${part.id}`, from: index ? `N${index}` : "SUPPLY", to: `N${index + 1}`,
-        value, partNumber: assignedResistor(part, value)?.mpn };
-    });
+    const resistors = [], stringInput = `N${resistorsIn().length}`;
+    let nextNode = 1;
+    function connect(node, from, to) {
+      if (!node.children) {
+        const value = result.values.get(node.id);
+        const part = { name: `R${node.id}`, from, to, value, partNumber: assignedResistor(node, value)?.mpn };
+        resistors.push(part);
+        return part;
+      }
+      let start = from;
+      const children = node.children.map((child, index) => {
+        const end = node.kind === "parallel" || index === node.children.length - 1 ? to : `N${nextNode++}`;
+        const connected = connect(child, start, end);
+        if (node.kind === "series") start = end;
+        return connected;
+      });
+      return { kind: node.kind, children };
+    }
+    const network = connect(resistorNetwork(), "SUPPLY", stringInput);
     const leds = state.leds.map((led, index) => {
-      const from = index ? `D${state.leds[index - 1].id}_K` : resistors.at(-1).to;
+      const from = index ? `D${state.leds[index - 1].id}_K` : stringInput;
       const to = index === state.leds.length - 1 ? "0" : `D${led.id}_K`;
       const { slope, saturation, seriesResistance } = result.diodeModels[index];
       const model = `LED_D${led.id}`, thermalVoltage = 8.617333262e-5 * 300.15;
       const definition = `.model ${model} D(Is=${saturation} N=${slope / thermalVoltage} Rs=${seriesResistance} Tnom=27)`;
       return { name: `D${led.id}`, from, to, model, definition, label: deviceName(led), catalog: Boolean(led.part) };
     });
-    return { resistors, leds, voltage: result.voltage, title: circuitTitle(),
-      directives: [".op", `.meas op LED_current_A PARAM I(${resistors[0].name})`, ".temp 27",
+    return { network, resistors, leds, voltage: result.voltage, title: circuitTitle(),
+      directives: [".op", ".meas op LED_current_A PARAM -I(V1)", ".temp 27",
         ".options gmin=1e-15 abstol=1e-15", ...leds.map(led => led.definition)] };
   }
 
@@ -1989,38 +2188,42 @@
     return [...lines, ...directives, ".end", ""].join("\n");
   }
 
-  function ltspiceSchematic({ resistors, leds, voltage, title, directives }) {
-    const sourceX = 96, stringX = 352, top = 112, step = 160;
-    const bottom = top + (resistors.length + leds.length) * step;
+  function ltspiceSchematic({ network, leds, voltage, title, directives }) {
+    const sourceX = 96, top = 112, step = 160, columnWidth = 256;
+    const layout = resistorLayout(network, columnWidth, step, 32);
+    const stringX = 352 + (layout.width - columnWidth) / 2;
+    const ledTop = top + layout.height, bottom = ledTop + leds.length * step;
     const upper = top + Math.floor((bottom - top - 80) / 32) * 16, lower = upper + 80;
-    const wires = [], flags = [`FLAG ${sourceX} ${top} SUPPLY`, `FLAG ${stringX} ${bottom} 0`];
+    const wires = [], labels = new Map([["SUPPLY", [sourceX, top]], ["0", [stringX, bottom]]]);
     const symbols = [`SYMBOL voltage ${sourceX} ${upper - 16} R0`, "WINDOW 123 0 0 Left 0", "WINDOW 39 0 0 Left 0",
       "SYMATTR InstName V1", `SYMATTR Value ${voltage}`];
     const ascii = value => value.normalize("NFKD").replace(/[^\x20-\x7e]|\\/g, "").trim();
     const notes = [`TEXT 64 32 Left 2 ;${ascii(title) || titleDefault}`];
-    const wire = (x1, y1, x2, y2) => wires.push(`WIRE ${x2} ${y2} ${x1} ${y1}`);
+    function wire(x1, y1, x2, y2) {
+      if (x1 !== x2 || y1 !== y2) wires.push(`WIRE ${x2} ${y2} ${x1} ${y1}`);
+    }
     wire(sourceX, top, stringX, top);
     wire(sourceX, top, sourceX, upper);
     wire(sourceX, lower, sourceX, bottom);
     wire(sourceX, bottom, stringX, bottom);
-    for (const [index, resistor] of resistors.entries()) {
-      const y = top + index * step;
-      wire(stringX, y, stringX, y + 32);
-      wire(stringX, y + 112, stringX, y + step);
-      flags.push(`FLAG ${stringX} ${y + step} ${resistor.to}`);
-      symbols.push(`SYMBOL res ${stringX - 16} ${y + 16} R0`, `SYMATTR InstName ${resistor.name}`, `SYMATTR Value ${resistor.value}`);
-      if (resistor.partNumber) notes.push(`TEXT ${stringX + 96} ${y + 80} Left 2 ;${ascii(resistor.partNumber)}`);
-    }
+    drawResistorNetwork(layout, stringX, top, { wire, part(resistor, x, y, height) {
+      wire(x, y, x, y + 32);
+      wire(x, y + 112, x, y + height);
+      if (!labels.has(resistor.to)) labels.set(resistor.to, [x, y + height]);
+      symbols.push(`SYMBOL res ${x - 16} ${y + 16} R0`, `SYMATTR InstName ${resistor.name}`, `SYMATTR Value ${resistor.value}`);
+      if (resistor.partNumber) notes.push(`TEXT ${x + 96} ${y + 80} Left 2 ;${ascii(resistor.partNumber)}`);
+    } }, colors.net);
     for (const [index, led] of leds.entries()) {
-      const y = top + (resistors.length + index) * step;
+      const y = ledTop + index * step;
       wire(stringX, y, stringX, y + 48);
       wire(stringX, y + 112, stringX, y + step);
-      if (led.to !== "0") flags.push(`FLAG ${stringX} ${y + step} ${led.to}`);
+      if (led.to !== "0") labels.set(led.to, [stringX, y + step]);
       symbols.push(`SYMBOL LED ${stringX - 16} ${y + 48} R0`, "WINDOW 3 0 0 Left 0",
         `SYMATTR InstName ${led.name}`, `SYMATTR Value ${led.model}`);
       notes.push(`TEXT ${stringX + 96} ${y + 80} Left 2 ;${ascii(led.catalog ? led.label : led.label + " LED")}`);
     }
-    return ["Version 4", `SHEET 1 880 ${bottom + 80 + directives.length * 32}`, ...wires, ...flags, ...symbols, ...notes,
+    const flags = [...labels].map(([node, [x, y]]) => `FLAG ${x} ${y} ${node}`);
+    return ["Version 4", `SHEET 1 ${624 + layout.width} ${bottom + 80 + directives.length * 32}`, ...wires, ...flags, ...symbols, ...notes,
       ...directives.map((line, index) => `TEXT 64 ${bottom + 48 + index * 32} Left 2 !${line}`), ""].join("\r\n");
   }
 
@@ -2095,7 +2298,8 @@
       { id: "resistorVoltageLimit", label: "Resistor voltage limit", value: `${snapshot.resistorLimits?.voltage ?? 100}% of rating` }];
     if (snapshot.mode !== "voltage") fields.push({ id: "voltage", label: "Supply voltage", value: format(snapshot.voltage, "V") });
     if (snapshot.mode !== "current") fields.push({ id: "current", label: "Target LED current", value: format(snapshot.current, "A") });
-    const parts = snapshot.resistors.map(part => {
+    if (hasParallelResistors(snapshot)) fields.push({ id: "resistorNetwork", label: "Resistor network", value: resistorNetworkText(resistorNetwork(snapshot)) });
+    const parts = resistorsIn(snapshot).map(part => {
       const resistance = format(part.value, "Ω"), tolerance = `±${part.tolerance}%`;
       const selected = assignedResistor(part), footprint = resistorFootprint(part);
       return { name: `R${part.id}`, summary: `${resistance}, ${tolerance}, ${footprint}`,
@@ -2116,9 +2320,12 @@
   function restore(snapshot) {
     const unique = entries => entries.every(entry => Number.isSafeInteger(entry?.id) && entry.id > 0)
       && new Set(entries.map(entry => entry.id)).size === entries.length;
+    const validNode = node => node && (node.children === undefined || ["series", "parallel"].includes(node.kind)
+      && Array.isArray(node.children) && node.children.length >= 2 && node.children.every(validNode));
     if (snapshot?.version !== 1 || !Object.hasOwn(modeName, snapshot.mode)
       || !Array.isArray(snapshot.leds) || !snapshot.leds.length || !unique(snapshot.leds)
-      || !Array.isArray(snapshot.resistors) || !snapshot.resistors.length || !unique(snapshot.resistors) || solve(snapshot).error) {
+      || !Array.isArray(snapshot.resistors) || !snapshot.resistors.length || !snapshot.resistors.every(validNode)
+      || !unique(resistorsIn(snapshot)) || solve(snapshot).error) {
       throw new Error("The saved LED circuit is invalid.");
     }
     closeTitleEditor(false, false);
@@ -2127,7 +2334,7 @@
     if (!ratingPercentages.includes(state.resistorLimits?.power) || !ratingPercentages.includes(state.resistorLimits?.voltage)) {
       delete state.resistorLimits;
     }
-    for (const part of state.resistors) {
+    for (const part of resistorsIn()) {
       if (part.catalog?.familyId !== tnpwFamilyId) delete part.catalog;
     }
     closeConstruction();
@@ -2144,12 +2351,12 @@
   }).catch(() => {
     resistorCatalogFailed = true;
   }).finally(() => {
-    for (const part of state.resistors) updateResistorFootprint(resistorFields.get(part.id).footprint, resistorFootprint(part));
+    for (const part of resistorsIn()) updateResistorFootprint(resistorFields.get(part.id).footprint, resistorFootprint(part));
     drawCircuit();
     renderCharacteristics();
     renderPartsList();
     if (nearbyResistor && !resistanceDialog.open) {
-      nearbyResistor.pool = resistorValuePool(state.resistors.find(part => part.id === nearbyResistor.id), nearbyResistor.value);
+      nearbyResistor.pool = resistorValuePool(resistorsIn().find(part => part.id === nearbyResistor.id), nearbyResistor.value);
       renderResistorChoices();
     }
   });

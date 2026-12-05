@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>LED Current parallel resistor checks</title>
+<style>body{font:16px system-ui}iframe{display:block;width:1460px;height:900px;border:0}pre{white-space:pre-wrap}</style>
+<h1>LED Current parallel resistor checks</h1>
+<pre id="results">RUNNING</pre>
+<script>
+(async () => {
+  const key = "minipcb-led-current-memory-v1", previous = localStorage.getItem(key);
+  const checks = [], failures = [], wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const check = (condition, label) => { checks.push(label); if (!condition) throw new Error(label); };
+  const frame = document.createElement("iframe");
+  try {
+    localStorage.removeItem(key);
+    frame.title = "LED Current calculator under test";
+    frame.src = "../led_current.html";
+    const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame);
+    await loaded;
+    const win = frame.contentWindow, doc = win.document;
+    await win.resistorCatalogReady;
+    const get = id => doc.getElementById(id), query = selector => doc.querySelector(selector);
+    const field = name => query(`[data-field="${name}"]`).textContent;
+    const mode = name => query(`[data-mode="${name}"]`).click();
+    const change = (id, value) => {
+      const control = get(id);
+      control.value = value;
+      control.dispatchEvent(new win.Event("change", { bubbles: true }));
+    };
+    const ref = (id, control = "symbol") => query(`[data-construction-control="R${id}-${control}"]`);
+    const press = node => node.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    const keyPress = (node, key) => node.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const menu = get("constructionMenu"), series = menu.querySelector('[data-connect="series"]');
+    const parallel = menu.querySelector('[data-connect="parallel"]'), remove = menu.querySelector('[data-component-action]');
+    const partReading = (id, name) => [...query(`[data-part-report="R${id}"] tbody`).rows]
+      .find(row => row.cells[0].textContent === name).cells[1].textContent;
+    const partIds = () => [...query("#schematic").querySelectorAll("[data-resistor]")].map(row => Number(row.dataset.resistor));
+    const blobs = new Map();
+    let downloaded;
+    win.URL.createObjectURL = blob => { const url = `blob:fixture/${blobs.size}`; blobs.set(url, blob); return url; };
+    win.URL.revokeObjectURL = () => {};
+    doc.addEventListener("click", event => {
+      if (!event.target.download || !blobs.has(event.target.href)) return;
+      event.preventDefault();
+      downloaded = blobs.get(event.target.href);
+    });
+
+    const boundsForCard = id => query(`[data-resistor="${id}"] [data-schematic-info-box]`).getBBox();
+    const initialCard = boundsForCard(1);
+    keyPress(ref(1), "Enter");
+    check(!menu.hidden && doc.activeElement === series && !parallel.hidden && remove.hidden,
+      "a resistor opens the reference construction menu with both insert actions");
+    keyPress(series, "ArrowDown");
+    check(doc.activeElement === parallel, "the parallel action follows series in keyboard order");
+    parallel.click();
+    check(partIds().join() === "1,2" && doc.activeElement === ref(2) && field("resistance") === "75 Ω",
+      "two equal parallel resistors halve the equivalent value and focus the inserted part");
+    check(query("#schematic [data-resistor-junction]") && ref(1).getBoundingClientRect().top === ref(2).getBoundingClientRect().top,
+      "parallel symbols share a row and connect at junctions");
+    check(boundsForCard(1).x === initialCard.x && boundsForCard(1).y === initialCard.y && boundsForCard(1).width === initialCard.width
+      && boundsForCard(2).x === initialCard.x && boundsForCard(2).y > initialCard.y,
+      "adding a branch keeps the usual size and column of the resistor cards");
+    press(query('[data-construction-control="D1-symbol"]'));
+    check(parallel.hidden, "LED construction offers series insertion");
+    keyPress(series, "Escape");
+
+    mode("voltage");
+    change("targetCurrent", "20 mA");
+    change("resistance-1", "100 Ω");
+    change("resistance-2", "300 Ω");
+    check(field("voltage") === "3.5 V" && partReading(1, "Voltage drop") === "1.5 V" && partReading(2, "Voltage drop") === "1.5 V"
+      && partReading(1, "Current") === "15 mA" && partReading(2, "Current") === "5 mA"
+      && partReading(1, "Power") === "22.5 mW" && partReading(2, "Power") === "7.5 mW",
+      "unequal branches share voltage and report their own current and dissipation");
+    change("tolerance-2", "5");
+    check(field("resistanceRange") === "73.477 Ω to 76.478 Ω", "branch tolerances use parallel equivalents at both corners");
+    change("tolerance-2", "1");
+    mode("current");
+    check(field("current") === "20 mA", "Find Current inverts the parallel circuit");
+    mode("resistance");
+    change("voltage", "5 V");
+    check(field("resistance") === "150 Ω" && get("resistance-1").value === "200" && get("resistance-2").value === "600",
+      "Find Resistance scales both branches and preserves their ratio");
+    mode("voltage");
+    change("resistance-1", "100 Ω");
+    press(ref(2)); series.click();
+    change("resistance-2", "150 Ω");
+    change("resistance-3", "150 Ω");
+    check(field("resistorNetwork") === "R1 ∥ (R2 + R3)" && field("resistance") === "75 Ω"
+      && partReading(2, "Voltage drop") === "750 mV" && partReading(3, "Power") === "3.75 mW",
+      "a series branch inside a parallel group keeps the correct topology and per-part readings");
+
+    get("markdownDownload").click();
+    const netlist = await downloaded.text();
+    check(netlist.includes("R1 SUPPLY N3 100\nR2 SUPPLY N1 150\nR3 N1 N3 150\nD1 N3 0 LED_D1")
+      && netlist.includes(".meas op LED_current_A PARAM -I(V1)"), "the text netlist shares nodes at the parallel rails and measures total current");
+    get("ltspiceDownload").click();
+    const asc = await downloaded.text();
+    check(asc.startsWith("Version 4\r\n") && (asc.match(/^SYMBOL res /gm) || []).length === 3 && asc.includes("!.meas op LED_current_A PARAM -I(V1)"),
+      "the editable LTspice schematic contains each physical resistor and the string current measurement");
+    let clipboard = "";
+    Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: { writeText: async text => { clipboard = text; } } });
+    get("copyPartsList").click(); await wait(40);
+    check(clipboard.trim().split("\r\n").slice(1).map(row => row.split("\t")[0]).join() === "R1,R2,R3,D1",
+      "the copied BOM contains all physical parts in schematic order");
+
+    frame.style.width = "320px"; await wait(200);
+    const arrow = query("#schematic [data-current-indicator] > path").getBBox();
+    check(doc.documentElement.scrollWidth <= 320
+      && [1, 2, 3].map(id => get(`tolerance-${id}`).getBoundingClientRect()).every(box => box.height >= 44 && box.right <= 320)
+      && query("#schematic [data-resistor-junction]")
+      && arrow.y > ref(3).getBBox().y + ref(3).getBBox().height
+      && [...doc.querySelectorAll("#schematic [data-symbol-reference]")].map(label => label.textContent).join() === "R1,R2,R3",
+      "the phone labels the wired network and fits each physical resistor editor");
+    get("memorySave").click();
+    const saved = JSON.parse(localStorage.getItem(key)).entries.find(entry => entry.state.resistors[0]?.kind === "parallel");
+    check(saved?.state.resistors[0].children[1].kind === "series", "Memory saves the nested physical topology");
+    press(ref(2, "label")); remove.click();
+    check(partIds().join() === "1,3" && field("resistorNetwork") === "R1 ∥ R3", "removal collapses a single-part branch");
+    press(ref(3, "label")); parallel.click();
+    check(partIds().join() === "1,3,2", "parallel insertion fills the numbering gap while keeping the surviving parts");
+    press(ref(2, "label")); remove.click();
+    press(ref(3, "label")); remove.click();
+    check(partIds().join() === "1" && field("resistance") === "100 Ω", "removing the extra branch restores a single resistor");
+    if (!get("calculatorMemory").open) query("#calculatorMemory summary").click();
+    query(`[data-memory-restore="${saved.id}"]`).click();
+    await wait(60);
+    check(partIds().join() === "1,2,3" && field("resistorNetwork") === "R1 ∥ (R2 + R3)" && field("resistance") === "75 Ω",
+      "recall restores the mixed network and recomputes its equivalent resistance");
+    mode("resistance"); change("voltage", "5 V");
+    press(query('[data-resistance-choice="2"]'));
+    const choice = [...get("resistor-nearby-2").querySelectorAll("button[data-resistance]")]
+      .find(button => button.dataset.resistance !== "300");
+    const chosenValue = choice.dataset.resistance;
+    choice.click();
+    check(get("calculatedResistanceDialog").open, "a calculated branch offers the solve-mode prompt when adopting a catalog part");
+    query('[data-resistance-solve="voltage"]').click();
+    check(get("resistance-1").value === "200" && get("resistance-2").value === chosenValue && get("resistance-3").value === "300"
+      && field("current") === "20 mA" && field("resistorNetwork") === "R1 ∥ (R2 + R3)",
+      "adopting the catalog value retains the other calculated values and topology");
+  } catch (error) { failures.push(error.stack || String(error)); }
+  finally {
+    frame.remove();
+    if (previous === null) localStorage.removeItem(key); else localStorage.setItem(key, previous);
+    const status = failures.length ? "FAIL" : "PASS";
+    document.getElementById("results").textContent = JSON.stringify({ status, count: checks.length, failures, checks }, null, 2);
+    document.body.dataset.status = status;
+  }
+})();
+</script>

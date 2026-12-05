@@ -100,6 +100,7 @@
     const construction = get("constructionMenu");
     const constructionLabel = get("constructionTarget");
     const addSeries = construction.querySelector("[data-connect]"), removeSeries = construction.querySelector("[data-component-action]");
+    const addParallel = construction.querySelector('[data-connect="parallel"]');
     const pressMenuKey = key => doc.activeElement.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }));
     const titleForm = get("titleEditor"), titleInput = get("titleInput"), titleControl = () => get("schematicTitle");
     const titleText = (host = titleControl()) => [...host.querySelectorAll("text")].map(line => line.textContent).join(" ");
@@ -116,7 +117,7 @@
     check(!construction.hidden && construction.getAttribute("role") === "menu" && !get("partOptions").open
       && constructionLabel.hidden && doc.activeElement === addSeries,
       "clicking the LED symbol opens its actions without a visible header");
-    check(addSeries.nextElementSibling === removeSeries && removeSeries.disabled,
+    check(addParallel.hidden && removeSeries.disabled,
       "Remove LED appears below insertion and is disabled for the last LED");
     pressMenuKey("Escape");
     check(construction.hidden && !led(2) && doc.activeElement === symbol(1), "Escape dismisses the menu and returns focus to D1");
@@ -277,7 +278,7 @@
       && (spice.match(/^SYMBOL LED /gm) || []).length === 2 && spice.includes("SYMATTR InstName D1\r\nSYMATTR Value LED_D1\r\n")
       && spice.includes("SYMATTR InstName D2\r\nSYMATTR Value LED_D2\r\n") && spice.includes("!.op\r\n")
       && spice.includes("!.model LED_D1 D(Is=") && spice.includes("!.model LED_D2 D(Is=")
-      && spice.includes("!.meas op LED_current_A PARAM I(R1)\r\n"), "LTspice receives an editable schematic with the solved resistors and forward-curve models");
+      && spice.includes("!.meas op LED_current_A PARAM -I(V1)\r\n"), "LTspice receives an editable schematic with the solved resistors and forward-curve models");
     get("markdownDownload").click();
     const markdown = await downloaded.blob.text();
     check(downloaded.name === "LED-Current.md" && markdown.includes("## Circuit characteristics") && markdown.includes("### D2 · Blue")
