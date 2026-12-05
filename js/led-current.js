@@ -1227,7 +1227,6 @@
       const left = xLeft + 36, y = center - 62, cardWidth = 232, fieldWidth = cardWidth - 24;
       panel(host, left, y, cardWidth, 124);
       text(host, left + 12, y + 28, "VDC", 17, valueColor(voltage, "voltage"), { "font-weight": 700 });
-      if (state.mode === "voltage") text(host, left + cardWidth - 12, y + 28, "Current tolerance", 12, colors.muted, { "text-anchor": "end" });
       drawQuantity(host, voltageField, left + 12, y + 40, fieldWidth, 34, voltage, "V", valueColor(voltage, "voltage"));
       positionEditor(toleranceEditor, left + 12, y + 82, fieldWidth, 34);
       drawReadout(host, left + 12, y + 82, fieldWidth, 34, `${toleranceLabel} ${tolerance}`, colors.muted,
