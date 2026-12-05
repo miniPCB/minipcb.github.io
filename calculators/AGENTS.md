@@ -194,9 +194,9 @@ not add a permission or confirmation step to an authorized task.
   into stacked rows when needed rather than scaling text to fit the screen.
   Preserve ordinary browser zoom and complete part numbers on phones.
   Resistor descriptions include the physical part's TCR in ppm/C (assigned catalog TCR takes
-  precedence over the manual operating-condition default). LED descriptions list LED, color,
-  wavelength, Vf, and package in that order. Omit unavailable fields and label the terminal
-  voltage as Drop when the LEDs are off. Preserve full BOM/export data.
+  precedence over the manual operating-condition default). LED parts-list descriptions list LED,
+  color, peak wavelength, and package in that order, with unavailable fields omitted.
+  Label the schematic terminal voltage as Drop when the LEDs are off. Preserve full BOM/export data.
 - Copy BOM writes plain tab-separated text with a header and one row per physical
   component in the current report. Use uppercase column headings and label the
   reference designator column `REF DES`. Honor report filters and column settings.

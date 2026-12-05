@@ -2125,17 +2125,16 @@
       append([`R${resistor.id}`, "1", shown, tolerance, `R${footprint}`, partNumber,
         description, pstress, vstress, status], basis);
     }
-    for (const [index, led] of state.leds.entries()) {
-      const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
+    for (const led of state.leds) {
       const { part } = led;
       const footprint = part?.package ?? "—", color = presets[led.device].label;
       const sizeCode = /^(\d{4})(?: SMD)?$/i.exec(footprint)?.[1];
       const bomFootprint = sizeCode ? `LED${sizeCode}` : part ? `LED ${footprint}` : footprint;
-      const wavelength = part?.peakWavelengthNm ? `${part.peakWavelengthNm} nm` : "";
+      const wavelengthNm = part?.peakWavelengthNm ?? catalog.get(part?.id)?.peakWavelengthNm;
+      const wavelength = Number.isFinite(wavelengthNm) && wavelengthNm > 0 ? `${wavelengthNm} nm` : "";
       const bomValue = led.device === "infrared" && wavelength ? wavelength : color;
       const description = ["LED", color];
       if (wavelength) description.push(wavelength);
-      if (Number.isFinite(voltage)) description.push(`${!result.targetDrops && result.turnOnVoltage !== undefined ? "Drop" : "Vf"} ${formatVf(voltage)}`);
       if (part) description.push(footprint);
       append([`D${led.id}`, "1", bomValue, "—", bomFootprint, part?.partNumber ?? "—",
         description.join(", "), "—", "—", part ? "Applied" : "Unassigned"]);
@@ -2491,7 +2490,10 @@
       renderResistorChoices();
     }
   });
-  window.ledCatalogReady = loadLedCatalog().catch(() => {}).then(syncLedColors);
+  window.ledCatalogReady = loadLedCatalog().catch(() => {}).then(() => {
+    syncLedColors();
+    renderPartsList();
+  });
   memory = CalculatorMemory.create({
     storageKey: "minipcb-led-current-memory-v1", defaultTitle: titleDefault, circuitTitle, describe, restore,
     capture: () => result.error || drafts.size ? null : { title: circuitTitle(),

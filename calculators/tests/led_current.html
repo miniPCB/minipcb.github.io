@@ -65,7 +65,7 @@
       && query('link[rel="stylesheet"]').getAttribute("href").split("?")[0] === "led_current.css", "the LED calculator loads its own UI and the shared memory and resistor catalog");
     check(field("current") === "20 mA" && field("voltage") === "5 V" && field("resistance") === "150 Ω"
       && field("power") === "100 mW" && field("ledDrop") === "2 V" && field("resistorPower") === "60 mW", "the default series circuit obeys Ohm’s and Kirchhoff’s laws");
-    check(ledDescription(1) === "LED, Red, Vf 2 V", "the generic LED description uses only available fields");
+    check(ledDescription(1) === "LED, Red", "the generic LED description omits an unspecified wavelength and package");
     check(get("targetCurrent").readOnly && !get("voltage").readOnly && !get("resistance-1").readOnly,
       "Find Current exposes the known inputs and locks the solved current");
     check([...doc.querySelectorAll(".diagram input:not(#titleInput), .diagram select")].every(input => input.closest("#schematic"))
@@ -274,8 +274,7 @@
     check(!get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && get("designPromptText").textContent.includes("1.53 V to reach 1 µA")
       && led(2).querySelector("[data-component-drop]").textContent.startsWith("Drop "), "the off-state prompt reports turn-on and distinguishes terminal drop from Vf");
     check(ledFail(1)?.textContent === "FAIL" && ledFail(2)?.textContent === "FAIL", "an effectively off string flags both LED cards");
-    check(ledDescription(2) === `LED, Blue, ${led(2).querySelector("[data-component-drop]").textContent}`,
-      "an off LED description labels the actual terminal drop");
+    check(ledDescription(2) === "LED, Blue", "the LED description is independent of the terminal drop when the LED is off");
     change(get("voltage"), "-1 V");
     check(!get("calculationStatus").hidden && field("current") === "—" && get("lowCurrentPrompt").hidden,
       "reverse drive is rejected by the forward-only model");
@@ -439,6 +438,7 @@
     await closePart();
     change(device(1), "cree-xm-l3");
     change(device(2), "cree-xp-g3");
+    check(ledDescription(2) === "LED, White, 3535 SMD", "a catalog white LED without a peak wavelength still shows its package");
     openPart("D2");
     check(query('[data-vf-current="low"]').textContent === "350 mA" && query('[data-vf-current="high"]').textContent === "1 A"
       && vf("low").value === "2.7" && vf("high").value === "2.87"
@@ -528,9 +528,9 @@
     change(target, "20 mA");
     check(field("resistance") === "120 Ω" && field("ledDrop") === "2.6 V",
       "Find Resistance uses the two infrared forward-voltage models in series");
-    check(ledDescription(1) === "LED, Infrared, 780 nm, Vf 1.4 V, 5 mm through-hole"
-      && ledDescription(2) === "LED, Infrared, 940 nm, Vf 1.2 V, 5 mm through-hole",
-      "catalog LED descriptions include each wavelength before Vf and package");
+    check(ledDescription(1) === "LED, Infrared, 780 nm, 5 mm through-hole"
+      && ledDescription(2) === "LED, Infrared, 940 nm, 5 mm through-hole",
+      "catalog LED descriptions include each peak wavelength before the package");
     openPart("D2");
     check(query("[data-led-source] a").textContent.includes("TSAL6200 (940 nm)")
       && query("[data-led-conditions]").textContent.includes("pulse measurements")
@@ -724,7 +724,7 @@
 
     if (!get("partsList").open) get("partsListTitle").click();
     const [bomHeader, ...bomRows] = await copyBom();
-    const orangeDescription = "LED, Orange, Vf 2 V, 0402 SMD";
+    const orangeDescription = "LED, Orange, 611 nm, 0402 SMD";
     check(partsList.rows[1].cells[1].textContent.startsWith("TNPW0805")
       && partsList.rows[2].cells[1].textContent === "VLMO1500-GS08" && ledDescription(1) === orangeDescription
       && bomHeader === "REF DES\tQTY\tVALUE\tTOLERANCE\tFOOTPRINT\tPN\tDESCRIPTION\tPSTRESS\tVSTRESS\tPART STATUS"
@@ -762,6 +762,7 @@
     const legacy = JSON.parse(localStorage.getItem(key));
     const rated = legacy.entries.find(entry => entry.state.resistorLimits?.power === 50 && entry.state.resistors[1]?.footprint === "0603");
     check(rated, "memory retains footprint selections and shared design limits");
+    delete rated.state.leds[0].part.peakWavelengthNm;
     const legacyEntry = legacy.entries.find(entry => entry.id === saved.id);
     legacyEntry.title = "LED Current";
     delete legacyEntry.state.title;
@@ -778,11 +779,14 @@
     if (!reopened.getElementById("calculatorMemory").open) reopened.querySelector("#calculatorMemory summary").click();
     await frame.contentWindow.resistorCatalogReady;
     reopened.querySelector(`[data-memory-restore="${rated.id}"]`).click();
+    await frame.contentWindow.ledCatalogReady;
     await wait(60);
     reopened.querySelector('[data-construction-control="R2-symbol"]').dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
     check(reopened.getElementById("footprint-2").value === "0603"
       && reopened.querySelector('[data-rating-part="2"][data-stress-metric="p"] [data-stress-value]').textContent === recalledStress,
       "recall restores the footprint and its design-limit stress");
+    check([...reopened.getElementById("partsListRows").rows].find(row => row.cells[0].textContent === "D1").cells[2].textContent === orangeDescription,
+      "an older saved part uses the wavelength from the current catalog");
     reopened.querySelector(`[data-memory-restore="${saved.id}"]`).click();
     await wait(60);
     check(titleText(reopened.getElementById("schematicTitle")) === "LED Current", "older snapshots without a title recall with the calculator name");
