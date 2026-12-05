@@ -20,8 +20,9 @@
     const clone = value => JSON.parse(JSON.stringify(value));
     const signature = state => JSON.stringify(state);
     function showStoredSize(data) {
-      const kilobytes = sizeEncoder.encode(data).byteLength / 1000;
-      heading.textContent = `Memory (${sizeFormat.format(kilobytes)} kB)`;
+      const bytes = sizeEncoder.encode(data).byteLength, useMegabytes = bytes >= 1_000_000;
+      const size = useMegabytes ? bytes / 1_000_000 : bytes / 1000;
+      heading.textContent = `Memory (${sizeFormat.format(size)} ${useMegabytes ? "MB" : "kB"})`;
     }
     function reflectSummary() {
       const error = get("memoryStatus").dataset.error, message = error ? get("memoryStatus").textContent : "";
