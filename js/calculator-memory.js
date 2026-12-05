@@ -2,15 +2,19 @@
 (function (root) {
   "use strict";
   function create(adapter) {
-    const key = adapter.storageKey || "minipcb-divider-memory-v1", limit = 50, delay = 1000;
+    const key = adapter.storageKey || "minipcb-divider-memory-v1", delay = 1000;
     const defaultTitle = (adapter.defaultTitle || "Voltage Divider").toLowerCase();
     const get = id => document.getElementById(id), panel = get("calculatorMemory"), list = get("memoryList");
     const menu = get("memoryMenu"), summary = panel.querySelector("summary"), body = get("memoryBody"), workspace = get("calculatorWorkspace"), resizer = get("memoryResize");
-    let entries = [], active = null, pending = null, timer = null, restoring = false, persistent = true, ignored = null;
+    let entries = [], active = null, pending = null, timer = null, restoring = false, storageError = "", ignored = null;
     let auto = true, expanded = false, paneWidth = 300, drag = null;
-    let menuEntry = null, menuOrigin = null, press = null, suppressClickUntil = 0, pointerActive = false, groupsDirty = false, groupTimer = null;
+    let menuEntry = null, menuGroup = null, press = null, suppressClickUntil = 0, pointerActive = false, groupsDirty = false, groupTimer = null;
     let original = null, originalSignature = null, originalSettings = null, descriptions = new WeakMap(), nameEdit = null;
     const expandedEntries = new Set(), groupExpansion = new Map();
+    const deleteGroup = document.createElement("button");
+    deleteGroup.type = "button"; deleteGroup.dataset.memoryAction = "delete-group"; deleteGroup.hidden = true;
+    deleteGroup.textContent = "Delete group…"; deleteGroup.setAttribute("role", "menuitem");
+    menu.querySelector('[data-memory-action="delete"]').after(deleteGroup);
     const clone = value => JSON.parse(JSON.stringify(value));
     const signature = state => JSON.stringify(state);
     function reflectSummary() {
@@ -21,14 +25,14 @@
     }
     const status = (message, error = false) => {
       const output = get("memoryStatus");
-      output.textContent = persistent ? message : "Browser storage is unavailable. Memory lasts for this visit.";
-      if (error || !persistent) output.dataset.error = "true"; else delete output.dataset.error;
+      output.textContent = storageError || message;
+      if (error || storageError) output.dataset.error = "true"; else delete output.dataset.error;
       reflectSummary(); fitHeight();
     };
     try {
       const saved = JSON.parse(localStorage.getItem(key) || "null");
       if ([1, 2].includes(saved?.version) && Array.isArray(saved.entries)) {
-        entries = saved.entries.filter(entry => typeof entry.id === "string" && typeof entry.title === "string" && typeof entry.summary === "string" && Number.isFinite(Date.parse(entry.savedAt)) && entry.state && typeof entry.state === "object").slice(0, limit);
+        entries = saved.entries.filter(entry => typeof entry.id === "string" && typeof entry.title === "string" && typeof entry.summary === "string" && Number.isFinite(Date.parse(entry.savedAt)) && entry.state && typeof entry.state === "object");
         original = saved.original?.version === 1 ? saved.original : entries.at(-1)?.state || null;
         originalSignature = original ? signature(original) : null;
         auto = saved.auto !== false; expanded = saved.expanded === true;
@@ -100,12 +104,7 @@
       const first = localStamp(group.entries[0].savedAt), last = localStamp(group.entries.at(-1).savedAt);
       return `${first.slice(0, 10)} · ${first.slice(11, 16)}${first.slice(11, 16) !== last.slice(11, 16) ? "–" + last.slice(11, 16) : ""}`;
     }
-    function trim() {
-      const baseline = entries.find(entry => signature(entry.state) === originalSignature);
-      entries = entries.slice(0, limit);
-      if (baseline && !entries.includes(baseline)) entries[limit - 1] = baseline;
-    }
-    // Keep the reference even if its row is deleted or older variants are pruned.
+    // Keep the reference even if its row is deleted.
     const stored = () => JSON.stringify({ version: 2, auto, expanded, paneWidth, original, entries });
 
     function fitHeight() {
@@ -129,17 +128,16 @@
       fitHeight();
     }
 
-    function persist(protectedEntry = null) {
+    function persist() {
       try {
-        // Keep storage bounded even when a saved network has many physical parts.
-        let data = stored();
-        while (data.length > 1500000 && entries.length > 1) {
-          const index = entries.findLastIndex((entry, index) => index > 0 && entry !== protectedEntry && signature(entry.state) !== originalSignature);
-          if (index < 0) break;
-          entries.splice(index, 1); data = stored();
-        }
-        localStorage.setItem(key, data); persistent = true;
-      } catch (_) { persistent = false; status("Browser storage is unavailable. Memory lasts for this visit."); }
+        localStorage.setItem(key, stored());
+        if (storageError) { storageError = ""; status(""); }
+      } catch (error) {
+        storageError = error.name === "QuotaExceededError"
+          ? "Browser storage is full. Recent memory changes are available for this visit. Delete memories to free space."
+          : "Browser storage is unavailable. Recent memory changes are available for this visit.";
+        status("");
+      }
     }
     function render() {
       if (nameEdit) return;
@@ -160,7 +158,8 @@
         const title = document.createElement("span"); title.textContent = groupLabel(group);
         const count = document.createElement("span"); count.className = "memory-group-count"; count.textContent = String(group.entries.length); heading.append(title, count);
         heading.setAttribute("aria-label", `${title.textContent}; ${group.entries.length} saved calculation${group.entries.length === 1 ? "" : "s"}`);
-        heading.title = `${localStamp(group.entries[0].savedAt)} → ${localStamp(group.entries.at(-1).savedAt)}`;
+        heading.title = `${localStamp(group.entries[0].savedAt)} → ${localStamp(group.entries.at(-1).savedAt)}\nRight-click, Shift+F10 or long press for group actions`;
+        heading.setAttribute("aria-keyshortcuts", "Shift+F10 ContextMenu");
         const members = document.createElement("ol"); members.className = "memory-group-list"; members.setAttribute("aria-label", title.textContent + " calculations");
         details.append(heading, members); section.append(details); list.append(section);
         details.addEventListener("toggle", () => { if (open === details.open) return; open = details.open; groupExpansion.set(group.key, open); fitHeight(); });
@@ -207,40 +206,90 @@
     }
     function rename(id) {
       const entry = entries.find(entry => entry.id === id), button = list.querySelector(`[data-memory-restore="${CSS.escape(id)}"]`);
-      if (!entry || !button || restoring) return;
+      if (!entry || !button || restoring || nameEdit) return;
       setExpanded(true);
       cancel();
-      const input = document.createElement("input"), edit = button.parentNode.querySelector(".memory-rename"); edit.disabled = true;
+      const group = groupedEntries().find(group => group.entries.includes(entry));
+      const others = group.entries.filter(item => item !== entry);
+      const heading = button.parentNode, edit = heading.querySelector(".memory-rename"); edit.disabled = true;
+      const form = document.createElement("form"); form.className = "memory-rename-form";
+      const input = document.createElement("input");
       input.className = "memory-name-input"; input.type = "text"; input.maxLength = 100; input.value = entryName(entry).slice(0, 100); input.setAttribute("aria-label", "Memory name");
-      nameEdit = input; button.replaceWith(input); input.focus({ preventScroll: true }); input.select();
-      const finish = (commit, focus) => {
-        if (nameEdit !== input) return;
-        if (commit && !input.value.trim() && focus) { status("Enter a memory name.", true); return; }
-        if (commit && input.value.trim()) { entry.name = input.value.trim().slice(0, 100); persist(entry); }
-        const group = groupedEntries().find(group => group.entries.some(item => item.id === id)); if (group) groupExpansion.set(group.key, true);
-        nameEdit = null; const replacement = nameButton(entry); input.replaceWith(replacement);
+      const actions = document.createElement("div"); actions.className = "memory-rename-actions";
+      const apply = document.createElement("button"); apply.type = "submit"; apply.textContent = "Save name";
+      const removeOthers = document.createElement("input"); removeOthers.type = "checkbox"; removeOthers.name = "removeOthers";
+      const otherCount = `${others.length} other ${others.length === 1 ? "memory" : "memories"}`;
+      if (others.length) {
+        const label = document.createElement("label");
+        label.append(removeOthers, `Delete ${otherCount} in this group`);
+        removeOthers.addEventListener("change", () => { apply.textContent = removeOthers.checked ? "Save and delete" : "Save name"; });
+        actions.append(label);
+      }
+      // Keep focus inside the form until the checkbox or save button receives its click.
+      actions.addEventListener("pointerdown", event => event.preventDefault());
+      actions.append(apply);
+      nameEdit = form; heading.before(form); form.append(heading, actions); button.replaceWith(input);
+      input.focus({ preventScroll: true }); input.select(); fitHeight();
+
+      const finish = (commit, focus, remove = false) => {
+        if (nameEdit !== form) return;
+        const name = input.value.trim();
+        if (commit && !name && focus) { status("Enter a memory name.", true); input.focus(); return; }
+        let message = "Rename cancelled.";
+        if (commit && name) {
+          entry.name = name.slice(0, 100);
+          message = "Memory name updated.";
+          if (remove) {
+            removeEntries(others);
+            message = `Name saved. Removed ${otherCount}.`;
+          }
+          persist();
+        }
+        const updated = groupedEntries().find(group => group.entries.includes(entry)); if (updated) groupExpansion.set(updated.key, true);
+        nameEdit = null; const replacement = nameButton(entry); input.replaceWith(replacement); form.replaceWith(heading);
         edit.disabled = false; labelRename(entry, edit);
-        labelChangeToggle(entry, replacement.parentNode.querySelector(".memory-expand"));
+        labelChangeToggle(entry, heading.querySelector(".memory-expand"));
         if (focus) replacement.focus({ preventScroll: true });
-        status(commit ? "Memory name updated." : "Rename cancelled.");
+        status(message);
         if (focus) render(); else refreshGroups();
         fitHeight(); schedule();
       };
-      input.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(event.key === "Enter", true); } });
-      input.addEventListener("blur", () => finish(true, false));
+      form.addEventListener("submit", event => { event.preventDefault(); finish(true, true, removeOthers.checked); });
+      form.addEventListener("keydown", event => {
+        if (event.key !== "Escape" && (event.key !== "Enter" || event.target !== input || event.isComposing)) return;
+        event.preventDefault(); event.stopPropagation();
+        finish(event.key === "Enter", true, event.key === "Enter" && removeOthers.checked);
+      });
+      form.addEventListener("focusout", event => { if (!form.contains(event.relatedTarget)) finish(true, false); });
     }
     function cancel() { clearTimeout(timer); timer = null; pending = null; }
     function capture() { try { return adapter.capture(); } catch (_) { return null; } }
+    function removeEntries(items) {
+      const removed = new Set(items.map(item => item.id)), current = signature(capture()?.state);
+      const deletingActive = removed.has(active);
+      if (deletingActive || items.some(item => signature(item.state) === current)) { ignored = current; cancel(); }
+      if (deletingActive) active = null;
+      entries = entries.filter(item => !removed.has(item.id));
+    }
     function save(candidate = capture(), announce = false) {
       cancel();
       if (!candidate) { if (announce) status("Finish a valid calculation or input edit first.", true); return null; }
-      const fingerprint = signature(candidate.state), existing = entries.find(entry => signature(entry.state) === fingerprint);
-      if (existing) { active = existing.id; render(); if (announce) status("This calculation is already saved."); return existing; }
+      const fingerprint = signature(candidate.state);
+      if (!announce && fingerprint === ignored) return null;
+      const existing = entries.find(entry => signature(entry.state) === fingerprint);
+      if (existing) {
+        active = existing.id;
+        if (announce && storageError) {
+          persist();
+          status("Calculation saved in this browser.");
+        } else if (announce) status("This calculation is already saved.");
+        render(); return existing;
+      }
       const entry = { ...clone(candidate), id: root.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`, savedAt: new Date().toISOString() };
       if (!original) { original = clone(entry.state); originalSignature = signature(original); originalSettings = null; descriptions = new WeakMap(); }
       ignored = null;
-      entries.unshift(entry); trim(); active = entry.id; persist(); render();
-      if (persistent) status(announce ? "Calculation saved in this browser." : "Saved.");
+      entries.unshift(entry); active = entry.id; persist(); render();
+      status(announce ? "Calculation saved in this browser." : "Saved.");
       return entry;
     }
     function schedule() {
@@ -289,16 +338,25 @@
       const button = event.target.closest("[data-memory-restore]");
       if (button) restore(button.dataset.memoryRestore);
     });
+    function focusMenuOrigin() {
+      const target = menuEntry ? list.querySelector(`[data-memory-restore="${CSS.escape(menuEntry)}"]`)
+        : menuGroup ? list.querySelector(`[data-memory-group="${CSS.escape(menuGroup)}"] > summary`) : null;
+      (target || summary).focus({ preventScroll: true });
+    }
     function closeMenu(focus = false) {
       if (menu.hidden) return;
       menu.hidden = true;
-      if (focus) (menuOrigin && list.querySelector(`[data-memory-restore="${CSS.escape(menuOrigin)}"]`) || summary).focus({ preventScroll: true });
+      if (focus) focusMenuOrigin();
     }
     function openMenu(target, x, y) {
       if (restoring) return;
-      const row = target.closest("[data-memory-id]"); menuEntry = row?.dataset.memoryId || null; menuOrigin = menuEntry;
-      const entry = entries.find(item => item.id === menuEntry), info = get("memoryMenuInfo");
-      info.hidden = !entry; info.textContent = entry ? new Date(entry.savedAt).toLocaleString() : "";
+      menuEntry = target.closest("[data-memory-id]")?.dataset.memoryId || null;
+      menuGroup = target.closest(".memory-group-heading")?.parentNode.dataset.memoryGroup || null;
+      const entry = entries.find(item => item.id === menuEntry), group = menuGroup && groupedEntries().find(group => group.key === menuGroup);
+      const info = get("memoryMenuInfo");
+      info.hidden = !entry && !group;
+      info.textContent = entry ? new Date(entry.savedAt).toLocaleString() : group ? groupLabel(group) : "";
+      deleteGroup.hidden = !group;
       for (const action of ["restore", "rename", "delete"]) menu.querySelector(`[data-memory-action="${action}"]`).hidden = !entry;
       get("memoryClear").hidden = !entries.length;
       get("memoryAuto").setAttribute("aria-checked", String(auto));
@@ -323,10 +381,17 @@
       if (action === "save") save(capture(), true);
       else if (action === "auto") { auto = !auto; get("memoryAuto").setAttribute("aria-checked", String(auto)); cancel(); persist(); if (auto) schedule(); status(auto ? "Autosave on." : "Autosave off."); }
       else if (action === "delete") {
-        if (active === id) ignored = signature(capture()?.state);
-        entries = entries.filter(entry => entry.id !== id); persist(); render(); status("Saved calculation deleted.");
+        removeEntries(entries.filter(entry => entry.id === id)); persist(); render(); status("Saved calculation deleted.");
+      } else if (action === "delete-group") {
+        const group = groupedEntries().find(group => group.key === menuGroup);
+        if (group) {
+          const count = group.entries.length, memories = `${count} ${count === 1 ? "memory" : "memories"}`;
+          if (root.confirm(`Delete ${memories} in “${groupLabel(group)}”?`)) {
+            removeEntries(group.entries); persist(); render(); status(`Deleted ${memories}.`);
+          }
+        }
       } else if (action === "clear") { cancel(); ignored = signature(capture()?.state); entries = []; active = null; original = null; originalSignature = null; originalSettings = null; descriptions = new WeakMap(); persist(); render(); status("Memory cleared."); }
-      (menuOrigin && list.querySelector(`[data-memory-restore="${CSS.escape(menuOrigin)}"]`) || summary).focus({ preventScroll: true });
+      focusMenuOrigin();
     });
     document.addEventListener("keydown", event => {
       if (menu.hidden) {

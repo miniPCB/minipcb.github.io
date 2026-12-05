@@ -22,6 +22,32 @@ const load=async suffix=>{const frame=document.createElement('iframe');frame.tit
  const set=(id,value)=>{get(id).value=value;get(id).dispatchEvent(new w.Event('input',{bubbles:true}))};set('circuitTitle','Battery monitor');set('vin','30');const newest=memory.save();assert(group(newest.id)===group('i')&&group('i').querySelectorAll('.memory-entry').length===2,'New calculations with an existing circuit title join its group');
  const next=await load('return');assert(next.contentWindow.dividerMemory.entries.length===10&&next.contentDocument.querySelector(`[data-memory-id="e"] .memory-restore`).textContent==='Radiation <branch>'&&next.contentDocument.querySelectorAll('.memory-group').length===6,'A fresh visit rebuilds groups without changing persisted snapshots or custom names');
  for(const width of [320,390,1440]){frame.style.width=width+'px';await pause();get('calculatorMemory').open=true;await pause();assert(d.documentElement.scrollWidth<=width&&[...get('memoryList').querySelectorAll('summary,button')].filter(node=>node.getBoundingClientRect().width).every(node=>node.getBoundingClientRect().right<=width),width+'px: group headers and member actions fit the page');assert(!get('calculatorMemory').style.height&&get('memoryList').style.maxHeight!=='none'&&Math.abs(get('calculatorMemory').getBoundingClientRect().bottom-w.innerHeight)<1,width+'px: grouped memory stays within the full-height drawer');}
+ next.remove();await memory.restore('a');get('memoryAuto').click();
+ const editB=()=>{row('b').querySelector('.memory-rename').click();return row('b').querySelector('form')};
+ const keyEvent=(node,key)=>node.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+ frame.style.width='320px';await pause();let editor=editB(),choice=editor.elements.removeOthers;
+ assert(!choice.checked&&choice.labels[0].textContent.includes('1 other memory')&&editor.getBoundingClientRect().right<=320&&editor.querySelector('button[type="submit"]').getBoundingClientRect().height>=44,'Rename fits on a phone and offers an unchecked choice with the exact number of other memories');
+ choice.click();keyEvent(choice,'Escape');assert(row('a')&&row('b')&&memory.entries.length===10,'Escape discards the rename and deletion choice');
+ editor=editB();editor.querySelector('.memory-name-input').value='Keep this version';editor.elements.removeOthers.click();
+ group('b').querySelector('summary').focus();await pause();assert(row('a')&&row('b').querySelector('.memory-restore').textContent==='Keep this version','Leaving the editor commits only the name even with deletion selected');
+ const beforeDelete=memory.entries,kept=beforeDelete.find(entry=>entry.id==='b');
+ editor=editB();editor.querySelector('.memory-name-input').value='Final version';editor.elements.removeOthers.click();editor.querySelector('button[type="submit"]').click();
+ await new Promise(resolve=>setTimeout(resolve,1100));
+ const after=JSON.parse(localStorage.getItem(key));
+ assert(!row('a')&&group('b').querySelectorAll('.memory-entry').length===1&&after.entries.length===beforeDelete.length-1&&after.entries.every(entry=>entry.id!=='a'),'Explicit save removes the other group members and persists the change without autosaving a deleted active memory');
+ assert(after.entries.every(entry=>JSON.stringify(entry.state)===JSON.stringify(beforeDelete.find(item=>item.id===entry.id).state))&&after.entries.find(entry=>entry.id===kept.id).name==='Final version'&&JSON.stringify(after.original)===JSON.stringify(original)&&get('vin').value==='12','Group cleanup retains the chosen and unrelated snapshots, the Original comparison, and the circuit in use');
+ assert(d.activeElement===row('b').querySelector('.memory-restore'),'Saving a rename returns focus to the retained memory');
+ await memory.restore('h');const groupMenu=()=>{const heading=group('h').querySelector('summary');heading.focus();heading.dispatchEvent(new w.KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}))};
+ const deleteGroup=get('memoryMenu').querySelector('[data-memory-action="delete-group"]'),confirm=w.confirm;
+ let confirmation='';w.confirm=message=>{confirmation=message;return false};
+ groupMenu();assert(!deleteGroup.hidden&&get('memoryMenuInfo').textContent==='Satellite sense','The group heading opens its own actions menu by keyboard');
+ deleteGroup.click();assert(confirmation.includes('2 memories')&&confirmation.includes('Satellite sense')&&row('g')&&row('h')&&d.activeElement===group('h').querySelector('summary'),'Group deletion identifies the affected memories and cancellation returns focus without deleting them');
+ w.confirm=()=>true;groupMenu();deleteGroup.click();w.confirm=confirm;
+ await new Promise(resolve=>setTimeout(resolve,1100));
+ const remaining=JSON.parse(localStorage.getItem(key));
+ assert(!row('g')&&!row('h')&&remaining.entries.length===after.entries.length-2&&remaining.entries.every(entry=>after.entries.some(item=>item.id===entry.id))&&get('vin').value==='26','Confirmed group deletion removes only the chosen group and keeps the current calculation available');
+ row('b').querySelector('.memory-restore').dispatchEvent(new w.KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}));
+ assert(deleteGroup.hidden&&!get('memoryMenu').querySelector('[data-memory-action="delete"]').hidden,'Individual memories retain their own delete action');
  assert(!errors.length,'No runtime errors: '+errors.join('; '));
 }catch(error){failures.push(error.stack)}finally{if(previous===null)localStorage.removeItem(key);else localStorage.setItem(key,previous);document.getElementById('results').textContent=JSON.stringify({status:failures.length?'FAIL':'PASS',count:checks.length,failures,checks},null,2)}})();
 </script></html>
