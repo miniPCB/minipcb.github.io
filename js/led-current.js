@@ -2,6 +2,7 @@
   "use strict";
 
   const genericCurrents = [0.005, 0.02];
+  const negligibleCurrent = 1e-6;
   // Illustrative indicator models are also available without the parts catalog.
   const presets = {
     red: { label: "Red", low: 1.8, high: 2 },
@@ -26,10 +27,13 @@
       || !Number.isFinite(part.temperature?.celsius) || !["ambient", "junction", "solder point"].includes(part.temperature.reference)
       || !Number.isFinite(part.maxDcCurrentMa)
       || (part.color === "infrared" && !(Number.isFinite(part.peakWavelengthNm) && part.peakWavelengthNm > 0))) return false;
-    const [low, high] = part.points;
-    return part.points.every(point => point && Number.isFinite(point.currentMa) && point.currentMa > 0
-      && Number.isFinite(point.volts) && point.volts > 0 && ["typical-table", "typical-curve"].includes(point.basis))
-      && high.currentMa > low.currentMa && part.maxDcCurrentMa >= high.currentMa && high.volts > low.volts;
+    const [low, high] = part.points, extra = part.seriesFitPoint;
+    const validPoint = point => point && Number.isFinite(point.currentMa) && point.currentMa > 0
+      && Number.isFinite(point.volts) && point.volts > 0 && ["typical-table", "typical-curve"].includes(point.basis);
+    return part.points.every(validPoint)
+      && high.currentMa > low.currentMa && part.maxDcCurrentMa >= high.currentMa && high.volts > low.volts
+      && (extra === undefined || validPoint(extra) && extra.currentMa <= part.maxDcCurrentMa
+        && [low, high].every(point => (extra.currentMa - point.currentMa) * (extra.volts - point.volts) > 0));
   }
 
   async function loadLedCatalog() {
@@ -80,48 +84,72 @@
     return Number.isFinite((led.high - led.low) / (highCurrent - lowCurrent));
   }
 
-  function curve(led, offset = 0) {
+  function bisect(low, high, above) {
+    for (let i = 0; i < 56; i++) {
+      const mid = (low + high) / 2;
+      if (above(mid)) high = mid;
+      else low = mid;
+    }
+    return (low + high) / 2;
+  }
+
+  function seriesFitData(led) {
+    return led.part?.seriesFitPoint ? led.part : catalog.get(led.part?.id);
+  }
+
+  function estimateSeriesResistance(part) {
+    if (!part?.seriesFitPoint) return 0;
+    const [low, high] = part.points, extra = part.seriesFitPoint;
+    // At the datasheet currents, I is much larger than Is, so Vf is approximately a + b ln(I) + Rs I.
+    const ratio = Math.log(extra.currentMa / low.currentMa) / Math.log(high.currentMa / low.currentMa);
+    const resistance = 1000 * (extra.volts - low.volts - ratio * (high.volts - low.volts))
+      / (extra.currentMa - low.currentMa - ratio * (high.currentMa - low.currentMa));
+    return Math.max(0, resistance);
+  }
+
+  function diodeModel(led) {
     const [lowCurrent, highCurrent] = referenceCurrents(led);
-    const low = led.low + offset * led.spread, high = led.high + offset * led.spread;
-    const upperSlope = (led.high - led.low) / (highCurrent - lowCurrent);
-    const knee = Math.max(0, low - lowCurrent * upperSlope);
-    return { low, high, lowCurrent, highCurrent, knee, lowerSlope: knee > 0 ? upperSlope : low / lowCurrent, upperSlope };
+    const voltageRise = led.high - led.low, currentRise = highCurrent - lowCurrent;
+    const logRatio = Math.log(highCurrent / lowCurrent);
+    // Forward voltage per amp must decrease for a junction with nonnegative series resistance.
+    if (!(logRatio > Math.log1p(voltageRise / led.low))) return null;
+    // Edited Vf points can require a smaller series resistance to leave a positive junction slope.
+    const seriesResistance = Math.min(estimateSeriesResistance(seriesFitData(led)), 0.9 * voltageRise / currentRise);
+    const junctionLow = led.low - lowCurrent * seriesResistance;
+    const junctionRise = voltageRise - currentRise * seriesResistance;
+    // Fit the exact current ratio using the logarithm of expm1 to avoid overflow.
+    const scaledRise = bisect(0, logRatio, x => {
+      const low = x * (junctionLow / junctionRise);
+      return x + Math.log(-Math.expm1(-low - x)) - Math.log(-Math.expm1(-low)) > logRatio;
+    });
+    const slope = junctionRise / scaledRise, exponent = junctionLow / slope;
+    const logSaturation = Math.log(lowCurrent) - exponent - Math.log(-Math.expm1(-exponent));
+    const saturation = Math.exp(logSaturation);
+    return slope > 0 && Number.isFinite(slope) && saturation > 0 && Number.isFinite(saturation)
+      ? { slope, logSaturation, saturation, seriesResistance, spread: led.spread } : null;
   }
 
-  function dropAt({ low, high, lowCurrent, highCurrent, knee, lowerSlope, upperSlope }, current) {
-    if (current === lowCurrent) return low;
-    if (current === highCurrent) return high;
-    return current < lowCurrent ? knee + current * lowerSlope : low + (current - lowCurrent) * upperSlope;
-  }
-
-  function string(leds, offset = 0) {
-    const curves = leds.map(led => curve(led, offset));
-    const knee = curves.reduce((total, diode) => total + diode.knee, 0);
-    const drop = current => curves.reduce((total, diode) => total + dropAt(diode, current), 0);
-    const breakpoints = [...new Set(curves.map(diode => diode.lowCurrent))].sort((a, b) => a - b);
-    // Below or above each LED's first reference current, its model has a different slope.
-    // Keep the segment boundaries for the entire string so Find Current inverts the same model.
-    const segments = [0, ...breakpoints].map((start, index) => ({
-      start, end: breakpoints[index] ?? Infinity, volts: start ? drop(start) : knee,
-      slope: curves.reduce((total, diode) => total + (start < diode.lowCurrent ? diode.lowerSlope : diode.upperSlope), 0)
-    }));
+  function string(models, offset = 0) {
+    const drop = (diode, current) => {
+      // Shifting log(Is) offsets Vf in the forward region and retains zero drop at zero current.
+      const x = Math.log(current) - diode.logSaturation + offset * diode.spread / diode.slope;
+      const junction = diode.slope * (Math.max(0, x) + Math.log1p(Math.exp(-Math.abs(x))));
+      return junction + current * diode.seriesResistance;
+    };
+    const voltageAt = current => current === 0 ? 0 : models.reduce((total, diode) => total + drop(diode, current), 0);
     return {
-      knee,
-      finite: segments.every(segment => Number.isFinite(segment.volts) && Number.isFinite(segment.slope)),
-      voltageAt(current) { return current ? drop(current) : 0; },
+      voltageAt,
       currentAt(voltage, resistance) {
-        if (voltage <= knee) return 0;
-        for (const { start, end, volts, slope } of segments) {
-          const current = start + (voltage - volts - start * resistance) / (resistance + slope);
-          if (current <= end) return Math.max(start, current);
-        }
-        return NaN;
+        if (voltage === 0) return 0;
+        const upper = Math.min(voltage / resistance, Number.MAX_VALUE);
+        const required = current => current * resistance + voltageAt(current);
+        if (upper < Number.MIN_VALUE || required(Number.MIN_VALUE) >= voltage) return 0;
+        if (upper === Number.MAX_VALUE && required(upper) < voltage) return NaN;
+        // Search in log current so the same accuracy applies even to very small currents.
+        const logCurrent = bisect(Math.log(Number.MIN_VALUE), Math.log(upper), x => required(Math.exp(x)) > voltage);
+        return Math.exp(logCurrent);
       },
-      dropsAt(current, voltage) {
-        // With the string off, share the terminal voltage in proportion to each model knee.
-        if (!current) return curves.map(diode => knee > 0 ? voltage * (diode.knee / knee) : 0);
-        return curves.map(diode => dropAt(diode, current));
-      }
+      dropsAt(current) { return models.map(diode => drop(diode, current)); }
     };
   }
 
@@ -139,16 +167,18 @@
 
     const add = values => values.reduce((total, value) => total + value, 0);
     const nominal = add(resistors.map(part => part.value));
-    const model = string(leds);
-    if (!model.finite || !Number.isFinite(nominal)) return { error: "These values exceed the calculator’s numeric range." };
-    const turnOnVoltage = mode !== "voltage" && voltage <= model.knee ? model.knee : undefined;
+    if (!Number.isFinite(nominal)) return { error: "These values exceed the calculator’s numeric range." };
+    const diodeModels = leds.map(diodeModel), unfit = diodeModels.indexOf(null);
+    if (unfit >= 0) return { error: `D${leds[unfit].id}’s reference points do not fit the diode model. Check both Vf values.` };
+    const model = string(diodeModels), turnOn = model.voltageAt(negligibleCurrent);
+    const belowTurnOn = voltage => voltage < turnOn ? turnOn : undefined;
     let values = resistors.map(part => part.value), resistance = nominal;
     if (mode === "resistance") {
-      if (!(current > 0)) return { turnOnVoltage, error: "Enter a positive target LED current." };
+      if (!(current > 0)) return { turnOnVoltage: belowTurnOn(voltage), error: "Enter a positive target LED current." };
       const targetVf = model.voltageAt(current);
       if (!Number.isFinite(targetVf)) return { error: "This operating point exceeds the calculator’s numeric range." };
-      if (voltage <= targetVf) {
-        return { turnOnVoltage, targetVf, targetDrops: model.dropsAt(current, voltage),
+      if (voltage <= targetVf * (1 + Number.EPSILON * 2)) {
+        return { turnOnVoltage: belowTurnOn(voltage), targetVf, targetDrops: model.dropsAt(current),
           error: "The supply must exceed the LED string’s forward voltage to calculate a positive resistance." };
       }
       resistance = (voltage - targetVf) / current;
@@ -159,12 +189,13 @@
     else voltage = current * resistance + model.voltageAt(current);
 
     const power = voltage * current;
-    const ledDrops = model.dropsAt(current, voltage);
+    const ledDrops = model.dropsAt(current);
+    const turnOnVoltage = current < negligibleCurrent ? turnOn : undefined;
     if (![voltage, current, power, ...ledDrops].every(Number.isFinite)) return { error: "This operating point exceeds the calculator’s numeric range." };
     const rRange = [-1, 1].map(sign => add(values.map((value, index) => value * (1 + sign * resistors[index].tolerance / 100))));
     const drivenByCurrent = mode === "voltage", drive = drivenByCurrent ? current : voltage;
     const limits = [-1, 1].map(sign => drive * (1 + sign * tolerance / 100));
-    const ledCorners = [-1, 1].map(offset => string(leds, offset));
+    const ledCorners = [-1, 1].map(offset => string(diodeModels, offset));
     const corners = ledCorners.flatMap(edge => rRange.flatMap(ohms => limits.map(input => {
       const amps = drivenByCurrent ? input : edge.currentAt(input, ohms);
       const volts = drivenByCurrent ? input * ohms + edge.voltageAt(input) : input;
@@ -178,7 +209,7 @@
       const readings = corners.map(corner => corner[key]);
       ranges[key] = [Math.min(...readings), Math.max(...readings)];
     }
-    return { voltage, current, resistance, power, ranges, values, ledDrops, turnOnVoltage, fixedSupplyCurrent };
+    return { voltage, current, resistance, power, ranges, values, ledDrops, turnOnVoltage, fixedSupplyCurrent, diodeModels };
   }
 
   const byId = id => document.getElementById(id);
@@ -581,13 +612,16 @@
     const drop = formatVf((result.targetDrops ?? result.ledDrops)?.[index]);
     summary.textContent = result.targetDrops ? `This LED needs about ${drop} at the ${format(state.current, "A")} target.`
       : result.error ? "Enter valid model values to estimate the forward voltage."
-      : result.current === 0 ? `At 0 A, ${drop} is across this LED.`
+      : result.turnOnVoltage !== undefined ? `At ${format(result.current, "A")}, ${drop} is across this LED.`
       : `At ${format(result.current, "A")}, the estimated Vf is ${drop}.`;
     const part = state.leds[index];
     const current = result.targetDrops ? state.current : result.current;
-    if (part.part && current > 0) {
+    if (current > 0) {
       const [low, high] = referenceCurrents(part);
-      if (current < low || current > high) summary.textContent += " This current is outside the preset’s reference range.";
+      const extra = seriesFitData(part)?.seriesFitPoint;
+      const lower = extra ? Math.min(low, extra.currentMa / 1000) : low;
+      const upper = extra ? Math.max(high, extra.currentMa / 1000) : high;
+      if (current < lower || current > upper) summary.textContent += " This current is outside the model’s reference range.";
     }
     for (const choice of partSettings.querySelector('[data-led-field="spread"]').options) {
       if (choice.value && choice.value !== "custom") choice.disabled = Number(choice.value) >= part.low && part.low > 0;
@@ -641,10 +675,12 @@
         design.querySelector("a").href = source.designUrl;
         design.hidden = false;
       }
-      const estimated = points.some(point => point.basis === "typical-curve") ? " Values read from graphs are approximate." : "";
+      const fitPoint = seriesFitData(part)?.seriesFitPoint;
+      const estimated = [...points, fitPoint].some(point => point?.basis === "typical-curve") ? " Values read from graphs are approximate." : "";
+      const resistanceFit = fitPoint ? ` The model also uses ${formatVf(fitPoint.volts)} at ${format(fitPoint.currentMa / 1000, "A")} to estimate internal series resistance.` : "";
       const pulsed = points.some(point => point.pulseWidthUs || point.pulseWidthUsMax) ? " The Vf data include pulse measurements." : "";
       details.querySelector("[data-led-conditions]").textContent =
-        `Typical Vf at ${temperature.celsius} °C (${temperature.reference}).${estimated}${pulsed} The absolute DC limit is ${format(maxDcCurrentMa / 1000, "A")} under the datasheet’s conditions.`;
+        `Typical Vf at ${temperature.celsius} °C (${temperature.reference}).${estimated}${pulsed}${resistanceFit} The absolute DC limit is ${format(maxDcCurrentMa / 1000, "A")} under the datasheet’s conditions.`;
       details.hidden = false;
     }
     for (const input of partSettings.querySelectorAll("input[data-led-field]")) {
@@ -953,7 +989,7 @@
     const guideline = format(lowCurrentGuideline, "A");
     const inSeries = state.leds.length > 1;
     const lightOutput = inSeries ? "each LED’s light output" : "the LED’s light output";
-    const lowReading = minimum === 0 ? `the LED${inSeries ? "s" : ""} could turn off (0 A)`
+    const lowReading = minimum < negligibleCurrent ? `the LED${inSeries ? "s" : ""} could turn off (below ${format(negligibleCurrent, "A")})`
       : `${inSeries ? "string current" : "current"} could fall to ${format(minimum, "A")}`;
     const message = possibleLow
       ? `Nominal current is ${format(result.current, "A")}, meeting the ${guideline} guideline. ${currentCorner(0, fixedSupply)}, ${lowReading}.`
@@ -990,7 +1026,7 @@
     const reading = target ? "The target current" : "The LED current";
     const prompt = byId("overCurrentPrompt");
     const notes = [], upperReading = () => `${currentCorner(1, fixedSupply)}, current could reach ${format(upper, "A")}`;
-    if (nominalOver.length) notes.push(`${reading} of ${format(current, "A")} exceeds ${describeCurrentLimits(nominalOver)}.`);
+    if (nominalOver.length) notes.push(`${reading} of ${format(current, "A")} exceeds ${describeCurrentLimits(nominalOver)}. Vf beyond those limits is an extrapolation.`);
     if (possibleOver.length) {
       const limits = describeCurrentLimits(possibleOver);
       notes.push(nominalOver.length ? `${upperReading()} and exceed ${limits}.`
@@ -1009,7 +1045,7 @@
         notes.push(`${upperReading()}, above ${guideline}.`);
       }
       const references = ledList.format(generic.map(led => `D${led.id}`));
-      notes.push(`Check the datasheet${generic.length === 1 ? "" : "s"} for ${references}.`);
+      notes.push(`Check the datasheet${generic.length === 1 ? "" : "s"} for ${references}. Generic Vf estimates above ${format(advisory, "A")} are extrapolated.`);
     }
     const message = notes.join(" ");
     prompt.hidden = !message;
@@ -1052,7 +1088,7 @@
     if (!prompt.hidden) {
       const title = byId("designPromptTitle"), message = byId("designPromptText");
       const heading = off ? "LEDs are off" : "More supply voltage needed";
-      const turnOn = off ? `The modeled turn-on voltage is about ${formatVf(result.turnOnVoltage)}. ` : "";
+      const turnOn = off ? `The ${state.leds.length === 1 ? "LED" : "string"} needs about ${formatVf(result.turnOnVoltage)} to reach ${format(negligibleCurrent, "A")}. ` : "";
       const description = result.targetVf === undefined ? turnOn + "Raise the supply voltage or use fewer LEDs in series."
         : turnOn + `At ${format(state.current, "A")}, the LEDs need about ${formatVf(result.targetVf)}. Use a higher supply voltage to leave room for the resistor.`;
       if (title.textContent !== heading) title.textContent = heading;
@@ -1218,7 +1254,7 @@
   function drawCurrent(host, x, y, radius, narrow) {
     const current = visibleValue("current"), fill = valueColor(current, "current");
     const group = svg(host, "g", { "data-current-indicator": "", "aria-label": `LED current ${format(current, "A")}. Clockwise is positive.` });
-    if (result.current > 0) {
+    if (result.current >= negligibleCurrent) {
       const gap = 10, arcTop = y - Math.sqrt(radius ** 2 - gap ** 2);
       const defs = svg(group, "defs", {});
       const marker = svg(defs, "marker", { id: "ledArrow", orient: "auto", markerUnits: "userSpaceOnUse", markerWidth: 14,
@@ -1399,7 +1435,7 @@
     positionEditor(ledColors.get(id).host, fieldX, valueY, fieldWidth, controlHeight);
     drawReadout(group, fieldX, valueY, fieldWidth, controlHeight, device, fill,
       { "data-editor-readout": "", "aria-hidden": "true" }, narrow ? 16 : 23);
-    const dropLabel = result.current === 0 ? "Drop" : "Vf";
+    const dropLabel = !result.targetDrops && result.turnOnVoltage !== undefined ? "Drop" : "Vf";
     drawReadout(trigger, fieldX, secondRowY, fieldWidth, controlHeight, `${dropLabel} ${formatVf(voltage)}`, colors.calculated,
       { "data-component-drop": "" }, narrow ? 18 : 22, 16);
     text(trigger, fieldX + fieldWidth - 8, secondRowY + controlHeight / 2, "⋯", 18, colors.muted,
@@ -1785,7 +1821,7 @@
       const bomValue = led.device === "infrared" && wavelength ? wavelength : color;
       const description = ["LED", color];
       if (wavelength) description.push(wavelength);
-      if (Number.isFinite(voltage)) description.push(`${result.current === 0 ? "Drop" : "Vf"} ${formatVf(voltage)}`);
+      if (Number.isFinite(voltage)) description.push(`${!result.targetDrops && result.turnOnVoltage !== undefined ? "Drop" : "Vf"} ${formatVf(voltage)}`);
       if (part) description.push(footprint);
       append([`D${led.id}`, "1", bomValue, "—", bomFootprint, part?.partNumber ?? "—",
         description.join(", "), "—", "—", part ? "Applied" : "Unassigned"]);
@@ -1930,12 +1966,14 @@
     const leds = state.leds.map((led, index) => {
       const from = index ? `D${state.leds[index - 1].id}_K` : resistors.at(-1).to;
       const to = index === state.leds.length - 1 ? "0" : `D${led.id}_K`;
-      const { low, lowCurrent, knee, lowerSlope, upperSlope } = curve(led), voltage = `V(${from},${to})`;
-      const current = `I=if(${voltage}>${low},${lowCurrent}+(${voltage}-${low})/${upperSlope},max(0,(${voltage}-${knee})/${lowerSlope}))`;
-      return { id: led.id, name: `D${led.id}`, from, to, current, label: deviceName(led), catalog: Boolean(led.part) };
+      const { slope, saturation, seriesResistance } = result.diodeModels[index];
+      const model = `LED_D${led.id}`, thermalVoltage = 8.617333262e-5 * 300.15;
+      const definition = `.model ${model} D(Is=${saturation} N=${slope / thermalVoltage} Rs=${seriesResistance} Tnom=27)`;
+      return { name: `D${led.id}`, from, to, model, definition, label: deviceName(led), catalog: Boolean(led.part) };
     });
     return { resistors, leds, voltage: result.voltage, title: circuitTitle(),
-      directives: [".op", `.meas op LED_current_A PARAM I(${resistors[0].name})`] };
+      directives: [".op", `.meas op LED_current_A PARAM I(${resistors[0].name})`, ".temp 27",
+        ".options gmin=1e-15 abstol=1e-15", ...leds.map(led => led.definition)] };
   }
 
   function spiceNetlist({ resistors, leds, voltage, title, directives }) {
@@ -1946,7 +1984,7 @@
     }
     for (const led of leds) {
       if (led.catalog) lines.push(`* ${led.name} ${led.label}`);
-      lines.push(`B${led.name} ${led.from} ${led.to} ${led.current}`, `RLEAK${led.id} ${led.from} ${led.to} 1e12`);
+      lines.push(`${led.name} ${led.from} ${led.to} ${led.model}`);
     }
     return [...lines, ...directives, ".end", ""].join("\n");
   }
@@ -1978,12 +2016,11 @@
       wire(stringX, y, stringX, y + 48);
       wire(stringX, y + 112, stringX, y + step);
       if (led.to !== "0") flags.push(`FLAG ${stringX} ${y + step} ${led.to}`);
-      // Rpar replaces the text netlist's leakage resistor to maintain a DC path when the LED is off.
-      symbols.push(`SYMBOL LED ${stringX - 16} ${y + 48} R0`, "WINDOW 3 0 0 Left 0", "SYMATTR Prefix B",
-        `SYMATTR InstName ${led.name}`, `SYMATTR Value ${led.current} Rpar=1e12`);
+      symbols.push(`SYMBOL LED ${stringX - 16} ${y + 48} R0`, "WINDOW 3 0 0 Left 0",
+        `SYMATTR InstName ${led.name}`, `SYMATTR Value ${led.model}`);
       notes.push(`TEXT ${stringX + 96} ${y + 80} Left 2 ;${ascii(led.catalog ? led.label : led.label + " LED")}`);
     }
-    return ["Version 4", `SHEET 1 880 ${bottom + 144}`, ...wires, ...flags, ...symbols, ...notes,
+    return ["Version 4", `SHEET 1 880 ${bottom + 80 + directives.length * 32}`, ...wires, ...flags, ...symbols, ...notes,
       ...directives.map((line, index) => `TEXT 64 ${bottom + 48 + index * 32} Left 2 !${line}`), ""].join("\r\n");
   }
 
@@ -1996,7 +2033,7 @@
     const heading = circuitTitle().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[\\`*_#|\[\]]/g, "\\$&");
     return [`# ${heading}`, stamp, `Solve mode · ${modeName[state.mode]}`, "## Circuit characteristics", table(characteristicRows()),
       "## Component measurements", ...partMeasurements().flatMap(([name, rows]) => [`### ${name}`, table(rows)]),
-      "## Model", "Each LED uses its two forward-voltage points. The range includes resistor and drive tolerances and the entered forward-voltage variation.",
+      "## Model", "Each LED uses an exponential junction fitted to its two forward-voltage points. When a third datasheet point is available, the fit includes internal series resistance. The range includes resistor and drive tolerances and the entered forward-voltage variation.",
       "## LTspice netlist", `\`\`\`spice\n${spiceNetlist(spiceCircuit())}\`\`\``, ""].join("\n\n");
   }
 

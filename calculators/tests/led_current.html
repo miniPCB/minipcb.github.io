@@ -127,8 +127,8 @@
     check(!construction.hidden && constructionLabel.hidden && symbol(2).getAttribute("aria-expanded") === "true", "series insertion opens from the keyboard");
     pressMenuKey("Escape");
     change(query('#schematic [data-led-color="2"]'), "blue");
-    check(doc.querySelectorAll("#schematic [data-led]").length === 2 && field("current") === "2.6316 mA", "inserting a blue LED lowers the current at the same supply");
-    check(led(2).querySelector("[data-component-drop]").textContent === "Vf 2.84 V", "the estimated forward drop displays two decimal places");
+    check(doc.querySelectorAll("#schematic [data-led]").length === 2 && field("current") === "3.2463 mA", "inserting a blue LED lowers the current at the same supply");
+    check(led(2).querySelector("[data-component-drop]").textContent === "Vf 2.78 V", "the estimated forward drop displays two decimal places");
     mode("resistance");
     const target = get("targetCurrent");
     target.value = "20mA";
@@ -141,7 +141,7 @@
       && get("designPromptText").textContent.includes("5.3 V") && get("lowCurrentPrompt").hidden,
       "insufficient headroom explains the required forward voltage without treating the target as a solved current");
     target.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    check(field("current") === "2.6316 mA" && field("resistance") === "150 Ω", "Escape discards the target-current preview");
+    check(field("current") === "3.2463 mA" && field("resistance") === "150 Ω", "Escape discards the target-current preview");
     change(target, "20mA");
     change(get("voltage"), "5.3 V");
     check(field("resistance") === "—" && field("ledDrop") === "5.3 V", "a supply equal to the string drop leaves no resistor headroom");
@@ -150,7 +150,7 @@
       "raising the supply calculates the limiting resistance at 20 mA");
     mode("current"); change(get("resistance-1"), "150 Ω"); change(get("voltage"), "5 V");
     openPart("D2");
-    check(query("[data-forward-summary]").textContent.includes("2.84 V") && vf("high").step === "0.01", "the forward-voltage editor explains the operating-point estimate");
+    check(query("[data-forward-summary]").textContent.includes("2.78 V") && vf("high").step === "0.01", "the forward-voltage editor explains the operating-point estimate");
     const spread = vf("spread");
     check(spread.tagName === "SELECT" && spread.selectedOptions[0].textContent === "±0 V", "Vf variation uses a labeled dropdown");
     change(spread, "custom");
@@ -239,7 +239,7 @@
       "insertion fills the smallest gaps first and gives the replacements fresh settings");
     openPart("R4", true); removeSeries.click();
     openPart("R3", true); removeSeries.click();
-    change(get("voltage"), "4 V");
+    change(get("voltage"), "1 V");
     check(!get("calculationStatus").hidden && get("ltspiceDownload").disabled && field("resistance") === "—", "insufficient voltage headroom clears impossible resistance results");
     check(get("designPromptTitle").textContent === "LEDs are off" && !get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && highCurrent.hidden,
       "Find Resistance can show both notices when the supply is below turn-on");
@@ -248,14 +248,15 @@
     change(get("voltage"), "9 V");
     mode("current");
     check(field("current") === "20 mA" && field("resistance") === "195 Ω", "switching modes retains the solved operating point");
-    change(get("voltage"), "4.5 V");
+    change(get("voltage"), "4.1 V");
     check(field("current") !== "0 A" && !get("lowCurrentPrompt").hidden && get("designPrompt").hidden && !ledFail(1) && !ledFail(2),
       "a conducting string at low current only shows the low-current notice");
     change(get("voltage"), "1 V");
-    check(field("current") === "0 A" && field("resistorDrop") === "0 V" && field("ledDrop") === "1 V", "an off LED string takes the supply drop and carries zero modeled current");
-    check(!get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && get("designPromptText").textContent.includes("4.43 V")
+    check(field("current").endsWith(" nA") && field("resistorDrop").endsWith(" µV") && field("ledDrop") === "1 V",
+      "an effectively off string takes nearly all of the supply drop at a small modeled current");
+    check(!get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && get("designPromptText").textContent.includes("1.53 V to reach 1 µA")
       && led(2).querySelector("[data-component-drop]").textContent.startsWith("Drop "), "the off-state prompt reports turn-on and distinguishes terminal drop from Vf");
-    check(ledFail(1)?.textContent === "FAIL" && ledFail(2)?.textContent === "FAIL", "a solved zero-current string flags both LED cards");
+    check(ledFail(1)?.textContent === "FAIL" && ledFail(2)?.textContent === "FAIL", "an effectively off string flags both LED cards");
     check(ledDescription(2) === `LED, Blue, ${led(2).querySelector("[data-component-drop]").textContent}`,
       "an off LED description labels the actual terminal drop");
     change(get("voltage"), "-1 V");
@@ -273,15 +274,17 @@
     check(downloaded.name === "LED-Current.asc" && spice.startsWith("Version 4\r\n") && spice.includes("SYMBOL voltage ")
       && spice.includes("SYMATTR InstName V1\r\nSYMATTR Value 9\r\n") && (spice.match(/^SYMBOL res /gm) || []).length === 2
       && spice.includes("SYMATTR InstName R1\r\nSYMATTR Value 97.5\r\n") && spice.includes("SYMATTR InstName R2\r\nSYMATTR Value 97.5\r\n")
-      && (spice.match(/^SYMBOL LED /gm) || []).length === 2 && spice.includes("SYMATTR Prefix B\r\nSYMATTR InstName D1\r\nSYMATTR Value I=if(V(N2,D1_K)")
-      && spice.includes("SYMATTR Prefix B\r\nSYMATTR InstName D2\r\nSYMATTR Value I=if(V(D1_K,0)") && spice.includes("!.op\r\n")
+      && (spice.match(/^SYMBOL LED /gm) || []).length === 2 && spice.includes("SYMATTR InstName D1\r\nSYMATTR Value LED_D1\r\n")
+      && spice.includes("SYMATTR InstName D2\r\nSYMATTR Value LED_D2\r\n") && spice.includes("!.op\r\n")
+      && spice.includes("!.model LED_D1 D(Is=") && spice.includes("!.model LED_D2 D(Is=")
       && spice.includes("!.meas op LED_current_A PARAM I(R1)\r\n"), "LTspice receives an editable schematic with the solved resistors and forward-curve models");
     get("markdownDownload").click();
     const markdown = await downloaded.blob.text();
     check(downloaded.name === "LED-Current.md" && markdown.includes("## Circuit characteristics") && markdown.includes("### D2 · Blue")
       && markdown.includes("| Vf at 20 mA | 3.1 V |") && markdown.includes("## LTspice netlist")
       && markdown.includes("V1 SUPPLY 0 DC 9\nR1 SUPPLY N1 97.5\nR2 N1 N2 97.5\n")
-      && markdown.includes("BD1 N2 D1_K I=if(") && markdown.includes("BD2 D1_K 0 I=if("), "Markdown preserves model inputs, readings, and the text netlist");
+      && markdown.includes("D1 N2 D1_K LED_D1\nD2 D1_K 0 LED_D2\n") && markdown.includes(".model LED_D2 D(Is="),
+      "Markdown preserves model inputs, readings, and the text netlist");
 
     const customTitle = "Bench LEDs <red> & infrared indicators", customStem = "bench_leds_red_infrared_indicators";
     openTitle(); titleInput.value = `  ${customTitle}  `; titleForm.querySelector("button").click();
@@ -419,12 +422,13 @@
     check(query('[data-vf-current="low"]').textContent === "350 mA" && query('[data-vf-current="high"]').textContent === "1 A"
       && vf("low").value === "2.7" && vf("high").value === "2.87"
       && query("[data-led-conditions]").textContent.includes("85 °C (junction)")
-      && query("[data-forward-summary]").textContent.includes("outside the preset’s reference range"),
+      && query("[data-led-conditions]").textContent.includes("estimate internal series resistance")
+      && query("[data-forward-summary]").textContent.includes("outside the model’s reference range"),
       "the power LED editor shows the datasheet reference conditions and flags extrapolation");
     await closePart();
     change(get("resistance-1"), "2 Ω"); change(get("resistance-2"), "2 Ω");
     mode("voltage"); change(target, "350 mA");
-    check(field("current") === "350 mA" && field("voltage") === "6.7907 V" && led(2).querySelector("[data-component-drop]").textContent === "Vf 2.7 V",
+    check(field("current") === "350 mA" && field("voltage") === "6.7537 V" && led(2).querySelector("[data-component-drop]").textContent === "Vf 2.7 V",
       "Find Voltage combines lighting LEDs with different reference currents at their shared operating current");
     mode("current");
     check(field("current") === "350 mA", "Find Current inverts the mixed LED string model");
@@ -435,8 +439,15 @@
     const partReport = await downloaded.blob.text();
     check(partReport.includes("XPGDWT-01-0000-00LDV") && partReport.includes("| Vf at 350 mA | 2.7 V |")
       && partReport.includes("https://downloads.cree-led.com/files/ds/x/XLamp-XPG3.pdf")
-      && partReport.includes("I=if(V(D1_K,0)>2.7,0.35+"),
-      "Markdown and its LTspice model retain the chosen part, source, and current breakpoint");
+      && /\.model LED_D2 D\(Is=[^ ]+ N=[^ ]+ Rs=0\.[1-9]/.test(partReport),
+      "Markdown and its LTspice model retain the chosen part, source, and fitted series resistance");
+    mode("voltage"); change(target, "500 mA");
+    check(led(2).querySelector("[data-component-drop]").textContent === "Vf 2.75 V",
+      "the XP-G3 fit agrees with the white LED’s datasheet curve near 500 mA");
+    change(target, "2 A");
+    check(led(2).querySelector("[data-component-drop]").textContent === "Vf 3.06 V",
+      "the XP-G3 fit reproduces the high-current datasheet point");
+    change(target, "350 mA"); mode("resistance");
 
     openPart("D2");
     change(vf("high"), "2.91");
@@ -506,6 +517,7 @@
 
     const overCurrent = get("overCurrentPrompt");
     change(device(1), "wurth-150040bs73220");
+    for (const id of [1, 2]) { openPart(`D${id}`); change(vf("spread"), "0"); await closePart(); }
     mode("voltage"); change(tolerance, "0"); change(target, "18 mA");
     check(overCurrent.hidden, "the overcurrent warning stays hidden when the full range meets the rating");
     change(target, "20 mA");
@@ -554,32 +566,36 @@
     check(!overCurrent.hidden && overCurrent.textContent.includes("Nominal current is 20 mA")
       && overCurrent.textContent.includes("could reach 22 mA") && overCurrent.textContent.includes("generic 20 mA guideline"),
       "a tolerance-only crossing is an advisory when the LED has no catalog rating");
+    change(device(1), "blue"); change(target, "500 mA");
+    check(led(1).querySelector("[data-component-drop]").textContent === "Vf 4.23 V"
+      && overCurrent.textContent.includes("Generic Vf estimates above 20 mA are extrapolated"),
+      "high current follows the exponential model and is marked as extrapolated for a generic indicator");
+    change(device(1), "red");
 
     const lowCurrent = get("lowCurrentPrompt");
-    for (const id of [1, 2]) { openPart(`D${id}`); change(vf("spread"), "0"); await closePart(); }
     mode("current"); change(tolerance, "0");
     const r2Tolerance = get("tolerance-2");
     change(r1Tolerance, "0.1"); change(r2Tolerance, "0.1");
     change(get("resistance-1"), "100 Ω"); change(get("resistance-2"), "100 Ω");
-    change(supply, "3.77 V");
+    change(supply, "3.47 V");
     check(lowCurrent.hidden, "a nominally conducting circuit clears the low alert with a tightly controlled supply");
     change(tolerance, "5");
     check(!lowCurrent.hidden && lowCurrent.textContent.includes(`Nominal current is ${field("current")}`)
-      && lowCurrent.textContent.includes("At 3.5815 V and 200.2 Ω total resistance") && lowCurrent.textContent.includes("could fall to"),
+      && lowCurrent.textContent.includes("At 3.2965 V and 200.2 Ω total resistance") && lowCurrent.textContent.includes("could fall to"),
       "the low-current alert compares nominal current with the low supply and high series-resistance corner");
-    change(tolerance, "10");
-    check(lowCurrent.textContent.includes("the LEDs could turn off (0 A)") && get("designPrompt").hidden && !ledFail(1) && !ledFail(2),
+    change(tolerance, "custom"); toleranceInput.value = "70"; toleranceForm.requestSubmit();
+    check(lowCurrent.textContent.includes("the LEDs could turn off (below 1 µA)") && get("designPrompt").hidden && !ledFail(1) && !ledFail(2),
       "the alert distinguishes tolerance-only turn-off from an LED string that is already off");
-    change(tolerance, "0"); change(supply, "3.695 V");
+    change(tolerance, "0"); change(supply, "3.338 V");
     check(lowCurrent.hidden, "the tighter resistor tolerances keep the current above the guideline");
     change(r2Tolerance, "5");
-    check(!lowCurrent.hidden && lowCurrent.textContent.includes("At 3.695 V and 205.1 Ω total resistance"),
+    check(!lowCurrent.hidden && lowCurrent.textContent.includes("At 3.338 V and 205.1 Ω total resistance"),
       "changing only one series resistor tolerance can trigger a low-current alert");
     mode("resistance"); change(supply, "9 V"); change(target, "19.8 mA");
     check(!overCurrent.hidden && overCurrent.textContent.includes("Nominal current is 19.8 mA")
       && overCurrent.textContent.includes("At 9 V and") && overCurrent.textContent.includes("could reach"),
       "Find Resistance checks the current after the calculated series resistance varies within tolerance");
-    change(supply, "4 V"); change(tolerance, "20");
+    change(supply, "4 V"); change(tolerance, "custom"); toleranceInput.value = "75"; toleranceForm.requestSubmit();
     check(!lowCurrent.hidden && !overCurrent.hidden && lowCurrent.textContent.includes("could turn off"),
       "a supply tolerance can expose both current extremes in the same design");
     change(r1Tolerance, "1"); change(r2Tolerance, "1");
