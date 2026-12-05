@@ -1236,6 +1236,11 @@
 
   const colors = { net: "#54d2ff", known: "#6ee7ac", calculated: "#ff8e8e", missing: "#ffcf73", muted: "#a8bece", overstress: "#a32d3c" };
   const lead = 20, referenceSize = 16;
+  const ledBadgeWidth = 74, ledBadgeHeight = 28, ledBadgeInset = 36;
+  const ledBadgeColors = {
+    red: ["#b52d3d", "#fff"], orange: ["#f79149", "#101823"], yellow: ["#f6d65f", "#101823"],
+    green: ["#69df9d", "#101823"], blue: ["#2867b2", "#fff"], white: ["#fff", "#101823"], infrared: ["#000", "#fff"]
+  };
   const quantities = [
     ["voltage", "Supply voltage", "V", "#75d5ff", "#12354b"],
     ["current", "LED current", "A", "#81e6b8", "#143d35"],
@@ -1571,6 +1576,15 @@
       { "data-symbol-reference": "", "dominant-baseline": "central", ...attrs });
   }
 
+  function drawLedColorBadge(host, color, x, center) {
+    const [background, ink] = ledBadgeColors[color];
+    const badge = svg(host, "g", { "data-led-color-badge": color, role: "img", "aria-label": presets[color].label, "pointer-events": "none" });
+    svg(badge, "rect", { x, y: center - ledBadgeHeight / 2, width: ledBadgeWidth, height: ledBadgeHeight, rx: 6,
+      fill: background, stroke: "#fff", "stroke-opacity": 0.35, "stroke-width": 1 });
+    text(badge, x + ledBadgeWidth / 2, center, color === "infrared" ? "IR" : presets[color].label, 16, ink,
+      { "text-anchor": "middle", "dominant-baseline": "central", "font-weight": 600 });
+  }
+
   function drawResistorSymbol(host, part, x, top, height, narrow, tint, referenceWidth, overstress) {
     const caption = `R${part.id}`, key = `${caption}-symbol`, selected = part.id === selectedResistor;
     const center = top + height / 2, value = resistorValue(part), fill = valueColor(value, "resistance");
@@ -1690,15 +1704,16 @@
     const width = Math.max(232, viewport.clientWidth), network = resistorNetwork();
     const narrow = width < 850, resistorRow = narrow ? 96 : 112;
     const ledCardStep = narrow ? 186 : 170, ledRow = narrow ? 88 : ledCardStep;
+    const xLeft = narrow ? 23 : 75;
     const parts = resistorsIn(), labeledParts = narrow ? parts.concat(state.leds) : parts;
     const longestReference = 1 + Math.max(...labeledParts.map(part => String(part.id).length));
     // Reserve ten pixels per character without letting a long ID consume the circuit area.
-    const referenceWidth = Math.min(100, 10 * longestReference);
+    const compactReferenceSpace = width - xLeft - 22 - ledBadgeInset - ledBadgeWidth - 20;
+    const referenceWidth = Math.min(100, narrow ? compactReferenceSpace : width, 10 * longestReference);
     const columnWidth = Math.max(narrow ? 48 : 56, referenceWidth + 28);
     const layout = resistorLayout(network, columnWidth, resistorRow, narrow ? 14 : 18);
     const title = circuitTitle(), titleLines = narrow ? wrapTitle(title, Math.floor((width - 44) / 12.4)) : [title];
     const driveTop = 140 + (titleLines.length - 1) * 24;
-    const xLeft = narrow ? 23 : 75;
     const cardLeft = narrow ? 16 : width - 268;
     // Leave a full symbol column for reference labels before the desktop cards.
     const xRight = narrow ? width - Math.max(44, referenceWidth + 20) : cardLeft - columnWidth;
@@ -1720,7 +1735,7 @@
       fill: valueColor(resistance, "resistance") };
     const ledCards = state.leds.map((led, index) => {
       const voltage = (result.targetDrops ?? result.ledDrops)?.[index];
-      return { id: led.id, caption: `D${led.id}`, device: led.part?.label ?? presets[led.device].label, voltage,
+      return { id: led.id, caption: `D${led.id}`, device: led.part?.label ?? presets[led.device].label, color: led.device, voltage,
         power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true, failure: ledFailure(led) };
     });
     schematic.toggleAttribute("data-compact", narrow);
@@ -1762,8 +1777,11 @@
     const indicatorRight = equivalentOnly ? xRight : firstBranchX;
     const indicatorX = (indicatorLeft + indicatorRight) / 2;
     const maxRadius = Math.min(narrow ? 52 : 120, (bottom - top) / 2 - 12);
-    const indicatorRadius = Math.min(maxRadius, indicatorRight - indicatorX - (narrow ? 5 : 11));
-    drawCurrent(circuit, indicatorX, center, indicatorRadius, narrow);
+    const availableRadius = Math.min(maxRadius, indicatorRight - indicatorX - (narrow ? 5 : 11));
+    const badgeLeft = xRight - ledBadgeInset - ledBadgeWidth;
+    const indicatorBottom = indicatorX + availableRadius + 6 > badgeLeft ? ledTop + (ledRow - ledBadgeHeight) / 2 - 8 : bottom - 12;
+    const indicatorRadius = Math.min(availableRadius, (indicatorBottom - top - 12) / 2);
+    drawCurrent(circuit, indicatorX, Math.min(center, indicatorBottom - indicatorRadius), indicatorRadius, narrow);
     drawDriveFields(artwork, width, xLeft, center, narrow, driveTop);
     if (equivalentOnly) {
       const overstress = [...stresses.values()].some(stress => stress.failed);
@@ -1786,6 +1804,7 @@
     ledCards.forEach((component, index) => {
       const top = ledTop + index * ledRow;
       const group = svg(circuit, "g", { "data-led": component.id });
+      drawLedColorBadge(group, component.color, badgeLeft, top + ledRow / 2);
       drawComponentSymbol(group, component, xRight, top, ledRow, narrow, colors.net);
       const hit = svg(group, "rect", { x: xRight - 31, y: top + ledRow / 2 - 27, width: 53, height: 54,
         rx: 6, fill: "transparent", class: "symbol-hit", "data-editor-only": "",

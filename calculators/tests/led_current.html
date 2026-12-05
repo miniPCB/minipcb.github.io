@@ -35,6 +35,14 @@
       element.dispatchEvent(new win.Event("change", { bubbles: true }));
     };
     const led = id => query(`#schematic [data-led="${id}"]`);
+    const colorBadge = id => led(id).querySelector("[data-led-color-badge]");
+    const badgeClearance = id => {
+      const badge = colorBadge(id).getBBox();
+      const arrows = led(id).querySelector("[data-emission-arrows]").getBBox();
+      const current = query("[data-current-indicator] > :is(path, circle)").getBBox();
+      return badge.x + badge.width + 4 <= arrows.x
+        && (current.x + current.width + 4 <= badge.x || current.y + current.height + 4 <= badge.y);
+    };
     const ledFail = id => led(id).querySelector("[data-part-fail]");
     const symbol = id => query(`[data-construction-control="D${id}-symbol"]`);
     const vf = key => query(`#partOptions [data-led-field="${key}"]`);
@@ -98,6 +106,7 @@
     change(tolerance, "0");
     const arrows = led(1).querySelector("[data-emission-arrows]");
     check(arrows.getAttribute("d").includes("l-13 13m0 -6v6h6"), "the LED arrows point down and away from the junction");
+    check(colorBadge(1).textContent === "Red" && badgeClearance(1), "the color badge clears the emission arrows and current indicator on desktop");
     const construction = get("constructionMenu");
     const constructionLabel = get("constructionTarget");
     const addSeries = construction.querySelector("[data-connect]"), removeSeries = construction.querySelector("[data-component-action]");
@@ -132,6 +141,9 @@
     check(!construction.hidden && constructionLabel.hidden && symbol(2).getAttribute("aria-expanded") === "true", "series insertion opens from the keyboard");
     pressMenuKey("Escape");
     change(query('#schematic [data-led-color="2"]'), "blue");
+    check(colorBadge(1).textContent === "Red" && colorBadge(2).textContent === "Blue"
+      && colorBadge(1).querySelector("rect").getAttribute("fill") !== colorBadge(2).querySelector("rect").getAttribute("fill"),
+      "changing a device updates its own color badge");
     check(doc.querySelectorAll("#schematic [data-led]").length === 2 && field("current") === "3.2463 mA", "inserting a blue LED lowers the current at the same supply");
     check(led(2).querySelector("[data-component-drop]").textContent === "Vf 2.78 V", "the estimated forward drop displays two decimal places");
     mode("resistance");
@@ -353,6 +365,7 @@
       check(valueBounds.height >= 44 && valueBounds.right <= frame.clientWidth && ref.bottom < valueBounds.top,
         `the LED reference sits above its device dropdown at ${width}px`);
       check(led(2).querySelector("[data-symbol-reference]")?.textContent === "D2", `the LED symbol identifies its stacked card at ${width}px`);
+      check([1, 2].every(badgeClearance), `the color badges stay clear of the arrows at ${width}px`);
       symbol(2).scrollIntoView({ block: "center" }); await wait(40);
       openPart("D2", true);
       const menuBox = construction.getBoundingClientRect();
@@ -371,7 +384,8 @@
       && exported.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,")
       && titleText(exported.getElementById("schematicTitle")) === customTitle && exported.documentElement.getAttribute("aria-label").startsWith(customTitle)
       && !exported.querySelector("foreignObject, [data-part-options], [data-construction-control], [aria-controls='titleEditor']")
-      && exported.querySelector("[data-resistor-info]").textContent.includes("±1%") && exported.documentElement.textContent.includes("97.5 Ω"),
+      && exported.querySelector("[data-resistor-info]").textContent.includes("±1%") && exported.documentElement.textContent.includes("97.5 Ω")
+      && exported.querySelector('[data-led="2"] [data-led-color-badge]').textContent === "Blue",
       "the SVG includes the title, circuit values, and embedded miniPCB logo with the editing controls removed");
 
     await win.ledCatalogReady;
@@ -505,6 +519,10 @@
 
     change(device(1), "roithner-eld-780-525");
     change(device(2), "vishay-tsal6200");
+    const infraredBadge = id => colorBadge(id).textContent === "IR"
+      && colorBadge(id).querySelector("rect").getAttribute("fill") === "#000"
+      && colorBadge(id).querySelector("text").getAttribute("fill") === "#fff";
+    check([1, 2].every(infraredBadge), "catalog infrared LEDs have black badges with white IR lettering");
     mode("resistance");
     change(supply, "5 V");
     change(target, "20 mA");
@@ -629,7 +647,8 @@
     check(components.D1[2] === "Orange" && components.D2[2] === "940 nm",
       "Copy BOM uses color for visible LEDs and peak wavelength for catalog infrared LEDs");
     change(device(2), "infrared");
-    check((await copyBom()).some(row => row.startsWith("D2\t1\tInfrared\t")), "a generic infrared LED uses its color label in the BOM");
+    check(infraredBadge(2) && (await copyBom()).some(row => row.startsWith("D2\t1\tInfrared\t")),
+      "a generic infrared LED uses the IR badge and its color label in the BOM");
     change(device(2), "red");
     change(get("footprint-1"), "0805"); change(r1Tolerance, "1");
     change(get("resistance-1"), "100 Ω"); change(get("resistance-2"), "100 Ω");
