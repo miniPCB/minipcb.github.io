@@ -187,7 +187,7 @@
   const artwork = svg(schematic, "g", {}), editors = svg(schematic, "g", { "data-schematic-editors": "" });
   let state = { version: 1, mode: "current", voltage: 5, current: 0.02, tolerance: 0,
     leds: [create(1)], resistors: [{ id: 1, value: 150, tolerance: 1 }] };
-  let nextResistor = 2, result, logo, build, memory;
+  let result, logo, build, memory;
   const drafts = new Set();
 
   function circuitTitle(snapshot = state) {
@@ -551,8 +551,8 @@
     constructionTarget = undefined;
   }
 
-  function availableLedId() {
-    const used = new Set(state.leds.map(led => led.id));
+  function availablePartId(parts) {
+    const used = new Set(parts.map(part => part.id));
     let id = 1;
     while (used.has(id)) id++;
     return id;
@@ -560,7 +560,8 @@
 
   function insertSeriesPart(diode, id) {
     const parts = diode ? state.leds : state.resistors;
-    const added = diode ? create(availableLedId()) : { id: nextResistor++, value: 150, tolerance: 1 };
+    const newId = availablePartId(parts);
+    const added = diode ? create(newId) : { id: newId, value: 150, tolerance: 1 };
     parts.splice(parts.findIndex(part => part.id === id) + 1, 0, added);
     return added.id;
   }
@@ -2094,7 +2095,6 @@
     }
     closeConstruction();
     drafts.clear();
-    nextResistor = Math.max(nextResistor, ...state.resistors.map(part => part.id + 1));
     refresh();
   }
 

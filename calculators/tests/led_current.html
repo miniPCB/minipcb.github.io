@@ -226,6 +226,19 @@
     openPart("R3", true); removeSeries.click();
     check(!get("resistance-3") && !get("tolerance-3") && field("resistance") === "195 Ω",
       "removing a series resistor removes its schematic fields and recalculates");
+    const resistorOrder = () => [...doc.querySelectorAll("#schematic [data-resistor]")].map(part => part.dataset.resistor).join(",");
+    openPart("R1", true); addSeries.click();
+    check(resistorOrder() === "1,3,2", "a new resistor reuses a deleted reference at the selected insertion point");
+    change(get("tolerance-3"), "5");
+    openPart("R3", true); addSeries.click();
+    openPart("R1", true); removeSeries.click();
+    openPart("R3", true); removeSeries.click();
+    openPart("R4", true); addSeries.click();
+    openPart("R2", true); addSeries.click();
+    check(resistorOrder() === "4,1,2,3" && get("tolerance-3").value === "1",
+      "insertion fills the smallest gaps first and gives the replacements fresh settings");
+    openPart("R4", true); removeSeries.click();
+    openPart("R3", true); removeSeries.click();
     change(get("voltage"), "4 V");
     check(!get("calculationStatus").hidden && get("ltspiceDownload").disabled && field("resistance") === "—", "insufficient voltage headroom clears impossible resistance results");
     check(get("designPromptTitle").textContent === "LEDs are off" && !get("designPrompt").hidden && !get("lowCurrentPrompt").hidden && highCurrent.hidden,
