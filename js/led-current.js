@@ -269,8 +269,8 @@
   const schematic = byId("schematic"), viewport = schematic.parentElement;
   const titleDefault = "LED Current", titleEditor = byId("titleEditor"), titleInput = byId("titleInput");
   const artwork = svg(schematic, "g", {}), editors = svg(schematic, "g", { "data-schematic-editors": "" });
-  let state = { version: 1, mode: "current", voltage: 5, current: 0.02, tolerance: 0,
-    leds: [create(1)], resistors: [{ id: 1, value: 150, tolerance: 1 }] };
+  let state = { version: 1, mode: "current", voltage: 5, current: 0.005, tolerance: 0,
+    leds: [create(1)], resistors: [{ id: 1, value: 634, tolerance: 1 }] };
   let result, logo, build, memory;
   const drafts = new Set();
 
