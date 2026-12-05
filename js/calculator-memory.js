@@ -6,6 +6,8 @@
     const defaultTitle = (adapter.defaultTitle || "Voltage Divider").toLowerCase();
     const get = id => document.getElementById(id), panel = get("calculatorMemory"), list = get("memoryList");
     const menu = get("memoryMenu"), summary = panel.querySelector("summary"), body = get("memoryBody"), workspace = get("calculatorWorkspace"), resizer = get("memoryResize");
+    const heading = get("memoryHeading"), sizeEncoder = new TextEncoder(), sizeFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+    heading.title = "Saved history size in UTF-8";
     let entries = [], active = null, pending = null, timer = null, restoring = false, storageError = "", ignored = null;
     let auto = true, expanded = false, paneWidth = 300, drag = null;
     let menuEntry = null, menuGroup = null, press = null, suppressClickUntil = 0, pointerActive = false, groupsDirty = false, groupTimer = null;
@@ -17,6 +19,10 @@
     menu.querySelector('[data-memory-action="delete"]').after(deleteGroup);
     const clone = value => JSON.parse(JSON.stringify(value));
     const signature = state => JSON.stringify(state);
+    function showStoredSize(data) {
+      const kilobytes = sizeEncoder.encode(data).byteLength / 1000;
+      heading.textContent = `Memory (${sizeFormat.format(kilobytes)} kB)`;
+    }
     function reflectSummary() {
       const error = get("memoryStatus").dataset.error, message = error ? get("memoryStatus").textContent : "";
       summary.toggleAttribute("data-error", !!error);
@@ -30,7 +36,9 @@
       reflectSummary(); fitHeight();
     };
     try {
-      const saved = JSON.parse(localStorage.getItem(key) || "null");
+      const data = localStorage.getItem(key);
+      showStoredSize(data ?? "");
+      const saved = JSON.parse(data || "null");
       if ([1, 2].includes(saved?.version) && Array.isArray(saved.entries)) {
         entries = saved.entries.filter(entry => typeof entry.id === "string" && typeof entry.title === "string" && typeof entry.summary === "string" && Number.isFinite(Date.parse(entry.savedAt)) && entry.state && typeof entry.state === "object");
         original = saved.original?.version === 1 ? saved.original : entries.at(-1)?.state || null;
@@ -130,7 +138,9 @@
 
     function persist() {
       try {
-        localStorage.setItem(key, stored());
+        const data = stored();
+        localStorage.setItem(key, data);
+        showStoredSize(data);
         if (storageError) { storageError = ""; status(""); }
       } catch (error) {
         storageError = error.name === "QuotaExceededError"
