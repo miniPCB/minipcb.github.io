@@ -362,8 +362,24 @@
       "Infrared,780 nm (5 mm through-hole),850 nm (0805),850 nm (0402),890 nm (0805),940 nm (5 mm through-hole),940 nm (0805)",
       "the infrared options distinguish devices with the same wavelength by package");
     const wurth = [...device(1).options].filter(option => option.value.startsWith("wurth-"));
-    check(wurth.length === 6 && [ "0402", "0603", "0805" ].every(size => wurth.filter(option => option.text.endsWith(`(${size})`)).length === 2),
-      "the Würth presets cover two parts in each of the three package sizes");
+    check([ "0402", "0603", "0805" ].every(size => wurth.filter(option => option.text.endsWith(`(${size})`)).length >= 2),
+      "the Würth presets cover all three package sizes");
+    const additions0805 = {
+      Green: ["wurth-150080gs75000", "kingbright-apt2012cgck"],
+      Blue: ["kingbright-apt2012vbc-d", "kingbright-apt2012lvbc-d"],
+      Orange: ["kingbright-apt2012seck-j4-prv", "kingbright-apt2012lseck-j4-prv"],
+      Yellow: ["kingbright-apt2012syck-j3-prv", "kingbright-apt2012lsyck-j3-prv"]
+    };
+    check(Object.entries(additions0805).every(([color, ids]) => {
+      const group = colors.find(group => group.label === color);
+      return ids.every(id => [...group.children].some(option => option.value === id && option.text.endsWith(" (0805)")));
+    }), "the four visible color groups distinguish the new 0805 parts by package");
+    change(device(1), "kingbright-apt2012lsyck-j3-prv"); openPart("D1");
+    check(query('[data-vf-current="low"]').textContent === "2 mA" && query('[data-vf-current="high"]').textContent === "8 mA"
+      && Number(vf("low").value) === 1.85 && Number(vf("high").value) === 1.93
+      && query("[data-led-package]").textContent.includes("0805 SMD"),
+      "the low-current yellow preset loads its manufacturer reference currents and forward-voltage points");
+    await closePart();
     change(device(1), "wurth-15404085ba470");
     check(device(1).selectedOptions[0].text === "850 nm (0402)" && device(1).nextElementSibling.textContent === "850 nm",
       "the native dropdown lists the package while the schematic shows the short label");
