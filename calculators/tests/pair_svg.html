@@ -33,8 +33,8 @@ document.getElementById('calculator').addEventListener('load',async event=>{
    Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:async text=>{copied=text;}}});
    assert(action('copy-bom')?.classList.contains('schematic-pill')&&action('copy-bom').getAttribute('role')==='button','The diagram offers a keyboard-accessible Copy BOM pill');
    key(action('copy-bom'),'Enter');await pause();const rows=copied.trim().split('\r\n').map(row=>row.split('\t'));
-   assert(rows.length===3&&rows[0].includes('Value')&&rows[1][0]==='R1'&&rows[1][1]==='1'&&rows[1][2]===w.format(get('r1').valueAsNumber*Number(get('r1Unit').value),'Ω'),'Copy BOM produces spreadsheet-ready physical resistor rows with resistance and quantity');
-   assert(rows[0][4]==='Footprint'&&rows.slice(1).every(row=>row[4]==='R0805'),'Schematic BOM copies resistor footprints with their leading zeros protected');
+   assert(rows.length===3&&rows[0][0]==='REF DES'&&rows[0].includes('VALUE')&&rows[0].every(label=>label===label.toUpperCase())&&rows[1][0]==='R1'&&rows[1][1]==='1'&&rows[1][2]===w.format(get('r1').valueAsNumber*Number(get('r1Unit').value),'Ω'),'Copy BOM produces uppercase headers and physical resistor rows with resistance and quantity');
+   assert(rows[0][4]==='FOOTPRINT'&&rows.slice(1).every(row=>row[4]==='R0805'),'Schematic BOM copies resistor footprints with their leading zeros protected');
    assert(actual()===original&&d.querySelector('[role="tab"][aria-selected="true"]').id===tab&&get('schematicBomCopyStatus').textContent==='BOM copied.'&&action('copy-bom').textContent==='Copied','Copying a normal circuit preserves its inputs and active tab and confirms completion on the pill');
    if(descriptor)Object.defineProperty(w.navigator,'clipboard',descriptor);else delete w.navigator.clipboard;
   }
@@ -85,7 +85,7 @@ document.getElementById('calculator').addEventListener('load',async event=>{
   {
    const descriptor=Object.getOwnPropertyDescriptor(w.navigator,'clipboard');let copied='';Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:async text=>{copied=text;}}});
    click('copy-bom');await pause();const pns=[...svg().querySelectorAll('[data-field="mpn"], [data-field="mpnAlternative"]')].map(node=>node.textContent);
-   assert(copied===w.schematicBomTsv()&&copied.includes(selected().top.mpn)&&copied.includes(selected().bot.mpn)&&pns.every(pn=>copied.includes(pn))&&copied.includes('TNPW PN\tM55342 PN\tDescription\tPstress\tVstress'),'The preview BOM copies selected and alternate family numbers with descriptions and nominal stresses');
+   assert(copied===w.schematicBomTsv()&&copied.includes(selected().top.mpn)&&copied.includes(selected().bot.mpn)&&pns.every(pn=>copied.includes(pn))&&copied.includes('TNPW PN\tM55342 PN\tDESCRIPTION\tPSTRESS\tVSTRESS'),'The preview BOM copies selected and alternate family numbers with descriptions and nominal stresses');
    assert(actual()===before,'Copying the preview never applies it to the circuit BOM');
    Object.defineProperty(w.navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('Clipboard denied');}}});key(action('copy-bom'),' ');await pause();
    assert(!get('schematicBomCopyFallback').hidden&&get('schematicBomCopyText').value===copied.replaceAll('\r\n','\n')&&d.activeElement===get('schematicBomCopyText')&&get('schematicBomCopyText').selectionEnd===get('schematicBomCopyText').value.length,'Clipboard denial selects the complete preview BOM below the SVG for manual copying');

@@ -186,8 +186,9 @@ not add a permission or confirmation step to an authorized task.
   wavelength, Vf, and package in that order. Omit unavailable fields and label the terminal
   voltage as Drop when the LEDs are off. Preserve full BOM/export data.
 - Copy BOM writes plain tab-separated text with a header and one row per physical
-  component in the current report. Honor report filters and column settings. Place
-  any manual-copy fallback next to the button and use the same TSV.
+  component in the current report. Use uppercase column headings and label the
+  reference designator column `REF DES`. Honor report filters and column settings.
+  Place any manual-copy fallback next to the button and use the same TSV.
 - In the copied Footprint column, keep size codes as text by adding `R` for resistors
   (for example `R0402`) and `LED` for LEDs (for example `LED0402`). For numbered LED
   packages, drop the `SMD` suffix. For named or through-hole LED packages, use `LED`

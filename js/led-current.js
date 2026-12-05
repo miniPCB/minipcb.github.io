@@ -2106,7 +2106,7 @@ const createLedMemory = (function (root) {
     ratingResistor = undefined;
   });
 
-  const partsListHeader = ["Reference", "Qty", "Value", "Tolerance", "Footprint", "PN", "Description", "Pstress", "Vstress", "Part status"];
+  const partsListHeader = ["REF DES", "QTY", "VALUE", "TOLERANCE", "FOOTPRINT", "PN", "DESCRIPTION", "PSTRESS", "VSTRESS", "PART STATUS"];
   let partsListText = "", partsListCopyGeneration = 0;
   function renderPartsList() {
     const table = byId("partsListRows");
