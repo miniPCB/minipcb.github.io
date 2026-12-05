@@ -25,6 +25,10 @@ not add a permission or confirmation step to an authorized task.
   entry points. Apply supported series, parallel, and removal actions directly
   from the menu. Protect the last required part, keep the menu in the viewport,
   and return focus to the appropriate schematic control.
+- Default to the lowest available reference designator for each inserted component,
+  within its prefix and the calculator's numbering scheme. With R1 and R3 in use,
+  assign R2 to the next resistor. Use the current circuit, including after Memory
+  recall, and preserve the designators of existing components.
 - Port the relevant implementation into the new calculator's own files when
   the calculator is standalone. Verify the affected workflows in both pages
   at desktop and phone widths, including layout, activation, dismissal, focus,
