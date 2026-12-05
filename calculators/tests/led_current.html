@@ -187,7 +187,7 @@
       "Find Voltage includes resistor drop, editable diode drops, and a labeled tolerance control without a duplicate heading");
     change(target, "0.999 mA");
     check(!get("lowCurrentPrompt").hidden && get("designPrompt").hidden
-      && get("lowCurrentPrompt").textContent.includes("Below 1 mA, check the LED’s light output for your application."),
+      && get("lowCurrentPrompt").textContent.includes("Below 1 mA, check each LED’s light output for your application."),
       "a valid current just below the threshold shows the low-current advisory");
     change(target, "1 mA");
     check(!get("lowCurrentPrompt").hidden && get("lowCurrentPrompt").textContent.includes("Nominal current is 1 mA")
@@ -496,7 +496,7 @@
     mode("voltage"); change(tolerance, "0"); change(target, "18 mA");
     check(overCurrent.hidden, "the overcurrent warning stays hidden when the full range meets the rating");
     change(target, "20 mA");
-    check(!overCurrent.hidden && overCurrent.textContent.includes("Nominal current is 20 mA, within D1")
+    check(!overCurrent.hidden && overCurrent.textContent.includes("Nominal current is 20 mA, within the continuous-current limit for D1 (20 mA)")
       && overCurrent.textContent.includes("the calculated") && overCurrent.textContent.includes("total resistance") && !ledFail(1),
       "Find Voltage checks the upper current corner at its calculated supply as well as the entered current tolerance");
     change(tolerance, "10");
@@ -504,21 +504,38 @@
       && overCurrent.textContent.includes("high end of the entered current tolerance"),
       "the largest current extreme flags the lowest-rated LED in a mixed string and identifies the scenario");
     change(tolerance, "0"); change(target, "25 mA");
-    check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds D1"), "Find Voltage warns when the target exceeds a rated LED limit");
+    check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds the continuous-current limit for D1 (20 mA)")
+      && !overCurrent.textContent.includes("D2"), "Find Voltage names the affected LED when the other LED is below its rating");
     check(ledFail(1)?.textContent === "FAIL" && ledFail(1).getAttribute("aria-label").includes("rating of 20 mA") && !ledFail(2),
       "only the LED above its own continuous-current rating receives a FAIL badge");
     mode("current");
-    check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds D1") && highCurrent.hidden,
+    check(!overCurrent.hidden && overCurrent.textContent.includes("25 mA exceeds the continuous-current limit for D1 (20 mA)") && highCurrent.hidden,
       "in Find Current the actual overcurrent warning takes priority over the advisory");
     mode("resistance");
     change(supply, "1 V");
     check(!get("designPrompt").hidden && !overCurrent.hidden && overCurrent.textContent.includes("target current"),
       "Find Resistance checks the target even when the supply provides insufficient headroom");
+
+    mode("voltage"); change(device(1), "vishay-tsal6200"); change(device(2), "wurth-150040bs73220");
+    check(overCurrent.textContent.includes("D2 (20 mA)") && !overCurrent.textContent.includes("D1") && !ledFail(1) && ledFail(2),
+      "a later LED with the only exceeded rating is named and flagged independently");
+    change(device(1), "kingbright-apt2012vbc-d"); change(target, "29 mA"); change(tolerance, "10");
+    check(overCurrent.textContent.includes("29 mA exceeds the continuous-current limit for D2 (20 mA)")
+      && overCurrent.textContent.includes("could reach") && overCurrent.textContent.includes("and exceed the continuous-current limit for D1 (30 mA)")
+      && !ledFail(1) && ledFail(2), "the alert distinguishes nominal failures from additional LEDs at risk only at a tolerance corner");
+    change(tolerance, "0"); change(target, "31 mA");
+    check(overCurrent.textContent.includes("D1 (30 mA) and D2 (20 mA)") && ledFail(1) && ledFail(2),
+      "different exceeded limits are reported together with both nominal failure badges");
+    change(device(1), "wurth-150040bs73220"); change(target, "25 mA");
+    check(overCurrent.textContent.includes("D1 (20 mA) and D2 (20 mA)") && ledFail(1) && ledFail(2),
+      "LEDs with the same exceeded rating are both reported");
     change(device(1), "red");
+    check(overCurrent.textContent.includes("D2 (20 mA)") && overCurrent.textContent.includes("Check the datasheet for D1."),
+      "a rated failure and a generic advisory in the same string both name the affected devices");
+
     change(device(2), "red");
-    mode("voltage"); change(target, "25 mA");
     check(!overCurrent.hidden && overCurrent.textContent.includes("Possible LED overcurrent") && overCurrent.textContent.includes("20 mA guideline")
-      && !ledFail(1) && !ledFail(2),
+      && overCurrent.textContent.includes("Check the datasheets for D1 and D2.") && !ledFail(1) && !ledFail(2),
       "generic devices use an advisory threshold instead of a datasheet rating");
     change(target, "20 mA"); change(tolerance, "10");
     check(!overCurrent.hidden && overCurrent.textContent.includes("Nominal current is 20 mA")

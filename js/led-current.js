@@ -950,9 +950,13 @@
     if (prompt.hidden) return;
     const heading = possibleLow ? "Possible low LED current" : "Low LED current";
     const guideline = format(lowCurrentGuideline, "A");
+    const inSeries = state.leds.length > 1;
+    const lightOutput = inSeries ? "each LED’s light output" : "the LED’s light output";
+    const lowReading = minimum === 0 ? `the LED${inSeries ? "s" : ""} could turn off (0 A)`
+      : `${inSeries ? "string current" : "current"} could fall to ${format(minimum, "A")}`;
     const message = possibleLow
-      ? `Nominal current is ${format(result.current, "A")}, meeting the ${guideline} guideline. ${currentCorner(0, fixedSupply)}, ${minimum === 0 ? "the LEDs could turn off (0 A)" : `current could fall to ${format(minimum, "A")}`}.`
-      : `Below ${guideline}, check the LED’s light output for your application.`;
+      ? `Nominal current is ${format(result.current, "A")}, meeting the ${guideline} guideline. ${currentCorner(0, fixedSupply)}, ${lowReading}.`
+      : `Below ${guideline}, check ${lightOutput} for your application.`;
     if (title.textContent !== heading) title.textContent = heading;
     if (body.textContent !== message) body.textContent = message;
   }
@@ -962,34 +966,55 @@
     return amps > limit * (1 + 1e-12);
   }
 
+  const ratedCurrentLimit = led => led.part ? led.part.maxDcCurrentMa / 1000 : Infinity;
+  const ledList = new Intl.ListFormat("en");
+
+  function describeCurrentLimits(leds) {
+    const ratings = leds.map(led => `D${led.id} (${format(ratedCurrentLimit(led), "A")})`);
+    return `the continuous-current limit${leds.length === 1 ? "" : "s"} for ${ledList.format(ratings)}`;
+  }
+
   function updateOverCurrentPrompt() {
     const target = Boolean(result.targetDrops);
     const current = target ? state.current : result.current;
     const { current: maximum, fixedSupply } = currentExtreme(1);
     const upper = Number.isFinite(maximum) ? maximum : current;
-    const limit = Math.min(...state.leds.filter(led => led.part).map(led => led.part.maxDcCurrentMa / 1000));
-    const generic = state.leds.find(led => !led.part);
+    const nominalOver = [], possibleOver = [];
+    for (const led of state.leds) {
+      const limit = ratedCurrentLimit(led);
+      if (exceedsCurrentLimit(current, limit)) nominalOver.push(led);
+      else if (exceedsCurrentLimit(upper, limit)) possibleOver.push(led);
+    }
     const advisory = 0.02;
     const reading = target ? "The target current" : "The LED current";
     const prompt = byId("overCurrentPrompt");
-    let heading, message;
-    if (exceedsCurrentLimit(upper, limit)) {
-      const led = state.leds.find(led => led.part?.maxDcCurrentMa / 1000 === limit);
-      const rating = `D${led.id}’s continuous-current limit of ${format(limit, "A")}`;
-      const nominalOver = exceedsCurrentLimit(current, limit);
-      heading = nominalOver ? "LED overcurrent" : "Possible LED overcurrent";
-      message = nominalOver ? `${reading} of ${format(current, "A")} exceeds ${rating}.`
-        : `Nominal current is ${format(current, "A")}, within ${rating}. ${currentCorner(1, fixedSupply)}, current could reach ${format(upper, "A")}.`;
-    } else if (generic && exceedsCurrentLimit(upper, advisory)) {
-      heading = "Possible LED overcurrent";
-      const guideline = `the generic ${format(advisory, "A")} guideline`;
-      const note = exceedsCurrentLimit(current, advisory) ? `${reading} is ${format(current, "A")}, above ${guideline}.`
-        : `Nominal current is ${format(current, "A")}. ${currentCorner(1, fixedSupply)}, current could reach ${format(upper, "A")}, above ${guideline}.`;
-      message = `${note} Check D${generic.id}’s datasheet for its limit.`;
+    const notes = [], upperReading = () => `${currentCorner(1, fixedSupply)}, current could reach ${format(upper, "A")}`;
+    if (nominalOver.length) notes.push(`${reading} of ${format(current, "A")} exceeds ${describeCurrentLimits(nominalOver)}.`);
+    if (possibleOver.length) {
+      const limits = describeCurrentLimits(possibleOver);
+      notes.push(nominalOver.length ? `${upperReading()} and exceed ${limits}.`
+        : `Nominal current is ${format(current, "A")}, within ${limits}. ${upperReading()}.`);
     }
+
+    const generic = state.leds.filter(led => !led.part);
+    if (generic.length && exceedsCurrentLimit(upper, advisory)) {
+      const guideline = `the generic ${format(advisory, "A")} guideline`;
+      if (exceedsCurrentLimit(current, advisory)) {
+        notes.push(nominalOver.length ? `${reading} also exceeds ${guideline}.` : `${reading} is ${format(current, "A")}, above ${guideline}.`);
+      } else if (possibleOver.length) {
+        notes.push(`That upper current also exceeds ${guideline}.`);
+      } else {
+        if (!nominalOver.length) notes.push(`Nominal current is ${format(current, "A")}.`);
+        notes.push(`${upperReading()}, above ${guideline}.`);
+      }
+      const references = ledList.format(generic.map(led => `D${led.id}`));
+      notes.push(`Check the datasheet${generic.length === 1 ? "" : "s"} for ${references}.`);
+    }
+    const message = notes.join(" ");
     prompt.hidden = !message;
     if (message) {
       const [title, body] = prompt.children;
+      const heading = nominalOver.length ? "LED overcurrent" : "Possible LED overcurrent";
       if (title.textContent !== heading) title.textContent = heading;
       if (body.textContent !== message) body.textContent = message;
     }
@@ -1265,7 +1290,7 @@
 
   function ledFailure(led) {
     if (result.current === 0 || result.turnOnVoltage !== undefined) return "LED is off at nominal values";
-    const limit = led.part?.maxDcCurrentMa / 1000;
+    const limit = ratedCurrentLimit(led);
     if (exceedsCurrentLimit(result.current, limit)) {
       return `Nominal current of ${format(result.current, "A")} exceeds the continuous-current rating of ${format(limit, "A")}`;
     }
