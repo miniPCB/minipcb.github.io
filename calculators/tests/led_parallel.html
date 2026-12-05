@@ -49,7 +49,16 @@
 
     const boundsForCard = () => query("[data-resistor-info] [data-schematic-info-box]").getBBox();
     const selectedCard = id => doc.querySelectorAll("[data-resistor-info]").length === 1 && Boolean(query(`[data-resistor-info="${id}"]`));
+    const referencesClearCards = () => {
+      const cards = [...doc.querySelectorAll("[data-schematic-info-box]")].map(card => card.getBBox());
+      return [...doc.querySelectorAll("[data-symbol-reference]")].every(label => {
+        const { x, y, width, height } = label.getBBox();
+        return cards.every(card => x + width + 4 <= card.x || x >= card.x + card.width + 4
+          || y + height + 4 <= card.y || y >= card.y + card.height + 4);
+      });
+    };
     const initialCard = boundsForCard(), initialHeight = get("schematic").getAttribute("height");
+    check(referencesClearCards(), "the desktop information cards leave space for the resistor reference");
     keyPress(ref(1), "ContextMenu");
     check(!menu.hidden && doc.activeElement === series && !parallel.hidden && remove.hidden,
       "a resistor opens the reference construction menu with both insert actions");
@@ -60,6 +69,7 @@
       "two equal parallel resistors halve the equivalent value and focus the inserted part");
     check(query("#schematic [data-resistor-junction]") && ref(1).getBoundingClientRect().top === ref(2).getBoundingClientRect().top,
       "parallel symbols share a row and connect at junctions");
+    check(referencesClearCards(), "the desktop information cards leave space for both parallel references");
     check(selectedCard(2) && boundsForCard().x === initialCard.x && boundsForCard().y === initialCard.y
       && boundsForCard().width === initialCard.width && get("schematic").getAttribute("height") === initialHeight,
       "adding a parallel branch uses the same card space and does not add another row");
@@ -125,6 +135,7 @@
     check(doc.documentElement.scrollWidth <= 320
       && selectedCard(3) && get("tolerance-3").getBoundingClientRect().height >= 44 && get("footprint-3").getBoundingClientRect().right <= 320
       && query("#schematic [data-resistor-junction]")
+      && referencesClearCards()
       && arrow.x + arrow.width < ref(1).getBBox().x + 22
       && [...doc.querySelectorAll("#schematic [data-symbol-reference]")].map(label => label.textContent).join() === "R1,R2,R3",
       "the phone fits the compact circuit and the selected resistor editor");
@@ -161,7 +172,7 @@
     const picker = query('select[aria-label="Select resistor"]');
     picker.value = "1";
     picker.dispatchEvent(new win.Event("change", { bubbles: true }));
-    check(selectedCard(1) && picker.getBoundingClientRect().height >= 44 && picker.options.length === 7
+    check(selectedCard(1) && picker.getBoundingClientRect().height >= 44 && picker.options.length === 7 && referencesClearCards()
       && doc.documentElement.scrollWidth <= 320, "an oversized network still exposes every resistor in the phone’s shared card");
   } catch (error) { failures.push(error.stack || String(error)); }
   finally {

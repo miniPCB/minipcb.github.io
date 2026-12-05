@@ -1660,7 +1660,9 @@
     const title = circuitTitle(), titleLines = narrow ? wrapTitle(title, Math.floor((width - 44) / 12.4)) : [title];
     const driveTop = 140 + (titleLines.length - 1) * 24;
     const xLeft = narrow ? 23 : 75;
-    const xRight = narrow ? width - 44 : width - 292;
+    const cardLeft = narrow ? 16 : width - 268;
+    // Leave a full symbol column for reference labels before the desktop cards.
+    const xRight = narrow ? width - 44 : cardLeft - columnWidth;
     const firstBranchX = xRight - layout.width + columnWidth;
     const equivalentOnly = firstBranchX < xLeft + (narrow ? 48 : 372);
     const top = narrow ? driveTop + 172 : 148;
@@ -1687,7 +1689,7 @@
     });
     const ledTop = top + (equivalentOnly ? resistorRow : layout.height);
     const bottom = ledTop + state.leds.length * ledRow;
-    const cardLeft = narrow ? 16 : xRight + 24, cardWidth = width - cardLeft - 16;
+    const cardWidth = width - cardLeft - 16;
     const resistorCardTop = narrow ? bottom + 50 : top + 7;
     const firstLedCardTop = resistorCardTop + (narrow ? 212 : 170), ledCardStep = narrow ? 186 : 170;
     const cardsBottom = firstLedCardTop + state.leds.length * ledCardStep;
@@ -1727,7 +1729,7 @@
       const caption = svg(circuit, "g", { role: "img", "aria-label": resistorNetworkText(network) });
       drawComponentSymbol(caption, { fill: valueColor(result.resistance, "resistance") }, xRight, top, resistorRow, narrow, topColor);
       svg(caption, "title", {}, resistorNetworkText(network));
-      text(caption, xRight + 16, top + resistorRow / 2 + 4, "R eq", 11, colors.muted);
+      text(caption, xRight + 16, top + resistorRow / 2 + 4, "R eq", 11, colors.muted, { "data-symbol-reference": "" });
     } else {
       drawResistorNetwork(layout, xRight, top, {
         columnWidth,
