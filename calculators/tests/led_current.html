@@ -254,21 +254,26 @@
     get("characteristicsClose").click();
     get("ltspiceDownload").click();
     const spice = await downloaded.blob.text();
-    check(downloaded.name === "LED-Current.cir" && spice.includes("V1 SUPPLY 0 DC 9") && spice.includes("R1 SUPPLY N1 97.5")
-      && spice.includes("R2 N1 N2 97.5") && spice.includes("BD1 N2 D1_K I=if(") && spice.includes("BD2 D1_K 0 I=if(")
-      && spice.includes(".op"), "LTspice receives the solved resistors and forward-curve models in a single series loop");
+    check(downloaded.name === "LED-Current.asc" && spice.startsWith("Version 4\r\n") && spice.includes("SYMBOL voltage ")
+      && spice.includes("SYMATTR InstName V1\r\nSYMATTR Value 9\r\n") && (spice.match(/^SYMBOL res /gm) || []).length === 2
+      && spice.includes("SYMATTR InstName R1\r\nSYMATTR Value 97.5\r\n") && spice.includes("SYMATTR InstName R2\r\nSYMATTR Value 97.5\r\n")
+      && (spice.match(/^SYMBOL LED /gm) || []).length === 2 && spice.includes("SYMATTR Prefix B\r\nSYMATTR InstName D1\r\nSYMATTR Value I=if(V(N2,D1_K)")
+      && spice.includes("SYMATTR Prefix B\r\nSYMATTR InstName D2\r\nSYMATTR Value I=if(V(D1_K,0)") && spice.includes("!.op\r\n")
+      && spice.includes("!.meas op LED_current_A PARAM I(R1)\r\n"), "LTspice receives an editable schematic with the solved resistors and forward-curve models");
     get("markdownDownload").click();
     const markdown = await downloaded.blob.text();
     check(downloaded.name === "LED-Current.md" && markdown.includes("## Circuit characteristics") && markdown.includes("### D2 · Blue")
-      && markdown.includes("| Vf at 20 mA | 3.1 V |") && markdown.includes("## LTspice netlist"), "Markdown preserves model inputs, readings, and simulation data");
+      && markdown.includes("| Vf at 20 mA | 3.1 V |") && markdown.includes("## LTspice netlist")
+      && markdown.includes("V1 SUPPLY 0 DC 9\nR1 SUPPLY N1 97.5\nR2 N1 N2 97.5\n")
+      && markdown.includes("BD1 N2 D1_K I=if(") && markdown.includes("BD2 D1_K 0 I=if("), "Markdown preserves model inputs, readings, and the text netlist");
 
     const customTitle = "Bench LEDs <red> & infrared indicators", customStem = "bench_leds_red_infrared_indicators";
     openTitle(); titleInput.value = `  ${customTitle}  `; titleForm.querySelector("button").click();
     check(titleText() === customTitle && doc.activeElement === titleControl() && field("current") === "20 mA",
       "applying the title trims the text and preserves the circuit operating point");
     get("ltspiceDownload").click();
-    check(downloaded.name === `${customStem}.cir` && (await downloaded.blob.text()).startsWith(`* miniPCB ${customTitle} - nominal forward model\n`),
-      "the LTspice filename and netlist identify the titled circuit");
+    check(downloaded.name === `${customStem}.asc` && (await downloaded.blob.text()).includes(`TEXT 64 32 Left 2 ;${customTitle}\r\n`),
+      "the LTspice filename and schematic identify the titled circuit");
     get("markdownDownload").click();
     check(downloaded.name === `${customStem}.md` && (await downloaded.blob.text()).startsWith("# Bench LEDs &lt;red&gt; &amp; infrared indicators\n\n"),
       "Markdown names the circuit and escapes title markup");

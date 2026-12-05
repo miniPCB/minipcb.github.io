@@ -2288,26 +2288,70 @@ const createLedMemory = (function (root) {
     }
   });
 
-  function spiceNetlist() {
-    const lines = [`* miniPCB ${circuitTitle()} - nominal forward model`, `V1 SUPPLY 0 DC ${result.voltage}`];
-    let from = "SUPPLY";
-    for (const [index, part] of state.resistors.entries()) {
-      const to = `N${index + 1}`;
-      const chosen = assignedResistor(part, result.values[index]);
-      if (chosen) lines.push(`* R${part.id} ${chosen.mpn}`);
-      lines.push(`R${part.id} ${from} ${to} ${result.values[index]}`);
-      from = to;
-    }
-    // The large parallel resistors give the off-state behavioral sources a DC path.
-    for (const [index, led] of state.leds.entries()) {
+  function spiceCircuit() {
+    const resistors = state.resistors.map((part, index) => {
+      const value = result.values[index];
+      return { name: `R${part.id}`, from: index ? `N${index}` : "SUPPLY", to: `N${index + 1}`,
+        value, partNumber: assignedResistor(part, value)?.mpn };
+    });
+    const leds = state.leds.map((led, index) => {
+      const from = index ? `D${state.leds[index - 1].id}_K` : resistors.at(-1).to;
       const to = index === state.leds.length - 1 ? "0" : `D${led.id}_K`;
       const { low, lowCurrent, knee, lowerSlope, upperSlope } = curve(led), voltage = `V(${from},${to})`;
-      if (led.part) lines.push(`* D${led.id} ${deviceName(led)}`);
-      lines.push(`BD${led.id} ${from} ${to} I=if(${voltage}>${low},${lowCurrent}+(${voltage}-${low})/${upperSlope},max(0,(${voltage}-${knee})/${lowerSlope}))`);
-      lines.push(`RLEAK${led.id} ${from} ${to} 1e12`);
-      from = to;
+      const current = `I=if(${voltage}>${low},${lowCurrent}+(${voltage}-${low})/${upperSlope},max(0,(${voltage}-${knee})/${lowerSlope}))`;
+      return { id: led.id, name: `D${led.id}`, from, to, current, label: deviceName(led), catalog: Boolean(led.part) };
+    });
+    return { resistors, leds, voltage: result.voltage, title: circuitTitle(),
+      directives: [".op", `.meas op LED_current_A PARAM I(${resistors[0].name})`] };
+  }
+
+  function spiceNetlist({ resistors, leds, voltage, title, directives }) {
+    const lines = [`* miniPCB ${title} - nominal forward model`, `V1 SUPPLY 0 DC ${voltage}`];
+    for (const part of resistors) {
+      if (part.partNumber) lines.push(`* ${part.name} ${part.partNumber}`);
+      lines.push(`${part.name} ${part.from} ${part.to} ${part.value}`);
     }
-    return [...lines, ".op", `.meas op LED_current_A PARAM I(R${state.resistors[0].id})`, ".end", ""].join("\n");
+    for (const led of leds) {
+      if (led.catalog) lines.push(`* ${led.name} ${led.label}`);
+      lines.push(`B${led.name} ${led.from} ${led.to} ${led.current}`, `RLEAK${led.id} ${led.from} ${led.to} 1e12`);
+    }
+    return [...lines, ...directives, ".end", ""].join("\n");
+  }
+
+  function ltspiceSchematic({ resistors, leds, voltage, title, directives }) {
+    const sourceX = 96, stringX = 352, top = 112, step = 160;
+    const bottom = top + (resistors.length + leds.length) * step;
+    const upper = top + Math.floor((bottom - top - 80) / 32) * 16, lower = upper + 80;
+    const wires = [], flags = [`FLAG ${sourceX} ${top} SUPPLY`, `FLAG ${stringX} ${bottom} 0`];
+    const symbols = [`SYMBOL voltage ${sourceX} ${upper - 16} R0`, "WINDOW 123 0 0 Left 0", "WINDOW 39 0 0 Left 0",
+      "SYMATTR InstName V1", `SYMATTR Value ${voltage}`];
+    const ascii = value => value.normalize("NFKD").replace(/[^\x20-\x7e]|\\/g, "").trim();
+    const notes = [`TEXT 64 32 Left 2 ;${ascii(title) || titleDefault}`];
+    const wire = (x1, y1, x2, y2) => wires.push(`WIRE ${x2} ${y2} ${x1} ${y1}`);
+    wire(sourceX, top, stringX, top);
+    wire(sourceX, top, sourceX, upper);
+    wire(sourceX, lower, sourceX, bottom);
+    wire(sourceX, bottom, stringX, bottom);
+    for (const [index, resistor] of resistors.entries()) {
+      const y = top + index * step;
+      wire(stringX, y, stringX, y + 32);
+      wire(stringX, y + 112, stringX, y + step);
+      flags.push(`FLAG ${stringX} ${y + step} ${resistor.to}`);
+      symbols.push(`SYMBOL res ${stringX - 16} ${y + 16} R0`, `SYMATTR InstName ${resistor.name}`, `SYMATTR Value ${resistor.value}`);
+      if (resistor.partNumber) notes.push(`TEXT ${stringX + 96} ${y + 80} Left 2 ;${ascii(resistor.partNumber)}`);
+    }
+    for (const [index, led] of leds.entries()) {
+      const y = top + (resistors.length + index) * step;
+      wire(stringX, y, stringX, y + 48);
+      wire(stringX, y + 112, stringX, y + step);
+      if (led.to !== "0") flags.push(`FLAG ${stringX} ${y + step} ${led.to}`);
+      // Rpar replaces the text netlist's leakage resistor to maintain a DC path when the LED is off.
+      symbols.push(`SYMBOL LED ${stringX - 16} ${y + 48} R0`, "WINDOW 3 0 0 Left 0", "SYMATTR Prefix B",
+        `SYMATTR InstName ${led.name}`, `SYMATTR Value ${led.current} Rpar=1e12`);
+      notes.push(`TEXT ${stringX + 96} ${y + 80} Left 2 ;${ascii(led.catalog ? led.label : led.label + " LED")}`);
+    }
+    return ["Version 4", `SHEET 1 880 ${bottom + 144}`, ...wires, ...flags, ...symbols, ...notes,
+      ...directives.map((line, index) => `TEXT 64 ${bottom + 48 + index * 32} Left 2 !${line}`), ""].join("\r\n");
   }
 
   const modeName = { current: "Find Current", voltage: "Find Voltage", resistance: "Find Resistance" };
@@ -2320,7 +2364,7 @@ const createLedMemory = (function (root) {
     return [`# ${heading}`, stamp, `Solve mode · ${modeName[state.mode]}`, "## Circuit characteristics", table(characteristicRows()),
       "## Component measurements", ...partMeasurements().flatMap(([name, rows]) => [`### ${name}`, table(rows)]),
       "## Model", "Each LED uses its two forward-voltage points. The range includes resistor and drive tolerances and the entered forward-voltage variation.",
-      "## LTspice netlist", `\`\`\`spice\n${spiceNetlist()}\`\`\``, ""].join("\n\n");
+      "## LTspice netlist", `\`\`\`spice\n${spiceNetlist(spiceCircuit())}\`\`\``, ""].join("\n\n");
   }
 
   function download(content, filename, type) {
@@ -2337,7 +2381,7 @@ const createLedMemory = (function (root) {
   }
 
   byId("ltspiceDownload").addEventListener("click", () => {
-    if (!result.error) download(spiceNetlist(), circuitFilename("cir"), "text/plain;charset=utf-8");
+    if (!result.error) download(ltspiceSchematic(spiceCircuit()), circuitFilename("asc"), "text/plain;charset=utf-8");
   });
   byId("markdownDownload").addEventListener("click", () => {
     if (!result.error) download(markdownReport(), circuitFilename("md"), "text/markdown;charset=utf-8");
