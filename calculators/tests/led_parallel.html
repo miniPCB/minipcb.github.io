@@ -69,7 +69,9 @@
       "two equal parallel resistors halve the equivalent value and focus the inserted part");
     check(query("#schematic [data-resistor-junction]") && ref(1).getBoundingClientRect().top === ref(2).getBoundingClientRect().top,
       "parallel symbols share a row and connect at junctions");
-    check(referencesClearCards(), "the desktop information cards leave space for both parallel references");
+    const readableReferences = () => [...doc.querySelectorAll("#schematic [data-symbol-reference]")]
+      .every(label => win.getComputedStyle(label).fontSize === "16px");
+    check(referencesClearCards() && readableReferences(), "the desktop information cards leave space for both 16 px references");
     check(selectedCard(2) && boundsForCard().x === initialCard.x && boundsForCard().y === initialCard.y
       && boundsForCard().width === initialCard.width && get("schematic").getAttribute("height") === initialHeight,
       "adding a parallel branch uses the same card space and does not add another row");
@@ -115,6 +117,10 @@
     check(field("resistorNetwork") === "R1 ∥ (R2 + R3)" && field("resistance") === "75 Ω"
       && partReading(2, "Voltage drop") === "750 mV" && partReading(3, "Power") === "3.75 mW",
       "a series branch inside a parallel group keeps the correct topology and per-part readings");
+    const ledSymbol = query('[data-construction-control="D1-symbol"]').getBBox();
+    const ledCard = query('[data-led="1"] [data-schematic-info-box]').getBBox();
+    check(ledSymbol.y + ledSymbol.height / 2 === ledCard.y + ledCard.height / 2 && referencesClearCards(),
+      "the LED card follows its symbol below a taller resistor network");
 
     get("markdownDownload").click();
     const netlist = await downloaded.text();
@@ -135,9 +141,9 @@
     check(doc.documentElement.scrollWidth <= 320
       && selectedCard(3) && get("tolerance-3").getBoundingClientRect().height >= 44 && get("footprint-3").getBoundingClientRect().right <= 320
       && query("#schematic [data-resistor-junction]")
-      && referencesClearCards()
+      && referencesClearCards() && readableReferences()
       && arrow.x + arrow.width < ref(1).getBBox().x + 22
-      && [...doc.querySelectorAll("#schematic [data-symbol-reference]")].map(label => label.textContent).join() === "R1,R2,R3",
+      && [...doc.querySelectorAll("#schematic [data-symbol-reference]")].map(label => label.textContent).join() === "R1,R2,R3,D1",
       "the phone fits the compact circuit and the selected resistor editor");
     get("memorySave").click();
     const saved = JSON.parse(localStorage.getItem(key)).entries.find(entry => entry.state.resistors[0]?.kind === "parallel");

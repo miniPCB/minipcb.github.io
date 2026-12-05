@@ -1205,7 +1205,7 @@
   }
 
   const colors = { net: "#54d2ff", known: "#6ee7ac", calculated: "#ff8e8e", missing: "#ffcf73", muted: "#a8bece" };
-  const lead = 20;
+  const lead = 20, referenceSize = 16;
   const quantities = [
     ["voltage", "Supply voltage", "V", "#75d5ff", "#12354b"],
     ["current", "LED current", "A", "#81e6b8", "#143d35"],
@@ -1535,7 +1535,12 @@
     });
   }
 
-  function drawResistorSymbol(host, part, x, top, height, narrow, tint, columnWidth) {
+  function drawSymbolReference(host, x, center, caption, fill, attrs = {}) {
+    return text(host, x + 16, center, caption, referenceSize, fill,
+      { "data-symbol-reference": "", "dominant-baseline": "central", ...attrs });
+  }
+
+  function drawResistorSymbol(host, part, x, top, height, narrow, tint, referenceWidth) {
     const caption = `R${part.id}`, key = `${caption}-symbol`, selected = part.id === selectedResistor;
     const center = top + height / 2, value = resistorValue(part), fill = valueColor(value, "resistance");
     const group = svg(host, "g", { "data-resistor": part.id });
@@ -1549,8 +1554,7 @@
       fill: "transparent", class: "symbol-hit", tabindex: 0, role: "button", "data-editor-only": "",
       "data-construction-control": key, "aria-controls": "selectedResistorInfo",
       "aria-pressed": String(selected), "aria-label": `${caption}, ${format(value, "Ω")}` });
-    const label = text(group, x + 16, center + 4, caption, 12, fill, { "data-symbol-reference": "", cursor: "pointer" });
-    fit(label, columnWidth - 25);
+    fit(drawSymbolReference(group, x, center, caption, fill, { cursor: "pointer" }), referenceWidth);
     svg(group, "title", {}, `${caption} ${format(value, "Ω")}`);
     const select = () => {
       selectResistor(part.id);
@@ -1654,19 +1658,23 @@
 
   function drawCircuit() {
     const width = Math.max(232, viewport.clientWidth), network = resistorNetwork();
-    const narrow = width < 850, resistorRow = narrow ? 96 : 112, ledRow = 88;
-    const columnWidth = narrow ? 48 : 56;
+    const narrow = width < 850, resistorRow = narrow ? 96 : 112;
+    const ledCardStep = narrow ? 186 : 170, ledRow = narrow ? 88 : ledCardStep;
+    const parts = resistorsIn(), labeledParts = narrow ? parts.concat(state.leds) : parts;
+    const longestReference = 1 + Math.max(...labeledParts.map(part => String(part.id).length));
+    // Reserve ten pixels per character without letting a long ID consume the circuit area.
+    const referenceWidth = Math.min(100, 10 * longestReference);
+    const columnWidth = Math.max(narrow ? 48 : 56, referenceWidth + 28);
     const layout = resistorLayout(network, columnWidth, resistorRow, narrow ? 14 : 18);
     const title = circuitTitle(), titleLines = narrow ? wrapTitle(title, Math.floor((width - 44) / 12.4)) : [title];
     const driveTop = 140 + (titleLines.length - 1) * 24;
     const xLeft = narrow ? 23 : 75;
     const cardLeft = narrow ? 16 : width - 268;
     // Leave a full symbol column for reference labels before the desktop cards.
-    const xRight = narrow ? width - 44 : cardLeft - columnWidth;
+    const xRight = narrow ? width - Math.max(44, referenceWidth + 20) : cardLeft - columnWidth;
     const firstBranchX = xRight - layout.width + columnWidth;
     const equivalentOnly = firstBranchX < xLeft + (narrow ? 48 : 372);
     const top = narrow ? driveTop + 172 : 148;
-    const parts = resistorsIn();
     const selected = parts.find(part => part.id === selectedResistor) ?? parts[0];
     selectedResistor = selected.id;
     for (const [id, field] of resistorFields) {
@@ -1687,11 +1695,12 @@
       return { id: led.id, caption: `D${led.id}`, device: led.part?.label ?? presets[led.device].label, voltage,
         power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true, failure: ledFailure(led) };
     });
-    const ledTop = top + (equivalentOnly ? resistorRow : layout.height);
+    const resistorBottom = top + (equivalentOnly ? resistorRow : layout.height);
+    const ledTop = narrow ? resistorBottom : Math.max(resistorBottom, top + ledCardStep);
     const bottom = ledTop + state.leds.length * ledRow;
     const cardWidth = width - cardLeft - 16;
     const resistorCardTop = narrow ? bottom + 50 : top + 7;
-    const firstLedCardTop = resistorCardTop + (narrow ? 212 : 170), ledCardStep = narrow ? 186 : 170;
+    const firstLedCardTop = narrow ? resistorCardTop + 212 : ledTop + 7;
     const cardsBottom = firstLedCardTop + state.leds.length * ledCardStep;
     const tilesTop = Math.max(bottom + 40, cardsBottom + 16);
     const tileHeight = narrow ? 76 : 82, footer = tilesTop + tileHeight * 2 + 16;
@@ -1729,15 +1738,17 @@
       const caption = svg(circuit, "g", { role: "img", "aria-label": resistorNetworkText(network) });
       drawComponentSymbol(caption, { fill: valueColor(result.resistance, "resistance") }, xRight, top, resistorRow, narrow, topColor);
       svg(caption, "title", {}, resistorNetworkText(network));
-      text(caption, xRight + 16, top + resistorRow / 2 + 4, "R eq", 11, colors.muted, { "data-symbol-reference": "" });
+      const reference = drawSymbolReference(caption, xRight, top + resistorRow / 2, "R", colors.muted);
+      svg(reference, "tspan", { "baseline-shift": "sub", "font-size": 12 }, "eq");
     } else {
       drawResistorNetwork(layout, xRight, top, {
         columnWidth,
         wire: (x1, y1, x2, y2, tint) => { if (x1 !== x2 || y1 !== y2) line(circuit, x1, y1, x2, y2, tint); },
         junction: (x, y, fill) => svg(circuit, "circle", { cx: x, cy: y, r: narrow ? 3.5 : 4, fill, "data-resistor-junction": "" }),
-        part: (part, x, top, height, tint) => drawResistorSymbol(circuit, part, x, top, height, narrow, tint, columnWidth)
+        part: (part, x, top, height, tint) => drawResistorSymbol(circuit, part, x, top, height, narrow, tint, referenceWidth)
       }, topColor);
     }
+    if (ledTop > resistorBottom) line(circuit, xRight, resistorBottom, xRight, ledTop);
     drawComponentCard(circuit, resistorCard, { left: cardLeft, cardWidth, cardTop: resistorCardTop, narrow, picker: equivalentOnly });
     ledCards.forEach((component, index) => {
       const top = ledTop + index * ledRow;
@@ -1747,6 +1758,10 @@
         rx: 6, fill: "transparent", class: "symbol-hit", "data-editor-only": "",
         ...constructionAttributes(`${component.caption}-symbol`, component.caption) });
       bindPartControl(hit, true, component.id);
+      if (narrow) {
+        fit(drawSymbolReference(group, xRight, top + ledRow / 2, component.caption, component.fill,
+          { "pointer-events": "none" }), referenceWidth);
+      }
       drawComponentCard(group, component, { left: cardLeft, cardWidth, cardTop: firstLedCardTop + index * ledCardStep, narrow });
     });
     svg(circuit, "circle", { cx: xLeft, cy: bottom, r: narrow ? 4 : 5, fill: colors.net });
