@@ -49,6 +49,8 @@
 
     const boundsForCard = () => query("[data-resistor-info] [data-schematic-info-box]").getBBox();
     const selectedCard = id => doc.querySelectorAll("[data-resistor-info]").length === 1 && Boolean(query(`[data-resistor-info="${id}"]`));
+    const picker = query('.resistor-references');
+    const refButton = id => picker.querySelector(`button[value="${id}"]`);
     const referencesClearCards = () => {
       const cards = [...doc.querySelectorAll("[data-schematic-info-box]")].map(card => card.getBBox());
       return [...doc.querySelectorAll("[data-symbol-reference]")].every(label => {
@@ -57,8 +59,9 @@
           || y + height + 4 <= card.y || y >= card.y + card.height + 4);
       });
     };
-    const initialCard = boundsForCard(), initialHeight = get("schematic").getAttribute("height");
-    check(referencesClearCards(), "the desktop information cards leave space for the resistor reference");
+    const initialCard = boundsForCard();
+    check(referencesClearCards() && !picker.getBoundingClientRect().height,
+      "the desktop information cards leave space for the reference without a picker for a lone resistor");
     keyPress(ref(1), "ContextMenu");
     check(!menu.hidden && doc.activeElement === series && !parallel.hidden && remove.hidden,
       "a resistor opens the reference construction menu with both insert actions");
@@ -72,13 +75,17 @@
     const readableReferences = () => [...doc.querySelectorAll("#schematic [data-symbol-reference]")]
       .every(label => win.getComputedStyle(label).fontSize === "16px");
     check(referencesClearCards() && readableReferences(), "the desktop information cards leave space for both 16 px references");
-    check(selectedCard(2) && boundsForCard().x === initialCard.x && boundsForCard().y === initialCard.y
-      && boundsForCard().width === initialCard.width && get("schematic").getAttribute("height") === initialHeight,
-      "adding a parallel branch uses the same card space and does not add another row");
+    check(selectedCard(2) && boundsForCard().x === initialCard.x && boundsForCard().width === initialCard.width
+      && boundsForCard().height === initialCard.height && picker.parentElement.getBBox().y + picker.offsetHeight < boundsForCard().y
+      && [...picker.children].map(button => button.textContent).join() === "R1,R2",
+      "adding a parallel branch lists both references above the shared card");
+    check(refButton(2).getAttribute("aria-pressed") === "true"
+      && win.getComputedStyle(refButton(2)).backgroundColor !== win.getComputedStyle(refButton(1)).backgroundColor,
+      "the selected reference has a distinct filled color");
     keyPress(ref(1), "Enter");
     check(selectedCard(1) && menu.hidden && ref(1).getAttribute("aria-pressed") === "true" && ref(2).getAttribute("aria-pressed") === "false"
       && query('[data-selected-resistor="1"]') && !query('[data-selected-resistor="2"]')
-      && get("tolerance-2").getBoundingClientRect().height === 0,
+      && refButton(1).getAttribute("aria-pressed") === "true" && get("tolerance-2").getBoundingClientRect().height === 0,
       "keyboard selection moves the outline and exposes only the selected resistor’s controls");
     press(ref(2));
     check(selectedCard(2) && ref(2).getAttribute("aria-pressed") === "true" && doc.activeElement === ref(2),
@@ -91,15 +98,43 @@
     change("targetCurrent", "20 mA");
     change("resistance-1", "100 Ω");
     change("resistance-2", "300 Ω");
-    press(ref(1));
+    refButton(1).focus(); refButton(1).click();
     const firstValue = query('[data-resistance-choice="1"]').textContent;
-    press(ref(2));
+    check(selectedCard(1) && doc.activeElement === refButton(1) && query('[data-selected-resistor="1"]'),
+      "selecting from the list updates the outline and keeps focus on the button");
+    refButton(2).click();
     check(selectedCard(2) && firstValue === "100 Ω" && query('[data-resistance-choice="2"]').textContent === "300 Ω",
       "the shared information card switches to each resistor’s own value");
     check(field("voltage") === "3.5 V" && partReading(1, "Voltage drop") === "1.5 V" && partReading(2, "Voltage drop") === "1.5 V"
       && partReading(1, "Current") === "15 mA" && partReading(2, "Current") === "5 mA"
       && partReading(1, "Power") === "22.5 mW" && partReading(2, "Power") === "7.5 mW",
       "unequal branches share voltage and report their own current and dissipation");
+    const symbolFill = id => query(`[data-resistor="${id}"] rect`).getAttribute("fill");
+    const normalFill = symbolFill(1);
+    const setLimits = async (power, voltage) => {
+      press(query('[data-rating-part="1"][data-stress-metric="p"]'));
+      change("resistorPowerLimit", power); change("resistorVoltageLimit", voltage);
+      get("resistorRatingsForm").requestSubmit();
+      await wait(40);
+    };
+    refButton(1).click();
+    await setLimits("10", "100");
+    const failedColor = win.getComputedStyle(refButton(1)).backgroundColor;
+    check(refButton(1).hasAttribute("data-overstress") && !refButton(2).hasAttribute("data-overstress") && symbolFill(1) !== normalFill
+      && symbolFill(2) === normalFill && win.getComputedStyle(refButton(1)).boxShadow !== "none"
+      && parseFloat(partReading(1, "Pstress")) > 100 && parseFloat(partReading(1, "Vstress")) < 100,
+      "a power-only failure fills just the affected branch red and preserves a distinct selection outline");
+    refButton(2).click();
+    check(win.getComputedStyle(refButton(1)).backgroundColor === failedColor && refButton(1).getAttribute("aria-pressed") === "false"
+      && !refButton(2).hasAttribute("data-overstress"), "an unselected failed resistor keeps its warning fill");
+    refButton(1).click(); change("footprint-1", "0402");
+    await setLimits("100", "1");
+    check(refButton(1).hasAttribute("data-overstress") && !refButton(2).hasAttribute("data-overstress") && symbolFill(1) !== normalFill
+      && parseFloat(partReading(1, "Vstress")) > 100 && parseFloat(partReading(1, "Pstress")) < 100,
+      "a voltage-only failure uses the same warning fill");
+    await setLimits("100", "100");
+    change("footprint-1", "0805"); refButton(2).click();
+    check(!picker.querySelector('[data-overstress]') && symbolFill(1) === normalFill, "clearing a violation restores the ordinary colors");
     change("tolerance-2", "5");
     check(field("resistanceRange") === "73.477 Ω to 76.478 Ω", "branch tolerances use parallel equivalents at both corners");
     change("tolerance-2", "1");
@@ -142,6 +177,7 @@
       && selectedCard(3) && get("tolerance-3").getBoundingClientRect().height >= 44 && get("footprint-3").getBoundingClientRect().right <= 320
       && query("#schematic [data-resistor-junction]")
       && referencesClearCards() && readableReferences()
+      && [...picker.children].every(button => button.getBoundingClientRect().height >= 44)
       && arrow.x + arrow.width < ref(1).getBBox().x + 22
       && [...doc.querySelectorAll("#schematic [data-symbol-reference]")].map(label => label.textContent).join() === "R1,R2,R3,D1",
       "the phone fits the compact circuit and the selected resistor editor");
@@ -175,11 +211,11 @@
     for (let count = 0; count < 4; count++) {
       press(query('[data-resistor-info] [data-construction-control]')); parallel.click();
     }
-    const picker = query('select[aria-label="Select resistor"]');
-    picker.value = "1";
-    picker.dispatchEvent(new win.Event("change", { bubbles: true }));
-    check(selectedCard(1) && picker.getBoundingClientRect().height >= 44 && picker.options.length === 7 && referencesClearCards()
-      && doc.documentElement.scrollWidth <= 320, "an oversized network still exposes every resistor in the phone’s shared card");
+    refButton(1).click();
+    check(selectedCard(1) && picker.children.length === 7 && referencesClearCards() && doc.documentElement.scrollWidth <= 320
+      && refButton(1).getBoundingClientRect().top < refButton(7).getBoundingClientRect().top
+      && [...picker.children].every(button => button.getBoundingClientRect().bottom < query("[data-resistor-info]").getBoundingClientRect().top),
+      "the full list wraps above the shared card and remains usable in a dense phone circuit");
   } catch (error) { failures.push(error.stack || String(error)); }
   finally {
     frame.remove();

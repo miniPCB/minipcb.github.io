@@ -416,12 +416,16 @@
   const addSeries = constructionMenu.querySelector('[data-connect="series"]');
   const addParallel = constructionMenu.querySelector('[data-connect="parallel"]');
   const removeComponent = constructionMenu.querySelector("[data-component-action]");
-  const resistorPickerHost = svg(editors, "foreignObject", {}), resistorPicker = document.createElement("select");
-  resistorPicker.className = "schematic-tolerance";
+  const resistorPickerHost = svg(editors, "foreignObject", { height: 1, hidden: "" });
+  const resistorPicker = document.createElement("div");
+  resistorPicker.className = "resistor-references";
+  resistorPicker.setAttribute("role", "group");
   resistorPicker.setAttribute("aria-label", "Select resistor");
-  resistorPicker.setAttribute("aria-controls", "selectedResistorInfo");
   resistorPickerHost.append(resistorPicker);
-  resistorPicker.addEventListener("change", () => selectResistor(Number(resistorPicker.value)));
+  resistorPicker.addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (button) selectResistor(Number(button.value));
+  });
   let selectedResistor = 1, selectedLed, constructionTarget, customToleranceWrite;
 
   function trackNumber(input, write, round = value => value) {
@@ -454,6 +458,32 @@
     closeResistorChoices();
     selectedResistor = id;
     drawCircuit();
+  }
+
+  function syncResistorPicker(parts, width, stresses) {
+    const show = parts.length > 1;
+    resistorPickerHost.toggleAttribute("hidden", !show);
+    if (!show) return 0;
+    resistorPickerHost.setAttribute("width", width);
+    const buttons = resistorPicker.children;
+    if (buttons.length !== parts.length || parts.some((part, index) => buttons[index].value !== String(part.id))) {
+      resistorPicker.replaceChildren(...parts.map(part => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.value = part.id;
+        button.textContent = `R${part.id}`;
+        button.setAttribute("aria-controls", "selectedResistorInfo");
+        return button;
+      }));
+    }
+    for (const button of buttons) {
+      const id = Number(button.value), failed = stresses.get(id).failed;
+      button.setAttribute("aria-pressed", String(id === selectedResistor));
+      button.toggleAttribute("data-overstress", failed);
+      if (failed) button.setAttribute("aria-label", `${button.textContent}, exceeds a design stress limit`);
+      else button.removeAttribute("aria-label");
+    }
+    return resistorPicker.offsetHeight;
   }
 
   function closeResistorChoices(restoreFocus = false) {
@@ -1204,7 +1234,7 @@
     memory?.schedule();
   }
 
-  const colors = { net: "#54d2ff", known: "#6ee7ac", calculated: "#ff8e8e", missing: "#ffcf73", muted: "#a8bece" };
+  const colors = { net: "#54d2ff", known: "#6ee7ac", calculated: "#ff8e8e", missing: "#ffcf73", muted: "#a8bece", overstress: "#a32d3c" };
   const lead = 20, referenceSize = 16;
   const quantities = [
     ["voltage", "Supply voltage", "V", "#75d5ff", "#12354b"],
@@ -1492,7 +1522,7 @@
     });
   }
 
-  function drawComponentSymbol(group, { diode, fill }, x, top, rowHeight, narrow, topColor) {
+  function drawComponentSymbol(group, { diode, fill, overstress }, x, top, rowHeight, narrow, topColor) {
     const y = top + rowHeight / 2, half = diode ? 10 : narrow ? 19 : 26;
     line(group, x, top, x, y - half - lead, topColor);
     line(group, x, y - half - lead, x, y - half, fill);
@@ -1503,7 +1533,8 @@
         fill: "none", stroke: fill, "stroke-width": 1.7, "data-emission-arrows": "" });
     } else {
       const bodyWidth = narrow ? 14 : 20;
-      svg(group, "rect", { x: x - bodyWidth / 2, y: y - half, width: bodyWidth, height: 2 * half, rx: 2, fill: "#13202c", stroke: fill });
+      svg(group, "rect", { x: x - bodyWidth / 2, y: y - half, width: bodyWidth, height: 2 * half, rx: 2,
+        fill: overstress ? colors.overstress : "#13202c", stroke: fill });
     }
     line(group, x, y + half, x, y + half + lead, fill);
     line(group, x, y + half + lead, x, top + rowHeight);
@@ -1540,22 +1571,23 @@
       { "data-symbol-reference": "", "dominant-baseline": "central", ...attrs });
   }
 
-  function drawResistorSymbol(host, part, x, top, height, narrow, tint, referenceWidth) {
+  function drawResistorSymbol(host, part, x, top, height, narrow, tint, referenceWidth, overstress) {
     const caption = `R${part.id}`, key = `${caption}-symbol`, selected = part.id === selectedResistor;
     const center = top + height / 2, value = resistorValue(part), fill = valueColor(value, "resistance");
     const group = svg(host, "g", { "data-resistor": part.id });
-    drawComponentSymbol(group, { fill }, x, top, height, narrow, tint);
+    drawComponentSymbol(group, { fill, overstress }, x, top, height, narrow, tint);
     if (selected) {
       const halfHeight = narrow ? 23 : 30;
       svg(group, "rect", { x: x - 14, y: center - halfHeight, width: 28, height: 2 * halfHeight, rx: 5,
         fill: "none", stroke: colors.net, "stroke-width": 2, "data-selected-resistor": part.id, "data-editor-only": "" });
     }
+    const description = `${caption}, ${format(value, "Ω")}${overstress ? ", exceeds a design stress limit" : ""}`;
     const control = svg(group, "rect", { x: x - 22, y: center - 30, width: 44, height: 60, rx: 6,
       fill: "transparent", class: "symbol-hit", tabindex: 0, role: "button", "data-editor-only": "",
       "data-construction-control": key, "aria-controls": "selectedResistorInfo",
-      "aria-pressed": String(selected), "aria-label": `${caption}, ${format(value, "Ω")}` });
+      "aria-pressed": String(selected), "aria-label": description });
     fit(drawSymbolReference(group, x, center, caption, fill, { cursor: "pointer" }), referenceWidth);
-    svg(group, "title", {}, `${caption} ${format(value, "Ω")}`);
+    svg(group, "title", {}, description);
     const select = () => {
       selectResistor(part.id);
       constructionControl(key).focus({ preventScroll: true });
@@ -1575,7 +1607,7 @@
     });
   }
 
-  function drawComponentCard(host, component, { left, cardWidth, cardTop, narrow, picker }) {
+  function drawComponentCard(host, component, { left, cardWidth, cardTop, narrow }) {
     const { id, caption, voltage, power, fill, diode, resistance, tolerance, footprint, stress, device, failure } = component;
     const group = diode ? host : svg(host, "g", { id: "selectedResistorInfo", "data-resistor-info": id });
     const cardHeight = narrow ? diode ? 172 : 198 : 156;
@@ -1594,13 +1626,11 @@
       svg(trigger, "rect", { x: left + 2, y: cardTop, width: cardWidth - 4, height: narrow ? 44 : 34,
         rx: 6, fill: "transparent", "data-editor-only": "" });
     }
-    fit(text(diode ? group : trigger, left + 12, cardTop + 24, caption, 18, fill, picker
-      ? { "data-component-reference": "", "data-editor-readout": "", "aria-hidden": "true" }
-      : { "data-component-reference": "" }), referenceWidth);
+    fit(text(diode ? group : trigger, left + 12, cardTop + 24, caption, 18, fill,
+      { "data-component-reference": "" }), referenceWidth);
     if (failure) drawPartFailure(group, caption, failure, left + cardWidth - (diode ? 12 : 46), cardTop);
 
     if (!diode) {
-      if (picker) positionEditor(resistorPickerHost, left + 8, cardTop + (narrow ? 0 : 3), Math.min(referenceWidth + 4, 106), narrow ? 44 : 28);
       if (narrow) svg(trigger, "rect", { x: left + cardWidth - 44, y: cardTop, width: 44, height: 44,
         rx: 8, fill: "#20394a", "data-editor-only": "" });
       text(trigger, left + cardWidth - 22, cardTop + 25, "⋯", 21, narrow ? colors.net : colors.muted,
@@ -1680,13 +1710,11 @@
     for (const [id, field] of resistorFields) {
       field.toleranceHost.style.display = field.footprintHost.style.display = id === selectedResistor ? "" : "none";
     }
-    resistorPickerHost.style.display = equivalentOnly ? "" : "none";
-    if (equivalentOnly) {
-      resistorPicker.replaceChildren(...parts.map(part => new Option(`R${part.id}`, part.id)));
-      resistorPicker.value = selectedResistor;
-    }
-    const resistance = resistorValue(selected), { voltage, power } = result.readings?.get(selectedResistor) ?? {};
-    const stress = resistorStress(selected, resistance, voltage, power);
+    const stresses = new Map(parts.map(part => {
+      const { voltage, power } = result.readings?.get(part.id) ?? {};
+      return [part.id, resistorStress(part, resistorValue(part), voltage, power)];
+    }));
+    const resistance = resistorValue(selected), stress = stresses.get(selectedResistor);
     const resistorCard = { id: selectedResistor, caption: `R${selectedResistor}`, resistance, tolerance: selected.tolerance,
       footprint: resistorFootprint(selected), stress, failure: stress.failed ? "Nominal resistor stress exceeds the design limit" : "",
       fill: valueColor(resistance, "resistance") };
@@ -1695,11 +1723,15 @@
       return { id: led.id, caption: `D${led.id}`, device: led.part?.label ?? presets[led.device].label, voltage,
         power: voltage * result.current, fill: valid(led) ? colors.known : colors.missing, diode: true, failure: ledFailure(led) };
     });
-    const resistorBottom = top + (equivalentOnly ? resistorRow : layout.height);
-    const ledTop = narrow ? resistorBottom : Math.max(resistorBottom, top + ledCardStep);
-    const bottom = ledTop + state.leds.length * ledRow;
+    schematic.toggleAttribute("data-compact", narrow);
     const cardWidth = width - cardLeft - 16;
-    const resistorCardTop = narrow ? bottom + 50 : top + 7;
+    const pickerHeight = syncResistorPicker(parts, cardWidth, stresses), pickerSpace = pickerHeight ? pickerHeight + 4 : 0;
+    const resistorBottom = top + (equivalentOnly ? resistorRow : layout.height);
+    const ledTop = narrow ? resistorBottom : Math.max(resistorBottom, top + pickerSpace + ledCardStep);
+    const bottom = ledTop + state.leds.length * ledRow;
+    const pickerTop = narrow ? bottom + 50 : top + 7;
+    const resistorCardTop = pickerTop + pickerSpace;
+    if (pickerHeight) positionEditor(resistorPickerHost, cardLeft, pickerTop, cardWidth, pickerHeight);
     const firstLedCardTop = narrow ? resistorCardTop + 212 : ledTop + 7;
     const cardsBottom = firstLedCardTop + state.leds.length * ledCardStep;
     const tilesTop = Math.max(bottom + 40, cardsBottom + 16);
@@ -1713,7 +1745,6 @@
     schematic.setAttribute("viewBox", `0 0 ${width} ${height}`);
     schematic.setAttribute("width", width);
     schematic.setAttribute("height", height);
-    schematic.toggleAttribute("data-compact", narrow);
     schematic.setAttribute("aria-label", `${title}. Supply ${format(visibleValue("voltage"), "V")}. ${result.targetDrops ? "Target current" : "Current"} ${format(visibleValue("current"), "A")}.`);
     svg(artwork, "rect", { x: 1, y: 1, width: width - 2, height: height - 2, rx: 12, fill: "#101823", stroke: "#39586f" });
     svg(artwork, "image", { x: 16, y: 13, width: 112, height: 36, href: logo || "../logo.png", "data-circuit-logo": "" });
@@ -1735,9 +1766,11 @@
     drawCurrent(circuit, indicatorX, center, indicatorRadius, narrow);
     drawDriveFields(artwork, width, xLeft, center, narrow, driveTop);
     if (equivalentOnly) {
-      const caption = svg(circuit, "g", { role: "img", "aria-label": resistorNetworkText(network) });
-      drawComponentSymbol(caption, { fill: valueColor(result.resistance, "resistance") }, xRight, top, resistorRow, narrow, topColor);
-      svg(caption, "title", {}, resistorNetworkText(network));
+      const overstress = [...stresses.values()].some(stress => stress.failed);
+      const description = resistorNetworkText(network) + (overstress ? ", contains an overstressed resistor" : "");
+      const caption = svg(circuit, "g", { role: "img", "aria-label": description });
+      drawComponentSymbol(caption, { fill: valueColor(result.resistance, "resistance"), overstress }, xRight, top, resistorRow, narrow, topColor);
+      svg(caption, "title", {}, description);
       const reference = drawSymbolReference(caption, xRight, top + resistorRow / 2, "R", colors.muted);
       svg(reference, "tspan", { "baseline-shift": "sub", "font-size": 12 }, "eq");
     } else {
@@ -1745,11 +1778,11 @@
         columnWidth,
         wire: (x1, y1, x2, y2, tint) => { if (x1 !== x2 || y1 !== y2) line(circuit, x1, y1, x2, y2, tint); },
         junction: (x, y, fill) => svg(circuit, "circle", { cx: x, cy: y, r: narrow ? 3.5 : 4, fill, "data-resistor-junction": "" }),
-        part: (part, x, top, height, tint) => drawResistorSymbol(circuit, part, x, top, height, narrow, tint, referenceWidth)
+        part: (part, x, top, height, tint) => drawResistorSymbol(circuit, part, x, top, height, narrow, tint, referenceWidth, stresses.get(part.id).failed)
       }, topColor);
     }
     if (ledTop > resistorBottom) line(circuit, xRight, resistorBottom, xRight, ledTop);
-    drawComponentCard(circuit, resistorCard, { left: cardLeft, cardWidth, cardTop: resistorCardTop, narrow, picker: equivalentOnly });
+    drawComponentCard(circuit, resistorCard, { left: cardLeft, cardWidth, cardTop: resistorCardTop, narrow });
     ledCards.forEach((component, index) => {
       const top = ledTop + index * ledRow;
       const group = svg(circuit, "g", { "data-led": component.id });
