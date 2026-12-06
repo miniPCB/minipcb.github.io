@@ -12,7 +12,12 @@
   const check = (condition, label) => { checks.push(label); if (!condition) throw new Error(label); };
   const frame = document.createElement("iframe");
   try {
-    localStorage.removeItem(key);
+    const legacy = { version: 1, title: "Legacy interface", device: "pc817", drive: 3.3, pullup: 5,
+      ctr: "estimatePct", baseConnected: false, powerLimit: 100, voltageLimit: 100,
+      resistors: [430, 4700, 47000].map(value => ({ value, tolerance: 1, footprint: "0805" })) };
+    localStorage.setItem(key, JSON.stringify({ version: 2, auto: false, entries: [
+      { id: "legacy", title: legacy.title, summary: "Saved before supply tolerances", savedAt: new Date().toISOString(), state: legacy }
+    ] }));
     frame.title = "Optocoupler calculator under test";
     frame.src = "../optocoupler.html";
     const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
@@ -21,8 +26,8 @@
     const win = frame.contentWindow, doc = win.document;
     await win.optocouplerReady;
     const get = id => doc.getElementById(id), q = selector => doc.querySelector(selector);
-    const change = (id, value) => {
-      const input = get(id);
+    const change = (control, value) => {
+      const input = typeof control === "string" ? get(control) : control;
       if (input.type === "checkbox") input.checked = value;
       else input.value = value;
       input.dispatchEvent(new win.Event("change", { bubbles: true }));
@@ -33,14 +38,18 @@
       return Number(amount) * ({ m: 1e-3, "µ": 1e-6, n: 1e-9, k: 1e3 }[unit?.[0]] ?? 1);
     };
     const reading = name => number(q(`[data-operating-value="${name}"]`).textContent);
+    const bound = (name, side) => number(q(`[data-operating-${side}="${name}"]`).textContent.slice(4));
+    const min = name => bound(name, "min"), max = name => bound(name, "max");
     const rows = () => [...get("partsListRows").rows].map(row => row.cells[0].textContent);
     const on = () => reading("on");
+    const symbolWiring = () => [...doc.querySelectorAll("[data-optocoupler] line")]
+      .filter(line => !line.closest("[data-led-emission]") && !line.hasAttribute("stroke-dasharray"));
     const cardBox = id => get(id).closest("foreignObject").getBoundingClientRect();
     const partBox = id => q(`[data-resistor-symbol="${id}"]`).getBoundingClientRect();
     const port = id => q(`[data-net-arrow="${id}"] line`);
     const palette = [
-      ["on", "#75d5ff", "#12354b"], ["forward", "#81e6b8", "#143d35"],
-      ["collector", "#ffd083", "#44331c"], ["off", "#d0acff", "#2c2348"]
+      ["drive", "#75d5ff", "#12354b"], ["forward", "#ffd083", "#44331c"],
+      ["collector", "#81e6b8", "#143d35"], ["output", "#d0acff", "#2c2348"]
     ];
     const sharedPalette = root => {
       const tiles = [...root.querySelectorAll("[data-operating-point]")];
@@ -52,15 +61,18 @@
     };
 
     check(!get("ltspiceDownload").disabled && get("optocouplerPart").options.length === 2, "both datasheet models load");
-    check(q('[data-optocoupler="pc817"]') && !q("[data-base-pin]")
-      && q('[data-terminal="cathode"]').textContent === "K2" && q('[data-terminal="collector"]').textContent === "C4",
-      "the PC817 has the four-terminal pinout");
-    check(q('[data-net-label="VDRV"]').textContent === "VDRV" && q('[data-net-label="VPULL"]').textContent === "VPULL"
+    check(get("ctrAssumption").labels[0].textContent.startsWith("Current transfer ratio")
+      && get("characteristicsTable").textContent.includes("Datasheet current transfer ratio range"),
+      "the device editor and report spell out current transfer ratio");
+    check(q('[data-optocoupler="pc817"]') && !q("[data-base-pin], [data-terminal]")
+      && !/\b(?:A1|K2|C4|E3)\b/.test(q('[data-optocoupler="pc817"]').textContent),
+      "the PC817 overview shows the device and its internal-base topology without terminal labels");
+    check(q('[data-net-label="VDRIVER"]').textContent === "VDRIVER" && q('[data-net-label="VPULLUP"]').textContent === "VPULLUP"
       && [...doc.querySelectorAll("#schematic circle")].every(circle => Number(circle.getAttribute("r")) <= 4),
       "the schematic represents the two supply connections with net labels");
     check(["drive", "pullup", "resistance-1", "resistance-2"].every(id => {
       const input = get(id), host = input.closest("foreignObject");
-      return host && host.closest("#schematic") && input.getBoundingClientRect().height >= 36;
+      return host && host.closest("#schematic") && input.getBoundingClientRect().height >= 33.85;
     }), "both supplies and resistors have active information cards inside the schematic");
     const resistorCard = get("resistance-1").closest(".resistor-card");
     const desktopControl = get("resistance-1"), desktopMeta = resistorCard.querySelector(".resistor-meta");
@@ -77,10 +89,10 @@
     const emissions = [...doc.querySelectorAll("[data-led-emission] line")].map(line => ({
       dx: line.x2.baseVal.value - line.x1.baseVal.value, dy: line.y2.baseVal.value - line.y1.baseVal.value
     }));
-    check(emissions.length === 2 && emissions.every(({ dx, dy }) => dx > 0 && dy === -dx && Math.hypot(dx, dy) < 22)
+    check(emissions.length === 2 && emissions.every(({ dx, dy }) => dx > 0 && dy === dx && Math.hypot(dx, dy) < 22)
       && q("[data-led-emission]").getAttribute("fill") === "none" && doc.querySelectorAll("[data-led-emission] path").length === 2,
-      "the diode emits a short pair of parallel diagonal arrows");
-    const driver = port("VDRV"), pullup = port("VPULL");
+      "the diode emits two short downward arrows with open heads");
+    const driver = port("VDRIVER"), pullup = port("VPULLUP");
     const driverBounds = driver.getBoundingClientRect(), pullupBounds = pullup.getBoundingClientRect();
     const driverCard = cardBox("drive"), pullupCard = cardBox("pullup");
     check(driver.y1.baseVal.value === driver.y2.baseVal.value && driver.x1.baseVal.value < driver.x2.baseVal.value
@@ -92,16 +104,55 @@
     check(r1.width > r1.height && r1Card.bottom < r1.top && Math.abs(r1.left + r1.right - r1Card.left - r1Card.right) < 2
       && r2.height > r2.width && r2Card.left > r2.right && r2Card.top < r2.top && r2Card.bottom > r2.bottom,
       "the series card is centered over its horizontal symbol and the pull-up card aligns beside its vertical symbol");
-    check(sharedPalette(doc), "the operating-point tiles match the shared blue, green, amber, and violet palette");
+    check(sharedPalette(doc) && q('[data-operating-point="output"] [data-operating-value="on"]')
+      && q('[data-operating-point="output"] [data-operating-value="off"]'), "the tiles pair the requested quantities and colors");
     check(reading("forward") > 0.0048 && reading("forward") < 0.0053
       && on() > 0.03 && on() < 0.22 && reading("off") > 4.999,
       "the default LED and nonlinear saturated transistor give the expected DC levels");
     check(Math.abs((5 - on()) / 4700 - reading("collector")) < 1e-7, "the pull-up and collector currents agree");
+    check(["drive", "pullup"].every(id => {
+      const supply = cardBox(id), input = box(get(id)), tolerance = box(get(`${id}Tolerance`));
+      return near(supply.width, 232) && near(supply.height, 124) && near(input.top - supply.top, 40) && near(tolerance.top - supply.top, 82)
+        && near(input.height, 34) && near(tolerance.height, 34) && win.getComputedStyle(get(id)).fontSize === "24px";
+    }), "each supply has the reference voltage and tolerance controls on the schematic");
+    check(["drive", "forward", "collector", "on", "off"].every(name => min(name) <= reading(name) && reading(name) <= max(name))
+      && min("forward") < max("forward"), "each range contains the nominal point and LED Vf varies at fixed drive");
+    const originalLedMin = min("forward"), originalLedMax = max("forward");
+    change("driveTolerance", "10");
+    const cornerSupply = (current, anchor, resistor) => {
+      const slope = 1.8 * 8.617333262e-5 * 298.15;
+      const saturation = .02 / Math.expm1((anchor - .02 * 5) / slope);
+      return slope * Math.log1p(current / saturation) + current * (resistor + 5);
+    };
+    check(Math.abs(min("drive") - 2.97) < .001 && Math.abs(max("drive") - 3.63) < .001
+      && min("forward") < originalLedMin && max("forward") > originalLedMax
+      && Math.abs(cornerSupply(min("forward"), 1.4, 434.3) - 2.97) < .0001
+      && Math.abs(cornerSupply(max("forward"), 1.0, 425.7) - 3.63) < .0001,
+      "VDRIVER tolerance, R1 tolerance, and both exponential Vf anchors determine the LED current limits");
+    const ledBounds = [min("forward"), max("forward")], collectorBounds = [min("collector"), max("collector")];
+    change("pullupTolerance", "custom");
+    get("customToleranceInput").value = "7.5";
+    get("customToleranceForm").requestSubmit(); await wait(20);
+    check(get("pullupTolerance").value === "7.5" && !get("customTolerance").open && doc.activeElement === get("pullupTolerance")
+      && Math.abs(min("off") - 4.625) < .001 && Math.abs(max("off") - 5.375) < .001
+      && min("collector") < collectorBounds[0] && max("collector") > collectorBounds[1]
+      && min("forward") === ledBounds[0] && max("forward") === ledBounds[1],
+      "custom VPULLUP tolerance widens dark voltage and collector current without changing the isolated LED range");
+    q("#calculatorMemory summary").click();
+    q('[data-memory-restore="legacy"]').click(); await wait(50);
+    check(get("driveTolerance").value === "0" && get("pullupTolerance").value === "0"
+      && min("drive") === 3.3 && get("schematicTitle").textContent === "Legacy interface", "older saves restore with zero supply tolerance");
+    get("memoryClose").click();
     const before = on();
     change("ctrAssumption", "minPct");
     check(on() > before && on() < 0.35, "a lower CTR moves the operating point without an ideal switch discontinuity");
     change("resistance-2", "330 Ω");
     check(on() > 1 && reading("collector") < 0.004, "a stronger pull-up can keep the transistor out of saturation");
+    const pullupResistorTolerance = get("resistance-2").closest(".resistor-card").querySelector(".resistor-meta select");
+    const collectorHigh = max("collector");
+    change(pullupResistorTolerance, "5");
+    check(max("collector") > collectorHigh, "R2 tolerance changes the collector-current range");
+    change(pullupResistorTolerance, "1");
     change("pullup", "3300 mV");
     check(on() < 3.3 && reading("off") <= 3.3 && reading("off") > 3.299, "the pull-up voltage updates independently of the input");
     change("drive", "0 V");
@@ -117,8 +168,18 @@
       "the PC817 meets the nominal forward and saturation diode anchors");
 
     q('[data-exposed="true"]').click();
-    check(q('[data-optocoupler="ols449"]') && q('[data-base-pin="4"]') && q('[data-terminal="cathode"]').textContent === "K6",
-      "the exposed-base option loads the OLS449 and shows its actual base pin");
+    check(q('[data-optocoupler="ols449"]') && q('[data-base-pin="4"]')
+      && !/\b(?:A1|K6|C3|E5|B4)\b/.test(get("schematic").textContent),
+      "the exposed-base option loads the OLS449 and draws its base connection without pin labels");
+    const enclosure = q('[data-optocoupler="ols449"] rect');
+    const symbolTop = enclosure.y.baseVal.value, symbolBottom = symbolTop + enclosure.height.baseVal.value;
+    const greenLeads = symbolWiring();
+    const externalBaseLead = q('[data-base-pin="4"] line');
+    check(greenLeads.every(line => line.getAttribute("stroke") === "#6ee7ac")
+      && greenLeads.filter(line => line.y1.baseVal.value === symbolTop - 10).length === 2
+      && greenLeads.filter(line => line.y2.baseVal.value === symbolBottom + 10).length === 3
+      && externalBaseLead.y1.baseVal.value === symbolBottom + 10 && externalBaseLead.getAttribute("stroke") === "#54d2ff",
+      "symbol-colored leads extend one grid step before changing to net color");
     check(rows().join() === "R1,R2,U1" && get("resistance-3").getBoundingClientRect().height === 0, "the open base requires no BOM resistor");
     change("drive", "1.6897 V"); change("pullup", "23.7 V");
     check(Math.abs(reading("forward") - 0.001) < 1e-7 && Math.abs(reading("collector") - 0.005) < 0.00002 && on() < 0.3,
@@ -128,6 +189,12 @@
     change("baseShunt", true);
     change("resistance-3", "1 kΩ");
     check(on() > openBase + 1 && rows().join() === "R1,R2,R3,U1", "a base-emitter shunt reduces optical drive and appears in the BOM");
+    change("resistance-3", "10 kΩ");
+    const baseTolerance = get("resistance-3").closest(".resistor-card").querySelector(".resistor-meta select");
+    const drivenHigh = max("on");
+    change(baseTolerance, "5");
+    check(max("on") > drivenHigh, "R3 tolerance reaches the driven output range");
+    change(baseTolerance, "1");
     change("resistance-3", "47 kΩ");
     check(on() < 0.3, "a light base load allows the phototransistor to pull down again");
     check(get("characteristicsTable").textContent.includes("1500% to 4000%") && get("deviceSource").querySelector("a").href.startsWith("https://www.skyworksinc.com/"),
@@ -144,29 +211,42 @@
       "resistor values show six distinct catalog suggestions");
     get("resistorSuggestions").firstElementChild.click();
     check(get("partsListRows").rows[0].cells[1].textContent.startsWith("TNPW"), "selecting a suggestion applies a catalog part and updates the BOM");
-    desktopStress.click();
-    check(get("resistorRatings").open && get("resistorRatingsTitle").textContent.startsWith("R1"),
-      "the stress row opens the selected resistor's ratings");
-    get("resistorPowerLimit").value = "1";
+    desktopStress.querySelector('[data-stress-metric="v"]').click();
+    const ratings = get("resistorRatingLimits"), reference = get("resistorRatingReference");
+    check(get("resistorRatings").open && get("resistorRatingsTitle").textContent.startsWith("R1")
+      && doc.activeElement.id === "resistorVoltageLimit" && get("resistorRatingsPart").textContent.startsWith("TNPW")
+      && !reference.open && q('#resistorReferenceRows [aria-current="true"]').cells[0].textContent === "0805"
+      && get("resistorRatingSource").href.startsWith("https://www.vishay.com/"),
+      "Vstress opens the matching ratings dialog with the actual part, reference table, and datasheet");
+    change("resistorPowerLimit", "1");
+    check(Math.abs(number(ratings.rows[0].cells[2].textContent) / number(ratings.rows[0].cells[1].textContent) - .01) < 1e-7
+      && resistorCard.querySelector(".resistor-failure").hidden, "the derating table previews changes before applying them");
     get("resistorRatingsForm").requestSubmit();
+    await wait(20);
     check(doc.activeElement === desktopStress && !get("resistorRatings").open && !resistorCard.querySelector(".resistor-failure").hidden
       && win.getComputedStyle(desktopStress.querySelector(".stress-value")).color === "rgb(255, 142, 142)",
       "an over-limit rating marks the card and returns focus to the stress row");
     desktopStress.click();
     get("resistorPowerLimit").value = "100";
     get("resistorRatingsForm").requestSubmit();
+    await wait(20);
+    change("driveTolerance", "2"); change("pullupTolerance", "5");
     press(get("schematicTitle"));
     get("titleInput").value = "Isolated interface";
     get("titleEditor").requestSubmit();
     get("memorySave").click();
     const saved = JSON.parse(localStorage.getItem(key)).entries.find(entry => entry.state.title === "Isolated interface");
-    check(saved?.state.device === "ols449" && saved.state.baseConnected, "Memory captures the title, model and exposed-base connection");
+    check(saved?.state.device === "ols449" && saved.state.baseConnected && saved.state.driveTolerance === 2 && saved.state.pullupTolerance === 5,
+      "Memory captures the title, model, exposed-base connection, and both supply tolerances");
     q('[data-exposed="false"]').click();
     check(!q("[data-base-pin]") && rows().join() === "R1,R2,U1", "switching to an internal base removes its shunt from the circuit");
+    change("driveTolerance", "0"); change("pullupTolerance", "0");
     if (!get("calculatorMemory").open) q("#calculatorMemory summary").click();
     q(`[data-memory-restore="${saved.id}"]`).click();
     await wait(50);
-    check(q('[data-base-pin="4"]') && get("schematicTitle").textContent === "Isolated interface", "recall restores the circuit and recalculates");
+    check(q('[data-base-pin="4"]') && get("schematicTitle").textContent === "Isolated interface"
+      && get("driveTolerance").value === "2" && get("pullupTolerance").value === "5" && max("off") === 5.25,
+      "recall restores the circuit and recomputes both supply ranges");
     get("memoryClose").click();
 
     const files = new Map();
@@ -182,10 +262,12 @@
     const cir = await payload[1].text();
     check(payload[0] === "isolated_interface.cir" && cir.includes("QPHOTO C_INTERNAL BASE 0 PHOTO_NPN")
       && cir.includes("R3 BASE 0 47000") && cir.includes("BPHOTO") && cir.includes("RREF IN_GND 0 1e6")
-      && cir.includes(".param RIN=") && cir.includes("R1 VDRV SENSE {RIN}"),
+      && cir.includes(".param RIN=") && cir.includes("R1 VDRIVER SENSE {RIN}") && cir.includes("VPULLUP VPULLUP 0 DC 5"),
       "the netlist carries the diode, transistor, optical source, input resistance, and actual shunt");
     get("markdownDownload").click();
-    check((await payload[1].text()).includes("## Parts list") && (await payload[1].text()).includes("## Circuit characteristics"), "Markdown reports the actual circuit and components");
+    const markdown = await payload[1].text();
+    check(markdown.includes("## Parts list") && markdown.includes("Collector current range") && markdown.includes("Dark output range"),
+      "Markdown reports the actual circuit, components, and operating ranges");
     payload = null;
     get("downloadCircuit").click();
     for (let attempt = 0; !payload && attempt < 20; attempt++) await wait(25);
@@ -194,12 +276,14 @@
       && !svg.querySelector("foreignObject, [tabindex]") && svg.documentElement.textContent.includes("Isolated interface")
       && svg.querySelectorAll("[data-net-label]").length === 2, "the standalone SVG embeds branding, net labels, and circuit readouts");
     check(svg.querySelectorAll("[data-net-arrow]").length === 2 && svg.querySelectorAll("[data-resistor-symbol]").length === 3
-      && svg.documentElement.textContent.includes("Pstress") && sharedPalette(svg),
-      "the exported schematic keeps the net arrows, resistor cards, and shared readout colors");
+      && svg.documentElement.textContent.includes("Pstress") && sharedPalette(svg)
+      && svg.querySelector('[data-supply-card="VDRIVER"]').textContent.includes("±2%")
+      && svg.querySelector('[data-operating-max="off"]').textContent === "Max 5.25 V",
+      "the exported schematic keeps both supply tolerances, net arrows, and output bounds");
     frame.style.width = "320px";
     await wait(200);
     check(get("schematic").hasAttribute("data-compact") && doc.documentElement.scrollWidth <= 320
-      && ["drive", "pullup", "resistance-1", "resistance-2", "resistance-3", "optocouplerPart"].every(id => {
+      && ["drive", "pullup", "driveTolerance", "pullupTolerance", "resistance-1", "resistance-2", "resistance-3", "optocouplerPart", "ctrAssumption"].every(id => {
         const input = get(id), box = input.getBoundingClientRect(), host = input.closest("foreignObject").getBoundingClientRect();
         return box.width >= 40 && box.height >= 44 && box.right <= 320 && box.bottom <= host.bottom;
       }) && [...doc.querySelectorAll(".resistor-card select, .part-stress")].every(control =>
@@ -210,7 +294,7 @@
       && near(box(desktopMeta.children[1]).top - box(desktopMeta.children[0]).bottom, 5)
       && near(box(desktopStress).top - box(desktopMeta).bottom, 8),
       "the compact card reflows the controls while keeping the reference spacing and font size");
-    const compactSeries = partBox("R1"), compactSeriesCard = cardBox("resistance-1"), compactDriver = port("VDRV");
+    const compactSeries = partBox("R1"), compactSeriesCard = cardBox("resistance-1"), compactDriver = port("VDRIVER");
     check(compactSeriesCard.bottom < compactSeries.top && compactSeriesCard.left < compactSeries.left
       && compactSeriesCard.right > compactSeries.right && compactDriver.y1.baseVal.value === compactDriver.y2.baseVal.value
       && compactDriver.x1.baseVal.value > compactDriver.x2.baseVal.value

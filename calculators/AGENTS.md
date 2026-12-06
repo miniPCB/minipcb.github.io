@@ -48,10 +48,15 @@ not add a permission or confirmation step to an authorized task.
   and exports; the separate voltage information box does not replace that label.
 - Component symbols retain their role colors: green for known, red for calculated,
   yellow for missing data. Do not extend symbol color along arbitrary wire runs.
+  For an optocoupler, use the symbol color for its internal electrical strokes
+  and the first grid step (10 px) of each terminal lead outside the outline.
+  Change to the net's blue or calculated red at the end of that lead. Keep
+  external branches, junction dots, and ports beyond the symbol-colored leads.
 - Draw LED emission as two short, parallel arrows beside the diode, angled
-  about 45° away from it with open arrowheads, as in LED Current. In
-  optocouplers, aim toward the detector and leave a clear gap between the
-  arrowheads and the detector symbol.
+  downward about 45° away from it with open arrowheads, as in LED Current.
+  In optocouplers, aim toward the detector and leave a clear gap between the
+  arrowheads and the detector symbol. Keep terminal numbering in the device
+  data for circuit modeling. Use the device reference on the overview.
 - Use European (IEC rectangular) resistor symbols for miniPCB calculator drawings,
   including divider parts and the load. Keep an open load visible as a faint,
   unfilled resistor with its Open label; it remains electrically absent.
@@ -111,6 +116,19 @@ not add a permission or confirmation step to an authorized task.
   mobile control a 44 px touch target, including entry to the ratings dialog.
   Keep card edges clear of wiring and labels. Carry the same hierarchy,
   insets, alignment, and colors into the exported schematic.
+- Use LED Current's voltage editor convention for each independently editable
+  supply. Put the net name above the value and unit, then add a full-width
+  tolerance dropdown with the same presets and Custom option. Use a 232 ×
+  124 px desktop card where space permits, 34 px controls at y offsets 40 and
+  82, and respectively 24 px value text and 20 px tolerance text. Use 44 px
+  controls on phones. Save each tolerance with its source in Memory and
+  include it in exported schematic readouts.
+- Use LED Current's ratings dialog for Pstress and Vstress. Show the selected
+  part or footprint reference, the two shared percentage selectors, and a live
+  Part rating and Design limit table for power and working voltage. Include a
+  collapsed Ratings by footprint table with the current footprint highlighted
+  and the manufacturer datasheet link. Apply limits only on Apply. Focus the
+  relevant limit when opening and return focus to the stress readout on close.
 - Put the green Known and red Calculated keys in that order inside the circuit
   frame so circuit-image exports retain them. Keep the four nominal operating-point
   blocks inside the frame, beneath the circuit and above the keys, without a
@@ -122,7 +140,13 @@ not add a permission or confirmation step to an authorized task.
   the calculator's own quantities, typically voltage, current, resistance,
   and power. The blue RTOP : RBOT tile uses the nominal equivalent arm
   resistances, excludes the load, and normalizes RBOT to 1. Keep its information
-  color distinct from the red Calculated role.
+  color distinct from the red Calculated role. For Optocoupler, use blue for
+  VDRIVER, amber for LED current, green for collector current, and violet for
+  VOUT. Show minimum and maximum values for each, including separate Driven
+  and Dark ranges in the VOUT tile. Carry both supply tolerances, the active
+  resistor tolerances, and the relevant device variation through the DC
+  calculation. Identify estimated device bounds and model temperature. Spell
+  out current transfer ratio in controls and circuit reports.
 - Offer Find Design Solutions only in Find real resistor combinations.
   Find VMID, including multi-part networks, and calculated inverse quantities
   update directly from their known inputs without an unrelated search action.
