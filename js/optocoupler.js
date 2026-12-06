@@ -329,8 +329,16 @@
     footprint.setAttribute("aria-label", `${id} footprint`);
     options(tolerance, toleranceChoices, toleranceChoices.map(value => `±${value}%`));
     options(footprint, ["0805"]);
-    tolerance.addEventListener("change", () => { updateResistor(index, { tolerance: Number(tolerance.value) }); refresh(); });
-    footprint.addEventListener("change", () => { updateResistor(index, { footprint: footprint.value }); refresh(); });
+    tolerance.addEventListener("change", () => {
+      updateResistor(index, { tolerance: Number(tolerance.value) });
+      refresh();
+      if (suggestionFor === index) showSuggestions(index);
+    });
+    footprint.addEventListener("change", () => {
+      updateResistor(index, { footprint: footprint.value });
+      refresh();
+      if (suggestionFor === index) showSuggestions(index);
+    });
     const ratingButton = put(field.body, "button", "part-stress");
     ratingButton.type = "button";
     ratingButton.setAttribute("aria-label", `${id} Pstress and Vstress ratings and design limits`);
@@ -380,13 +388,33 @@
     return resistorCatalog?.families.find(entry => entry.id === tnpwId);
   }
 
+  function resistorCatalogOptions(footprint) {
+    const catalogFamily = family(), pkg = catalogFamily?.packages.find(entry => entry.case === footprint);
+    if (!pkg) return null;
+    const { defaults } = catalogFamily;
+    const tcrCode = pkg.limits.some(limit => limit.tcrCodes.includes(defaults.tcrCode))
+      ? defaults.tcrCode : pkg.limits[0]?.tcrCodes[0];
+    const packaging = catalogFamily.packaging.filter(entry =>
+      pkg.packagingCodes.includes(entry.code) && (!entry.tcrCodes || entry.tcrCodes.includes(tcrCode)));
+    const packing = packaging.find(entry => entry.code === defaults.packaging) ?? packaging[0];
+    return packing && tcrCode ? { package: pkg.code, tcrCode, packaging: packing.code } : null;
+  }
+
+  function exactResistorPart(part) {
+    const options = resistorCatalogOptions(part.footprint);
+    if (!options) return null;
+    try {
+      return ResistorParts.evaluate(resistorCatalog, tnpwId, { ...options, resistanceOhms: part.value, tolerancePct: part.tolerance });
+    } catch (_) { return null; }
+  }
+
   function partRating(index) {
     const part = state.resistors[index], catalogFamily = family();
     if (part.mpn && catalogFamily) {
       try {
         const decoded = ResistorParts.decode(resistorCatalog, tnpwId, part.mpn);
         if (decoded.case === part.footprint && decoded.resistanceOhms === part.value && decoded.tolerancePct === part.tolerance) {
-          return { power: decoded.powerW, voltage: decoded.workingVoltageV, mpn: decoded.mpn };
+          return { power: decoded.powerW, voltage: decoded.workingVoltageV, mpn: decoded.mpn, tcrPpm: decoded.tcrPpm };
         }
       } catch (_) { /* Older saved ordering codes fall back to the package rating. */ }
     }
@@ -394,7 +422,7 @@
     return { power: pkg?.powerW[catalogFamily.defaults.mode], voltage: pkg?.workingVoltageV };
   }
 
-  let suggestionFor = null, ratingIndex;
+  let suggestionFor = null, suggestionPool, ratingIndex;
   const suggestionPanel = get("resistorOptions"), suggestionList = get("resistorSuggestions");
 
   function hideSuggestions() {
@@ -403,24 +431,37 @@
   }
 
   function showSuggestions(index) {
-    const field = resistorCards[index], part = state.resistors[index], pkg = family()?.packages.find(entry => entry.case === part.footprint);
+    const field = resistorCards[index], part = state.resistors[index];
     const value = field.q.readInput();
     suggestionFor = index;
     suggestionList.replaceChildren();
-    if (!pkg || !positive(value)) { hideSuggestions(); return; }
-    const choices = ResistorParts.suggest(resistorCatalog, tnpwId, { package: pkg.code, resistanceOhms: value,
-      tolerancePct: part.tolerance, maxErrorPct: 50, limit: 48 });
-    const distinct = [...new Map(choices.reverse().map(choice => [choice.resistanceOhms, choice])).values()]
-      .sort((a, b) => Math.abs(a.errorPct) - Math.abs(b.errorPct)).slice(0, 6);
-    if (!distinct.length) { hideSuggestions(); return; }
-    for (const choice of distinct) {
+    const options = resistorCatalogOptions(part.footprint);
+    if (!options || !positive(value)) { hideSuggestions(); return; }
+    const poolKey = `${options.package}/${part.tolerance}`;
+    if (suggestionPool?.key !== poolKey) {
+      const tolerances = family().toleranceCodes.map(entry => entry.pct)
+        .filter(tolerance => tolerance <= part.tolerance).sort((a, b) => b - a);
+      const distinct = new Map();
+      for (const tolerancePct of tolerances) {
+        const matches = ResistorParts.enumerate(resistorCatalog, tnpwId, { ...options, tolerancePct, minOhms: 1e-6, maxOhms: 1e12 });
+        for (const match of matches) {
+          if (!distinct.has(match.resistanceOhms)) distinct.set(match.resistanceOhms, match);
+        }
+      }
+      suggestionPool = { key: poolKey, parts: [...distinct.values()] };
+    }
+    const choices = [...suggestionPool.parts].sort((a, b) =>
+      Math.abs(a.resistanceOhms - value) - Math.abs(b.resistanceOhms - value) || a.resistanceOhms - b.resistanceOhms).slice(0, 6);
+    if (!choices.length) { hideSuggestions(); return; }
+    for (const choice of choices) {
       const button = put(suggestionList, "button");
       button.type = "button";
       button.setAttribute("role", "option");
       button.title = choice.mpn;
       put(button, "span", "", format(choice.resistanceOhms, "Ω"));
-      const difference = choice.errorPct;
-      put(button, "small", "", difference === 0 ? "exact" : `${difference > 0 ? "+" : "−"}${Number(Math.abs(difference).toFixed(2))}%`);
+      const difference = (choice.resistanceOhms / value - 1) * 100;
+      put(button, "small", "", Math.abs(difference) < 1e-9 ? "exact"
+        : Math.abs(difference) < 1000 ? `${difference > 0 ? "+" : "−"}${Number(Math.abs(difference).toFixed(2))}%` : "");
       button.addEventListener("pointerdown", event => event.preventDefault());
       button.addEventListener("click", () => {
         drafts.delete(field.q.input);
@@ -905,7 +946,7 @@
       const rating = partRating(index), voltage = voltages[index], power = voltage ** 2 / part.value;
       const p = 100 * power / (rating.power * state.powerLimit / 100);
       const v = 100 * voltage / (rating.voltage * state.voltageLimit / 100);
-      return { voltage, power, p, v, failed: p > 100 * (1 + 1e-12) || v > 100 * (1 + 1e-12) };
+      return { voltage, power, p, v, rating, failed: p > 100 * (1 + 1e-12) || v > 100 * (1 + 1e-12) };
     });
   }
 
@@ -967,10 +1008,11 @@
       document.createElement("br"), `Operating ranges are modeled at ${device.temperatureC} °C.`);
     if (device.transistor.baseDriveBasis) source.append(document.createElement("br"), device.transistor.baseDriveBasis);
     const data = activeResistors().map((part, index) => {
-      const { p, v } = stresses[index], value = format(part.value, "Ω"), tol = `±${part.tolerance}%`;
-      return [`R${index + 1}`, "1", value, tol, `R${part.footprint}`, part.mpn ?? "—",
-        `Resistor, ${value}, ${tol}, ${part.footprint}${Number.isFinite(part.tcrPpm) ? `, ${part.tcrPpm} ppm` : ""}`,
-        percent(p), percent(v), part.mpn ? "Applied" : "Unassigned"];
+      const { p, v, rating } = stresses[index], value = format(part.value, "Ω"), tol = `±${part.tolerance}%`;
+      const { mpn, tcrPpm } = (rating.mpn ? rating : exactResistorPart(part)) ?? {};
+      return [`R${index + 1}`, "1", value, tol, `R${part.footprint}`, mpn ?? "—",
+        `Resistor, ${value}, ${tol}, ${part.footprint}${Number.isFinite(tcrPpm) ? `, ${tcrPpm} ppm` : ""}`,
+        percent(p), percent(v), rating.mpn ? "Applied" : mpn ? "Exact-value match" : "Unassigned"];
     });
     data.push(["U1", "1", device.name, "—", device.package, device.partNumber,
       `Optocoupler, phototransistor, ${device.package}, ${device.pins.base ? "exposed base" : "internal base"}`, "—", "—", "Applied"]);

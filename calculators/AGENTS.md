@@ -439,6 +439,10 @@ and exports within the task's existing authorization.
   the driver resistor horizontal with its card above. Keep R2 vertical
   with its card alongside. Resistors have ratings and catalog controls, with
   construction menus reserved for circuits that support insertion.
+- Use package-compatible TNPW ordering codes for nearest values and
+  automatic BOM matches. Allow equal or tighter tolerances in suggestions.
+  Show an automatic part number only for an exact resistance, tolerance
+  and footprint match. Keep automatic matches distinct from applied parts.
 - Spell out VDRIVER and VPULLUP. Draw the driver port horizontally and the
   pull-up port vertically, each with its own voltage and tolerance card.
   Leave pin numbers in the device data and label the overview with its

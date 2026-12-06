@@ -41,6 +41,7 @@
     const range = name => q(`[data-operating-range="${name}"]`).textContent.split(" to ");
     const min = name => number(range(name)[0]), max = name => number(range(name)[1]);
     const rows = () => [...get("partsListRows").rows].map(row => row.cells[0].textContent);
+    const resistorPn = index => get("partsListRows").rows[index].cells[1].textContent;
     const on = () => reading("on");
     const mode = name => q(`.mode-choice[data-topology="${name}"]`);
     const characteristic = name => [...get("characteristicsTable").tBodies[0].rows]
@@ -87,6 +88,14 @@
     check(mode("inverting").getAttribute("aria-pressed") === "true" && !mode("non-inverting").disabled
       && get("resistance-3").value === "220" && get("resistance-3").parentElement.querySelector("select").value === "kΩ",
       "new circuits default to Inverting with a 220 kΩ optional shunt");
+    check(resistorPn(0) === "TNPW0805430RFEEA" && resistorPn(1) === "TNPW08054K70FEEA"
+      && get("partsListRows").rows[0].cells[2].textContent.endsWith("25 ppm"),
+      "the default BOM lists both exact TNPW matches and their decoded temperature coefficient");
+    let clipboard = "";
+    Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: { writeText: async text => { clipboard = text; } } });
+    get("copyPartsList").click(); await wait(20);
+    check(clipboard.includes("R0805\tTNPW0805430RFEEA") && clipboard.includes("R0805\tTNPW08054K70FEEA")
+      && clipboard.includes("\tExact-value match"), "Copy BOM includes the same automatic matches without marking them applied");
     check(q('[data-optocoupler="pc817"]') && !q("[data-base-pin], [data-terminal]")
       && !/\b(?:A1|K2|C4|E3)\b/.test(q('[data-optocoupler="pc817"]').textContent),
       "the PC817 overview shows the device and its internal-base topology without terminal labels");
@@ -101,6 +110,37 @@
     const resistorCard = get("resistance-1").closest(".resistor-card");
     const desktopControl = get("resistance-1"), desktopMeta = resistorCard.querySelector(".resistor-meta");
     const desktopStress = resistorCard.querySelector(".part-stress");
+    const nearestPanel = get("resistorOptions"), nearestList = get("resistorSuggestions");
+    const [r1Tolerance, r1Footprint] = desktopMeta.querySelectorAll("select");
+    const matchesFootprint = prefix => !nearestPanel.hidden && nearestList.children.length === 6
+      && [...nearestList.children].every(option => option.title.startsWith(prefix) && option.title.endsWith("ED"));
+    desktopControl.focus({ preventScroll: true });
+    change(r1Footprint, "0402");
+    check(matchesFootprint("TNPW0402") && nearestList.firstElementChild.title === "TNPW0402430RFEED"
+      && resistorPn(0) === "TNPW0402430RFEED", "0402 updates the open list and exact match using its compatible tape code");
+    change(r1Footprint, "0201");
+    check(matchesFootprint("TNPW0201") && nearestList.firstElementChild.title === "TNPW0201430RDEED"
+      && resistorPn(0) === "—" && r1Tolerance.value === "1",
+      "0201 offers a tighter catalog grade while the unmatched tolerance keeps its BOM blank");
+    nearestList.firstElementChild.click();
+    check(r1Tolerance.value === "0.5" && resistorPn(0) === "TNPW0201430RDEED",
+      "choosing the 0201 suggestion applies the supported tolerance and ordering code");
+    change(r1Footprint, "0805"); change(r1Tolerance, "1");
+    change("resistance-1", "431 Ω");
+    check(resistorPn(0) === "—", "a manual value outside the eligible series has no automatic part number");
+    change("resistance-1", "430 Ω");
+    change("optocouplerPart", "ols449"); change("baseShunt", true);
+    check(resistorPn(2) === "TNPW0805220KFEEA", "enabling the default shunt includes its exact TNPW match");
+    const shuntControl = get("resistance-3");
+    const shuntFootprint = shuntControl.closest(".resistor-card").querySelector(".resistor-meta select:last-child");
+    shuntControl.focus({ preventScroll: true });
+    for (const footprint of ["0201", "0402"]) {
+      change(shuntFootprint, footprint);
+      check(matchesFootprint(`TNPW${footprint}`) && resistorPn(2) === "—" && shuntControl.value === "220",
+        `the ${footprint} shunt offers its nearest values even above the available resistance range`);
+    }
+    change(shuntFootprint, "0805"); change("baseShunt", false); change("optocouplerPart", "pc817");
+    get("drive").focus({ preventScroll: true });
     const box = node => node.getBoundingClientRect();
     const near = (actual, expected) => Math.abs(actual - expected) < .15;
     const matchesOutputStyle = (root, compact) => {
@@ -230,6 +270,8 @@
       && min("drive") === 3.3 && get("schematicTitle").textContent === "Legacy interface"
       && mode("inverting").getAttribute("aria-pressed") === "true" && get("resistance-3").value === "47",
       "older saves restore the original shunt value in Inverting with zero supply tolerance");
+    check(resistorPn(0) === "TNPW0805430RFEEA" && resistorPn(1) === "TNPW08054K70FEEA",
+      "older saves without explicit assignments also display exact matches");
     get("memoryClose").click();
     change("resistance-1", "10 kΩ");
     change("resistance-2", "10 Ω");
@@ -331,13 +373,10 @@
     check(get("characteristicsTable").textContent.includes("1500% to 4000%") && get("deviceSource").querySelector("a").href.startsWith("https://www.skyworksinc.com/"),
       "the characteristics identify the calibrated CTR bounds and manufacturer source");
 
-    let clipboard = "";
-    Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: { writeText: async text => { clipboard = text; } } });
     get("copyPartsList").click(); await wait(20);
     check(clipboard.startsWith("REF DES\tQTY\tVALUE\tTOLERANCE\tFOOTPRINT\tPN\tDESCRIPTION")
       && clipboard.includes("R0805") && clipboard.includes("U1\t1\tOLS449"), "Copy BOM returns a tab-separated report for all physical parts");
 
-    const nearestPanel = get("resistorOptions"), nearestList = get("resistorSuggestions");
     desktopControl.focus();
     check(!nearestPanel.hidden && nearestList.children.length === 6,
       "resistor values show six distinct catalog suggestions");
