@@ -45,6 +45,10 @@
     const mode = name => q(`.mode-choice[data-topology="${name}"]`);
     const characteristic = name => [...get("characteristicsTable").tBodies[0].rows]
       .find(row => row.cells[0].textContent === name)?.cells[1].textContent;
+    const hasAlert = (id, heading, ...details) => {
+      const card = get(id), [title, body] = card.children;
+      return !card.hidden && title.textContent === heading && details.every(detail => body.textContent.includes(detail));
+    };
     const symbolWiring = () => [...doc.querySelectorAll("[data-optocoupler] line")]
       .filter(line => !line.closest("[data-led-emission]") && !line.hasAttribute("stroke-dasharray"));
     const cardBox = id => get(id).closest("foreignObject").getBoundingClientRect();
@@ -75,6 +79,7 @@
     check(!get("ltspiceDownload").disabled && deviceOptions.length === devices.length
       && devices.every(([id, name], index) => deviceOptions[index].value === id && deviceOptions[index].text === name),
       "the device picker lists all catalog entries and their packages");
+    check(!q(".design-prompt:not([hidden])"), "the default circuit stays within the design guidelines and ratings");
     check(get("optocouplerPart").closest(".schematic-card").querySelectorAll("select").length === 1
       && get("characteristicsTable").textContent.includes("Nominal current transfer ratio at datasheet conditions")
       && get("characteristicsTable").textContent.includes("Datasheet current transfer ratio range"),
@@ -276,7 +281,9 @@
     change("pullup", "3300 mV");
     check(on() < 3.3 && reading("off") <= 3.3 && reading("off") > 3.299, "the pull-up voltage updates independently of the input");
     change("drive", "0 V");
-    check(reading("forward") === 0 && on() === reading("off") && !get("designPrompt").hidden, "zero drive solves the dark-current load line");
+    check(reading("forward") === 0 && on() === reading("off") && hasAlert("designPrompt", "Input LED off")
+      && hasAlert("driverLowCurrentPrompt", "Low driver current") && hasAlert("outputLowCurrentPrompt", "Low output current"),
+      "zero drive solves the dark-current load line and shows the input-off and low-current alerts");
     change("drive", "-1 V");
     check(get("drive").getAttribute("aria-invalid") === "true" && get("ltspiceDownload").disabled, "invalid voltage blocks export");
     change("drive", "3.3 V");
@@ -516,17 +523,60 @@
       "compact collector VOUT clears the pull-up card");
     change("optocouplerPart", "cny17-3");
     change("baseShunt", false);
+    change("driveTolerance", "0");
     change("drive", "5.492 V"); change("resistance-2", "1 kΩ"); change("pullup", "2.75 V");
     check(Math.abs(reading("forward") - .01) < 1e-5 && Math.abs(on() - .25) < .01,
       "the CNY17-3 model reproduces its typical 250 mV at 10 mA LED current and 2.5 mA collector current");
     change("drive", "1.49 V"); change("resistance-2", "22 kΩ"); change("pullup", "5 V");
-    check(on() < .4, "at 1 mA LED current the open-base CNY17-3 has enough drive for the light load");
+    check(on() < .4 && get("baseDrivePrompt").hidden, "the open-base CNY17-3 has nominal drive margin for the light load");
     change("baseShunt", true); change("resistance-3", "100 kΩ");
-    check(on() > .4, "at the same operating point a 100 kΩ shunt can prevent a low on-state VCE");
+    check(on() > .4 && hasAlert("baseDrivePrompt", "Base shunt limits drive", "100 kΩ", "raises VCE")
+      && get("outputDrivePrompt").hidden, "the shunt alert explains its own loss of voltage margin without a duplicate message");
+    mode("non-inverting").click();
+    check(hasAlert("baseDrivePrompt", "Base shunt limits drive", "100 kΩ") && hasAlert("outputLowCurrentPrompt", "Low output current"),
+      "the alerts follow R2 current and transistor drop in the emitter-output topology");
     change("resistance-3", "220 kΩ");
-    check(on() < .4, "a larger shunt leaves more drive to reach a low VCE under those conditions");
+    check(on() > 4.6 && hasAlert("baseDrivePrompt", "Possible base shunt loading", "R3 (217.8 kΩ)"),
+      "a shunt above 100 kΩ can still cause a loss of margin at a tolerance corner");
+    change("drive", "5.492 V"); change("resistance-2", "2.2 kΩ"); change("resistance-3", "47 kΩ");
+    check(get("baseDrivePrompt").hidden, "a smaller shunt clears the alert when sufficient drive remains");
     get("characteristicsToggle").click();
     check(!get("characteristicsDrawer").inert && !get("calculatorMemory").open, "the characteristics drawer works at phone width");
+
+    change("optocouplerPart", "pc817"); change("baseShunt", false);
+    change("drive", "1.45 V"); change("resistance-2", "4.7 kΩ");
+    check(hasAlert("driverLowCurrentPrompt", "Possible low driver current", "meets the 1 mA guideline", "high LED Vf", "R1")
+      && hasAlert("outputDrivePrompt", "Limited output drive", "from the pull-up rail", "200 mV at 20 mA LED and 1 mA collector"),
+      "driver margin and the on-state voltage alert identify their respective thresholds and conditions");
+    change("drive", "1.2 V");
+    check(hasAlert("driverLowCurrentPrompt", "Low driver current", "below the 1 mA guideline")
+      && hasAlert("outputLowCurrentPrompt", "Low output current", "R2"), "nominal low currents show as design advisories");
+    change("drive", "3.3 V"); change("resistance-2", "4.8 kΩ"); change("pullupTolerance", "5");
+    check(get("driverLowCurrentPrompt").hidden && hasAlert("outputLowCurrentPrompt", "Possible low output current", "4.75 V VPULLUP", "R2"),
+      "low output current checks the supply and load corners independently of the driver");
+    change("pullupTolerance", "0"); change("resistance-2", "475 Ω");
+    check(hasAlert("outputHighCurrentPrompt", "Possible high output current", "meets the 10 mA guideline", "R2"),
+      "the high-output guideline includes potential current from transfer and load tolerances");
+    change("drive", "9.8 V"); change("resistance-2", "330 Ω");
+    check(hasAlert("outputHighCurrentPrompt", "High output current", "above the 10 mA guideline") && get("outputOverCurrentPrompt").hidden,
+      "a nominal output over the guideline stays advisory below the device rating");
+    change("optocouplerPart", "fod817d"); change("resistance-2", "100 Ω"); change("pullup", "5.05 V"); change("pullupTolerance", "5");
+    check(hasAlert("outputOverCurrentPrompt", "Possible output overcurrent", "50 mA FOD817D DC rating", "could rise")
+      && get("outputHighCurrentPrompt").hidden, "a rated collector-current risk takes priority over the high-current advisory");
+    change("resistance-2", "80 Ω");
+    check(hasAlert("outputOverCurrentPrompt", "Output overcurrent", "above the 50 mA"), "a nominal collector-current violation gets a warning");
+    change("optocouplerPart", "voma618a-3"); change("pullup", "5 V"); change("pullupTolerance", "0"); change("resistance-2", "4.7 kΩ");
+    change("drive", "9.98 V");
+    check(hasAlert("driverOverCurrentPrompt", "Possible driver overcurrent", "20 mA VOMA618A-3 DC rating", "low LED Vf"),
+      "the driver checks the selected device's LED rating at the high-current corner");
+    change("drive", "10.5 V");
+    check(hasAlert("driverOverCurrentPrompt", "Driver overcurrent", "above the 20 mA")
+      && hasAlert("ratingsPrompt", "DC limits exceeded", "LED dissipation"), "the driver rating and thermal warning can coexist");
+    change("optocouplerPart", "pc817"); change("drive", "3.3 V"); change("resistance-2", "100 kΩ");
+    change("pullup", "79 V"); change("pullupTolerance", "2");
+    check(get("driverOverCurrentPrompt").hidden
+      && hasAlert("ratingsPrompt", "Possible collector-emitter overvoltage", "80.58 V", "rated limit is 80 V"),
+      "a tolerance corner can exceed the device's blocking-voltage rating while nominal voltage is within range");
   } catch (error) { failures.push(error.stack || String(error)); }
   finally {
     frame.remove();

@@ -461,5 +461,15 @@ and exports within the task's existing authorization.
   the emitter. Report the driven collector-emitter voltage and the device's
   saturation test conditions separately from VOUT. Anchor the model to
   published test conditions where possible.
+- Follow LED Current's design-alert cards below the mode controls. Use 1 mA
+  as the low-current guideline for the driver and driven R2 current, and
+  10 mA as the high driven-current guideline. Compare both nominal and
+  modeled current corners to the selected device's continuous DC ratings.
+  Give a rated output overcurrent warning priority over the high-current
+  guideline. Report potential issues at tolerance corners separately from
+  nominal issues. Evaluate R3 by comparing the same operating point with
+  its shunt open. Flag when R3 causes the circuit to miss the low-current
+  guideline or the selected device's saturation-test voltage reference.
+  Present that voltage as a design reference tied to its test conditions.
 - Export the nominal LTspice netlist as `.cir` and keep the tolerance ranges
   in the schematic and Markdown reports.

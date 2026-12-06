@@ -19,6 +19,7 @@
   const tnpwId = "vishay-tnpw-e3";
   const net = "#54d2ff", known = "#6ee7ac", calculated = "#ff8e8e", muted = "#a8bece";
   const lead = 20, optocouplerLead = 10, photoKneeV = 0.001;
+  const negligibleCurrent = 1e-6, lowCurrentGuideline = 1e-3, highOutputGuideline = 0.01;
   const thermalVoltage = temperature => 8.617333262e-5 * (temperature + 273.15);
   const positive = value => Number.isFinite(value) && value > 0;
   const nonnegative = value => Number.isFinite(value) && value >= 0;
@@ -110,18 +111,24 @@
       [current, ctr.minPct * relativeCtr(current, ctr, ctr.minLowKneeMa)],
       [current, ctr.maxPct * relativeCtr(current, ctr)]
     ]);
-    const driven = [on], dark = [off];
+    const driven = [{ ...on, supply: snapshot.pullup, loadOhms: load.value, forward, transferPct: nominalCtr, baseOhms: shunt, leakage: 1 }];
+    const dark = [off];
     for (const supply of new Set(pullupRange)) for (const loadOhms of resistorRange(load)) {
       for (const baseOhms of shunt ? resistorRange(base) : [0]) for (const leakage of [0, 1]) {
         dark.push(outputPoint(device, supply, loadOhms, 0, 0, baseOhms, nonInverting, leakage));
         for (const [current, transferPct] of drivenInputs) {
-          driven.push(outputPoint(device, supply, loadOhms, current, transferPct, baseOhms, nonInverting, leakage));
+          const point = outputPoint(device, supply, loadOhms, current, transferPct, baseOhms, nonInverting, leakage);
+          driven.push({ ...point, supply, loadOhms, forward: current, transferPct, baseOhms, leakage });
         }
       }
     }
+    const lowOutput = driven.reduce((low, point) => point.collector < low.collector ? point : low);
+    const highOutput = driven.reduce((high, point) => point.collector > high.collector ? point : high);
+    const highDrivenVce = driven.reduce((high, point) => point.vce > high.vce ? point : high);
     return { forward, vf, nominalCtr, on, off, openBase, shunt, nonInverting, diode, driveRange, pullupRange, forwardRange,
-      collectorRange: extrema(driven.map(point => point.collector)), onRange: extrema(driven.map(point => point.voltage)),
-      vceRange: extrema(driven.map(point => point.vce)),
+      driven, lowOutput, highOutput, highDrivenVce, peakVce: Math.max(highDrivenVce.vce, ...dark.map(point => point.vce)),
+      collectorRange: [lowOutput.collector, highOutput.collector], onRange: extrema(driven.map(point => point.voltage)),
+      vceRange: [Math.min(...driven.map(point => point.vce)), highDrivenVce.vce],
       offRange: extrema(dark.map(point => point.voltage)) };
   }
 
@@ -986,27 +993,135 @@
     bom = nextBom;
   }
 
+  const above = (value, limit) => value > limit * (1 + 1e-12);
+  const below = (value, limit) => value < limit * (1 - 1e-12);
+
+  function setPrompt(id, heading, message) {
+    const prompt = get(id), [title, body] = prompt.children;
+    prompt.hidden = !message;
+    if (!message) return false;
+    if (title.textContent !== heading) title.textContent = heading;
+    if (body.textContent !== message) body.textContent = message;
+    return true;
+  }
+
+  function currentPrompt(id, { title, nominal, extreme, limit, higher, rating, corner, advice }) {
+    const outOfBounds = higher ? above : below;
+    if (!outOfBounds(extreme, limit)) return setPrompt(id);
+    const reading = `Nominal current is ${format(nominal, "A")}`;
+    const threshold = `${format(limit, "A")} ${rating ?? "guideline"}`;
+    if (outOfBounds(nominal, limit)) {
+      return setPrompt(id, title, `${reading}, ${higher ? "above" : "below"} the ${threshold}. ${advice}`);
+    }
+    const change = higher ? "rise" : "fall";
+    return setPrompt(id, `Possible ${title.toLowerCase()}`,
+      `${reading} and meets the ${threshold}. At ${corner}, it could ${change} to ${format(extreme, "A")}. ${advice}`);
+  }
+
+  function driverCorner(index) {
+    const series = state.resistors[0];
+    const resistance = toleranceRange(series.value, series.tolerance)[1 - index];
+    return `${format(result.driveRange[index], "V")} VDRIVER and ${format(resistance, "Ω")} R1 with ${index === 0 ? "high" : "low"} LED Vf`;
+  }
+
+  const outputCorner = point => `${format(point.supply, "V")} VPULLUP, ${format(point.loadOhms, "Ω")} R2, and ${format(point.forward, "A")} LED current`;
+
+  function baseDriveIssue(device, reference) {
+    if (!result.shunt) return null;
+    for (const [index, point] of result.driven.entries()) {
+      if (!point.supply || below(point.forward, negligibleCurrent)) continue;
+      const highVce = point.supply > reference && above(point.vce, reference);
+      const lowOutput = below(point.collector, lowCurrentGuideline) && !below(point.supply / point.loadOhms, lowCurrentGuideline);
+      if (!highVce && !lowOutput) continue;
+      // Compare the same load and optical drive with just the shunt removed.
+      const open = index === 0 ? result.openBase
+        : outputPoint(device, point.supply, point.loadOhms, point.forward, point.transferPct, 0, result.nonInverting, point.leakage);
+      const losesVoltageMargin = highVce && !above(open.vce, reference);
+      if (losesVoltageMargin || (lowOutput && !below(open.collector, lowCurrentGuideline))) {
+        return { point, open, nominal: index === 0, losesVoltageMargin };
+      }
+    }
+    return null;
+  }
+
+  function updateOutputDrivePrompts(device) {
+    const test = device.transistor.saturationTest;
+    const reference = test?.maxV;
+    const issue = baseDriveIssue(device, reference);
+    if (issue) {
+      const { point, open, nominal, losesVoltageMargin } = issue;
+      const when = nominal ? "At nominal settings" : `At ${outputCorner(point)}`;
+      const effect = losesVoltageMargin
+        ? `raises VCE from ${format(open.vce, "V")} to ${format(point.vce, "V")}`
+        : `reduces output current from ${format(open.collector, "A")} to ${format(point.collector, "A")}`;
+      setPrompt("baseDrivePrompt", nominal ? "Base shunt limits drive" : "Possible base shunt loading",
+        `${when}, R3 (${format(point.baseOhms, "Ω")}) draws ${format(point.shuntCurrent, "A")} and ${effect}. Try a larger R3 or leave it open.`);
+    } else setPrompt("baseDrivePrompt");
+
+    const worst = result.highDrivenVce;
+    const nominalHigh = above(result.on.vce, reference);
+    const shuntExplainsHighVce = issue?.losesVoltageMargin && (issue.nominal || !nominalHigh);
+    if (shuntExplainsHighVce || below(result.forward, negligibleCurrent) || !above(worst.vce, reference)) {
+      setPrompt("outputDrivePrompt");
+      return;
+    }
+    const when = nominalHigh ? "At nominal settings" : `At ${outputCorner(worst)}`;
+    const reading = format(nominalHigh ? result.on.vce : worst.vce, "V");
+    const rail = result.nonInverting ? "the pull-up rail" : "output ground";
+    setPrompt("outputDrivePrompt", nominalHigh ? "Limited output drive" : "Possible limited output drive",
+      `${when}, driven VOUT ${nominalHigh ? "is" : "could be"} ${reading} from ${rail}. Compare with the required logic level. The datasheet test limit is ${format(reference, "V")} at ${test.forwardMa} mA LED and ${test.collectorMa} mA collector.`);
+  }
+
+  function updateDesignPrompts(device, stresses) {
+    const { limits } = device;
+    currentPrompt("driverOverCurrentPrompt", {
+      title: "Driver overcurrent", nominal: result.forward, limit: limits.forwardMa / 1000, extreme: result.forwardRange[1],
+      higher: true, rating: `${device.name} DC rating`, corner: driverCorner(1), advice: "Check VDRIVER and consider a larger R1."
+    });
+    currentPrompt("driverLowCurrentPrompt", {
+      title: "Low driver current", nominal: result.forward, limit: lowCurrentGuideline, extreme: result.forwardRange[0],
+      corner: driverCorner(0), advice: "Check VDRIVER, R1, and the required optical drive."
+    });
+    const highOutput = {
+      nominal: result.on.collector, extreme: result.highOutput.collector, higher: true,
+      corner: outputCorner(result.highOutput), advice: "Check VPULLUP and consider a larger R2."
+    };
+    const outputOver = currentPrompt("outputOverCurrentPrompt", {
+      ...highOutput, title: "Output overcurrent", limit: limits.collectorMa / 1000, rating: `${device.name} DC rating`
+    });
+    if (outputOver) setPrompt("outputHighCurrentPrompt");
+    else currentPrompt("outputHighCurrentPrompt", { ...highOutput, title: "High output current", limit: highOutputGuideline });
+    currentPrompt("outputLowCurrentPrompt", {
+      title: "Low output current", nominal: result.on.collector, limit: lowCurrentGuideline, extreme: result.lowOutput.collector,
+      corner: outputCorner(result.lowOutput), advice: "Check R2, VPULLUP, and available optical drive."
+    });
+    setPrompt("designPrompt", "Input LED off", below(result.forward, negligibleCurrent)
+      ? "Driver current is below 1 µA. Check VDRIVER and R1." : "");
+    updateOutputDrivePrompts(device);
+
+    const faults = [
+      above(result.forward * result.vf * 1000, limits.inputMw) && "LED dissipation",
+      above(Math.max(result.on.vce, result.off.vce), limits.collectorV) && "collector-emitter voltage",
+      above(result.on.dissipation * 1000, limits.outputMw) && "phototransistor dissipation",
+      above((result.forward * result.vf + result.on.dissipation) * 1000, limits.totalMw) && "combined device dissipation",
+      ...stresses.map((stress, index) => stress.failed && `R${index + 1} design stress`)
+    ].filter(Boolean);
+    const cornerOvervoltage = above(result.peakVce, limits.collectorV) && !faults.includes("collector-emitter voltage");
+    let ratingMessage = faults.length ? `Nominal limits exceeded for ${faults.join(", ")}.` : "";
+    if (cornerOvervoltage) {
+      ratingMessage += `${ratingMessage ? " " : ""}A tolerance corner reaches ${format(result.peakVce, "V")} across the collector and emitter. The rated limit is ${format(limits.collectorV, "V")}.`;
+    }
+    setPrompt("ratingsPrompt", faults.length ? "DC limits exceeded" : "Possible collector-emitter overvoltage", ratingMessage);
+  }
+
   function refresh(save = true) {
     const device = activeDevice();
     if (!device) return;
     result = solve(state, device);
     if (!result.shunt) drafts.delete(resistorCards[2].q.input);
     const stresses = stressReadings(), invalid = [...drafts].some(input => input.hasAttribute("aria-invalid"));
-    const faults = [
-      result.forward * 1000 > device.limits.forwardMa && "LED forward current",
-      result.forward * result.vf * 1000 > device.limits.inputMw && "LED dissipation",
-      result.on.collector * 1000 > device.limits.collectorMa && "collector current",
-      Math.max(result.on.vce, result.off.vce) > device.limits.collectorV && "collector-emitter voltage",
-      result.on.dissipation * 1000 > device.limits.outputMw && "phototransistor dissipation",
-      (result.forward * result.vf + result.on.dissipation) * 1000 > device.limits.totalMw && "combined device dissipation",
-      ...stresses.map((stress, index) => stress.failed && `R${index + 1} design stress`)
-    ].filter(Boolean);
     get("calculationStatus").hidden = !invalid;
-    const prompt = get("designPrompt");
-    prompt.hidden = !faults.length && result.forward >= 1e-6;
-    get("designPromptTitle").textContent = faults.length ? "DC limits exceeded" : "Input LED off";
-    get("designPromptText").textContent = faults.length ? `Check ${faults.join(", ")} against the selected ratings.`
-      : "The input current is below 1 µA. Check the driver voltage and series resistance.";
+    updateDesignPrompts(device, stresses);
     for (const button of modes) {
       button.disabled = false;
       button.setAttribute("aria-pressed", String(state.topology === button.dataset.topology));
