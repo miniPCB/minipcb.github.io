@@ -156,12 +156,15 @@
       && near(box(desktopStress).top - box(desktopMeta).bottom, 8)
       && win.getComputedStyle(desktopStress.querySelector(".stress-value")).fontSize === "16px",
       "the full-size resistor card follows the reference dimensions and stress typography");
-    const emissions = [...doc.querySelectorAll("[data-led-emission] line")].map(line => ({
+    const emission = q("[data-led-emission]");
+    const emissions = [...emission.querySelectorAll("line")].map(line => ({
       dx: line.x2.baseVal.value - line.x1.baseVal.value, dy: line.y2.baseVal.value - line.y1.baseVal.value
     }));
+    const emissionMatchesSymbol = group => group.getAttribute("stroke") === "#6ee7ac"
+      && [...group.children].every(part => (part.getAttribute("stroke") ?? group.getAttribute("stroke")) === "#6ee7ac");
     check(emissions.length === 2 && emissions.every(({ dx, dy }) => dx > 0 && dy === dx && Math.hypot(dx, dy) < 22)
-      && q("[data-led-emission]").getAttribute("fill") === "none" && doc.querySelectorAll("[data-led-emission] path").length === 2,
-      "the diode emits two short downward arrows with open heads");
+      && emission.getAttribute("fill") === "none" && emission.querySelectorAll("path").length === 2 && emissionMatchesSymbol(emission),
+      "the diode emits two short downward arrows with open heads in the symbol color");
     const driver = port("VDRIVER"), pullup = port("VPULLUP");
     const driverBounds = driver.getBoundingClientRect(), pullupBounds = pullup.getBoundingClientRect();
     const driverCard = cardBox("drive"), pullupCard = cardBox("pullup");
@@ -416,6 +419,7 @@
       && svg.querySelectorAll("[data-net-label]").length === 3, "the standalone SVG embeds branding, net labels, and circuit readouts");
     check(svg.querySelectorAll("[data-net-arrow]").length === 2 && svg.querySelectorAll("[data-resistor-symbol]").length === 3
       && svg.documentElement.textContent.includes("Pstress") && sharedPalette(svg)
+      && emissionMatchesSymbol(svg.querySelector("[data-led-emission]"))
       && svg.querySelector('[data-supply-card="VDRIVER"]').textContent.includes("±2%")
       && svg.querySelector('[data-operating-range="off"]').textContent === "4.7499 V to 5.25 V",
       "the exported schematic keeps both supply tolerances, net arrows, and output bounds");

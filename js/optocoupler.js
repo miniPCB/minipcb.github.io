@@ -668,10 +668,10 @@
     wire(coupler, c, y - 22, b, y - 9, known);
     arrow(coupler, b, y + 8, c, y + 22, known);
     wire(coupler, c, y + 22, c, lower + optocouplerLead, known);
-    const light = svg(coupler, "g", { "data-led-emission": "", fill: "none", stroke: "#ffcf73", "stroke-width": 1.7 });
+    const light = svg(coupler, "g", { "data-led-emission": "", fill: "none", stroke: known, "stroke-width": 1.7 });
     for (const offset of [-7, 3]) {
       const tipX = a + 27, tipY = y + offset + 13;
-      wire(light, a + 14, y + offset, tipX, tipY, "#ffcf73");
+      wire(light, a + 14, y + offset, tipX, tipY, known);
       svg(light, "path", { d: `M${tipX - 6} ${tipY}h6v-6` });
     }
     wire(circuit, a, lower + optocouplerLead, a, inputGroundY);
