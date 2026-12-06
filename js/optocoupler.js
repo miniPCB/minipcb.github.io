@@ -400,8 +400,8 @@
     return packing && tcrCode ? { package: pkg.code, tcrCode, packaging: packing.code } : null;
   }
 
-  function exactResistorPart(part) {
-    const options = resistorCatalogOptions(part.footprint);
+  function exactResistorPart(part, footprint = part.footprint) {
+    const options = resistorCatalogOptions(footprint);
     if (!options) return null;
     try {
       return ResistorParts.evaluate(resistorCatalog, tnpwId, { ...options, resistanceOhms: part.value, tolerancePct: part.tolerance });
@@ -422,7 +422,8 @@
     return { power: pkg?.powerW[catalogFamily.defaults.mode], voltage: pkg?.workingVoltageV };
   }
 
-  let suggestionFor = null, suggestionPool, ratingIndex;
+  let suggestionFor = null, ratingIndex;
+  const suggestionPools = new Map();
   const suggestionPanel = get("resistorOptions"), suggestionList = get("resistorSuggestions");
 
   function hideSuggestions() {
@@ -430,17 +431,13 @@
     suggestionFor = null;
   }
 
-  function showSuggestions(index) {
-    const field = resistorCards[index], part = state.resistors[index];
-    const value = field.q.readInput();
-    suggestionFor = index;
-    suggestionList.replaceChildren();
+  function nearestResistorParts(part, value) {
     const options = resistorCatalogOptions(part.footprint);
-    if (!options || !positive(value)) { hideSuggestions(); return; }
-    const poolKey = `${options.package}/${part.tolerance}`;
-    if (suggestionPool?.key !== poolKey) {
-      const tolerances = family().toleranceCodes.map(entry => entry.pct)
-        .filter(tolerance => tolerance <= part.tolerance).sort((a, b) => b - a);
+    if (!options || !positive(value)) return [];
+    const tolerances = family().toleranceCodes.map(entry => entry.pct)
+      .filter(tolerance => tolerance <= part.tolerance).sort((a, b) => b - a);
+    const poolKey = `${options.package}/${tolerances.join(",")}`;
+    if (!suggestionPools.has(poolKey)) {
       const distinct = new Map();
       for (const tolerancePct of tolerances) {
         const matches = ResistorParts.enumerate(resistorCatalog, tnpwId, { ...options, tolerancePct, minOhms: 1e-6, maxOhms: 1e12 });
@@ -448,10 +445,18 @@
           if (!distinct.has(match.resistanceOhms)) distinct.set(match.resistanceOhms, match);
         }
       }
-      suggestionPool = { key: poolKey, parts: [...distinct.values()] };
+      suggestionPools.set(poolKey, [...distinct.values()]);
     }
-    const choices = [...suggestionPool.parts].sort((a, b) =>
+    return [...suggestionPools.get(poolKey)].sort((a, b) =>
       Math.abs(a.resistanceOhms - value) - Math.abs(b.resistanceOhms - value) || a.resistanceOhms - b.resistanceOhms).slice(0, 6);
+  }
+
+  function showSuggestions(index) {
+    const field = resistorCards[index], part = state.resistors[index];
+    const value = field.q.readInput();
+    suggestionFor = index;
+    suggestionList.replaceChildren();
+    const choices = nearestResistorParts(part, value);
     if (!choices.length) { hideSuggestions(); return; }
     for (const choice of choices) {
       const button = put(suggestionList, "button");
@@ -946,7 +951,8 @@
       const rating = partRating(index), voltage = voltages[index], power = voltage ** 2 / part.value;
       const powerLimit = rating.power * state.powerLimit / 100, voltageLimit = rating.voltage * state.voltageLimit / 100;
       const p = 100 * power / powerLimit, v = 100 * voltage / voltageLimit;
-      return { voltage, power, powerLimit, voltageLimit, p, v, rating, failed: above(p, 100) || above(v, 100) };
+      const catalogPart = rating.mpn ? rating : exactResistorPart(part);
+      return { voltage, power, powerLimit, voltageLimit, p, v, rating, catalogPart, failed: above(p, 100) || above(v, 100) };
     });
   }
 
@@ -1008,8 +1014,8 @@
       document.createElement("br"), `Operating ranges are modeled at ${device.temperatureC} °C.`);
     if (device.transistor.baseDriveBasis) source.append(document.createElement("br"), device.transistor.baseDriveBasis);
     const data = activeResistors().map((part, index) => {
-      const { p, v, rating } = stresses[index], value = format(part.value, "Ω"), tol = `±${part.tolerance}%`;
-      const { mpn, tcrPpm } = (rating.mpn ? rating : exactResistorPart(part)) ?? {};
+      const { p, v, rating, catalogPart } = stresses[index], value = format(part.value, "Ω"), tol = `±${part.tolerance}%`;
+      const { mpn, tcrPpm } = catalogPart ?? {};
       return [`R${index + 1}`, "1", value, tol, `R${part.footprint}`, mpn ?? "—",
         `Resistor, ${value}, ${tol}, ${part.footprint}${Number.isFinite(tcrPpm) ? `, ${tcrPpm} ppm` : ""}`,
         percent(p), percent(v), rating.mpn ? "Applied" : mpn ? "Exact-value match" : "Unassigned"];
@@ -1148,6 +1154,42 @@
     setPrompt("ratingsPrompt", "DC limits exceeded", details.join("\n\n"));
   }
 
+  function catalogMismatch(part, index, packages) {
+    const options = resistorCatalogOptions(part.footprint);
+    const pkg = packages.find(entry => entry.case === part.footprint);
+    const limits = pkg?.limits.filter(limit =>
+      limit.tcrCodes.includes(options?.tcrCode) && limit.tolerancesPct.includes(part.tolerance)) ?? [];
+    const low = Math.min(...limits.map(limit => limit.minOhms)), high = Math.max(...limits.map(limit => limit.maxOhms));
+    const grade = `TNPW ${part.footprint} at ±${part.tolerance}%`;
+    let reason = `${grade} has no exact catalog value.`;
+    if (!limits.length) reason = `${grade} is unavailable in the catalog.`;
+    else if (part.value < low || part.value > high) reason = `${grade} supports ${formatRange([low, high], "Ω")}.`;
+
+    const actions = [];
+    const alternate = packages.filter(entry => entry.case !== part.footprint)
+      .sort((a, b) => a.case.localeCompare(b.case)).find(entry => exactResistorPart(part, entry.case));
+    if (alternate) {
+      const move = Number(alternate.case) > Number(part.footprint) ? "increase the footprint to" : "use footprint";
+      actions.push(`${move} ${alternate.case} to keep this value`);
+    }
+    const [nearby] = nearestResistorParts(part, part.value);
+    if (nearby?.resistanceOhms === part.value) actions.push(`change tolerance to ±${nearby.tolerancePct}%`);
+    else if (nearby) {
+      const change = nearby.resistanceOhms < part.value ? "decrease" : "increase";
+      const tolerance = nearby.tolerancePct === part.tolerance ? "" : ` at ±${nearby.tolerancePct}%`;
+      actions.push(`${change} resistance to ${format(nearby.resistanceOhms, "Ω")}${tolerance}`);
+    }
+    const guidance = actions.join(", or ");
+    return `R${index + 1} is ${format(part.value, "Ω")} in ${part.footprint}. ${reason}${guidance ? ` ${guidance[0].toUpperCase()}${guidance.slice(1)}.` : ""}`;
+  }
+
+  function updateResistorCatalogPrompt(stresses) {
+    const packages = family()?.packages;
+    const details = packages ? activeResistors().flatMap((part, index) =>
+      stresses[index].catalogPart ? [] : [catalogMismatch(part, index, packages)]) : [];
+    setPrompt("resistorCatalogPrompt", "No exact catalog match", details.join("\n\n"));
+  }
+
   function updateDesignPrompts(device, stresses) {
     const { limits } = device;
     currentPrompt("driverOverCurrentPrompt", {
@@ -1188,6 +1230,7 @@
     } else setPrompt("pullupOvervoltagePrompt");
 
     updateRatingsPrompt(device, stresses, above(state.pullup, limits.collectorV));
+    updateResistorCatalogPrompt(stresses);
   }
 
   function refresh(save = true) {

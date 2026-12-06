@@ -191,6 +191,19 @@ and exports within the task's existing authorization.
   and a manufacturer datasheet link. Treat edited limits as a preview until
   Apply. Focus the relevant limit on open and return focus to the stress
   readout on close.
+- Default to a fitted circuit and readable controls on phones. Retain the
+  physical part editors when the overview uses equivalent symbols. Collapse
+  secondary analysis and BOM data. Use at least 44 px touch targets and 16 px
+  native input text. Support ordinary editing without sideways scrolling or a
+  right click. Offer Desktop view on phones to restore the full schematic and
+  information. Preserve circuit state, selected solutions, build identity and
+  Memory across layout and disclosure changes. Keep touch construction menus
+  accessible in either view.
+
+### Information blocks and standard messages
+
+#### Operating-point tiles
+
 - Keep four nominal operating-point tiles inside the frame under the circuit
   and above the keys, with the green Known key first and the red Calculated
   key second. Use no section heading. The default palette in reading order
@@ -202,14 +215,36 @@ and exports within the task's existing authorization.
   value using LED Current's lower-to-upper format, such as `4.9975 mA to 5.094 mA`.
   Include the unit on each bound and use the same wording in circuit exports.
   Reflow tiles on phones and preserve the tiles and keys in framed exports.
-- Default to a fitted circuit and readable controls on phones. Retain the
-  physical part editors when the overview uses equivalent symbols. Collapse
-  secondary analysis and BOM data. Use at least 44 px touch targets and 16 px
-  native input text. Support ordinary editing without sideways scrolling or a
-  right click. Offer Desktop view on phones to restore the full schematic and
-  information. Preserve circuit state, selected solutions, build identity and
-  Memory across layout and disclosure changes. Keep touch construction menus
-  accessible in either view.
+
+#### Design messages
+
+- Follow the [LED Current](led_current.html) design cards below the mode
+  controls. Use a short heading and body in a `role="status"` region. Hide
+  each card when its condition clears. Put voltage, current and stress
+  warnings before informational cards. Keep cards below the mode controls
+  at phone widths so they do not cover the schematic.
+- Use 8 px corners, 11 px vertical and 12 px horizontal padding, a 1 px
+  border and a 3 px left stripe. Leave 14 px above each card on desktop
+  and 9 px on phones. Use a 14 px heading and 13 px body with 1.45 line
+  height and a 5 px gap above the body.
+
+  | Severity | Background | Border | Stripe and heading | Body |
+  | --- | --- | --- | --- | --- |
+  | Rated limit exceeded or at risk | `#29251f` | `#76613a` | `#ffcf73` | `#e6d9bf` |
+  | Guideline or catalog information | `#142535` | `#39617a` | `#54d2ff` | `#c5dce9` |
+
+  | Standard heading | Message contents |
+  | --- | --- |
+  | No exact catalog match | Name the component, configured value and footprint. Identify the catalog range or unsupported grade. Offer the smallest footprint with an exact match at the configured tolerance, then the nearest supported value in the current footprint. State any tolerance change. Offer only catalog-validated options and leave the setting for the user to apply. |
+  | DC limits exceeded | Identify each affected part and show its calculated load, applicable limit and corrective action. Put the first correction ahead of follow-up checks. |
+  | [Supply] too high | Name the supply, part rating and nominal target at the entered tolerance. Use “[Supply] may be too high” for a tolerance-only case and include the upper bound. |
+  | Low or high [quantity] current | Identify the current and the design guideline. For a tolerance-only case, use “Possible”, show the nominal current and the corner that crosses the guideline. |
+  | [Quantity] overcurrent | Identify the current, its part rating and the relevant circuit control. Give this warning priority over a high-current guideline for the same quantity. |
+
+- The footprint-range message should give both practical options when
+  available. For example, “R3 is 220 kΩ in 0402. TNPW 0402 at ±1% supports
+  10 Ω to 100 kΩ. Increase the footprint to 0603 to keep this value, or
+  decrease resistance to 100 kΩ.”
 
 ### Memory and Circuit Characteristics
 

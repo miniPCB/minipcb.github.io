@@ -120,14 +120,17 @@
       && resistorPn(0) === "TNPW0402430RFEED", "0402 updates the open list and exact match using its compatible tape code");
     change(r1Footprint, "0201");
     check(matchesFootprint("TNPW0201") && nearestList.firstElementChild.title === "TNPW0201430RDEED"
-      && resistorPn(0) === "—" && r1Tolerance.value === "1",
+      && resistorPn(0) === "—" && r1Tolerance.value === "1"
+      && hasAlert("resistorCatalogPrompt", "No exact catalog match", "R1 is 430 Ω in 0201", "change tolerance to ±0.5%"),
       "0201 offers a tighter catalog grade while the unmatched tolerance keeps its BOM blank");
     nearestList.firstElementChild.click();
-    check(r1Tolerance.value === "0.5" && resistorPn(0) === "TNPW0201430RDEED",
-      "choosing the 0201 suggestion applies the supported tolerance and ordering code");
+    check(r1Tolerance.value === "0.5" && resistorPn(0) === "TNPW0201430RDEED" && get("resistorCatalogPrompt").hidden,
+      "choosing the 0201 suggestion applies the supported tolerance and clears the catalog notice");
     change(r1Footprint, "0805"); change(r1Tolerance, "1");
     change("resistance-1", "431 Ω");
-    check(resistorPn(0) === "—", "a manual value outside the eligible series has no automatic part number");
+    check(resistorPn(0) === "—"
+      && hasAlert("resistorCatalogPrompt", "No exact catalog match", "R1 is 431 Ω in 0805", "Decrease resistance to 430 Ω"),
+      "an in-range value outside the catalog series shows the nearest supported choice");
     change("resistance-1", "430 Ω");
     change("optocouplerPart", "ols449"); change("baseShunt", true);
     check(resistorPn(2) === "TNPW0805220KFEEA", "enabling the default shunt includes its exact TNPW match");
@@ -139,6 +142,17 @@
       check(matchesFootprint(`TNPW${footprint}`) && resistorPn(2) === "—" && shuntControl.value === "220",
         `the ${footprint} shunt offers its nearest values even above the available resistance range`);
     }
+    check(hasAlert("resistorCatalogPrompt", "No exact catalog match", "R3 is 220 kΩ in 0402",
+      "10 Ω to 100 kΩ", "Increase the footprint to 0603", "decrease resistance to 100 kΩ")
+      && get("resistorCatalogPrompt").classList.contains("design-prompt-info"),
+      "an out-of-range shunt shows the supported range and both validated fixes as information");
+    change(shuntFootprint, "0603");
+    check(resistorPn(2) === "TNPW0603220KFEEA" && get("resistorCatalogPrompt").hidden && shuntControl.value === "220",
+      "the suggested footprint keeps the shunt value and clears the catalog notice");
+    change(shuntFootprint, "0402"); change("resistance-3", "100 kΩ");
+    check(resistorPn(2) === "TNPW0402100KFEED" && get("resistorCatalogPrompt").hidden,
+      "the suggested lower resistance also clears the notice in the original footprint");
+    change("resistance-3", "220 kΩ");
     change(shuntFootprint, "0805"); change("baseShunt", false); change("optocouplerPart", "pc817");
     get("drive").focus({ preventScroll: true });
     const box = node => node.getBoundingClientRect();
