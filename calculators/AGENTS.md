@@ -168,6 +168,9 @@ and exports within the task's existing authorization.
   on `#143d35`, amber `#ffd083` on `#44331c`, and violet `#d0acff` on
   `#2c2348`. Apply each accent to the left stripe, caption and right-aligned
   monospaced value. Use the quantities and order specified for the calculator.
+  When a tile shows a range, put one right-aligned line below the nominal
+  value using LED Current's lower-to-upper format, such as `4.9975 mA to 5.094 mA`.
+  Include the unit on each bound and use the same wording in circuit exports.
   Reflow tiles on phones and preserve the tiles and keys in framed exports.
 - Default to a fitted circuit and readable controls on phones. Retain the
   physical part editors when the overview uses equivalent symbols. Collapse
@@ -411,7 +414,7 @@ and exports within the task's existing authorization.
   net's blue or calculated red at the end of that lead. Keep external
   branches, junctions and ports beyond the symbol-colored leads.
 - Use blue for VDRIVER, amber for LED current, green for collector current
-  and violet for VOUT. Include min/max for each, with separate Driven and
+  and violet for VOUT. Show the range for each, with separate Driven and
   Dark ranges in the violet tile. Propagate both source tolerances, active
   resistor tolerances, exponential LED forward-voltage curves, current
   transfer ratio variation and leakage through the DC model. Identify

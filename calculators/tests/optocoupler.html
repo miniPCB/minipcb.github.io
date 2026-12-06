@@ -38,8 +38,8 @@
       return Number(amount) * ({ m: 1e-3, "µ": 1e-6, n: 1e-9, k: 1e3 }[unit?.[0]] ?? 1);
     };
     const reading = name => number(q(`[data-operating-value="${name}"]`).textContent);
-    const bound = (name, side) => number(q(`[data-operating-${side}="${name}"]`).textContent.slice(4));
-    const min = name => bound(name, "min"), max = name => bound(name, "max");
+    const range = name => q(`[data-operating-range="${name}"]`).textContent.split(" to ");
+    const min = name => number(range(name)[0]), max = name => number(range(name)[1]);
     const rows = () => [...get("partsListRows").rows].map(row => row.cells[0].textContent);
     const on = () => reading("on");
     const symbolWiring = () => [...doc.querySelectorAll("[data-optocoupler] line")]
@@ -157,6 +157,10 @@
     }), "each supply has the reference voltage and tolerance controls on the schematic");
     check(["drive", "forward", "collector", "on", "off"].every(name => min(name) <= reading(name) && reading(name) <= max(name))
       && min("forward") < max("forward"), "each range contains the nominal point and LED Vf varies at fixed drive");
+    check(["drive", "forward", "collector", "on", "off"].every(name => {
+      const [low, high, ...extra] = range(name);
+      return !extra.length && [low, high].every(bound => /^\S+ \S+$/.test(bound));
+    }), "each readout shows one lower-to-upper range with a unit on both bounds");
     const originalLedMin = min("forward"), originalLedMax = max("forward");
     change("driveTolerance", "10");
     const cornerSupply = (current, anchor, resistor) => {
@@ -318,7 +322,7 @@
     check(svg.querySelectorAll("[data-net-arrow]").length === 2 && svg.querySelectorAll("[data-resistor-symbol]").length === 3
       && svg.documentElement.textContent.includes("Pstress") && sharedPalette(svg)
       && svg.querySelector('[data-supply-card="VDRIVER"]').textContent.includes("±2%")
-      && svg.querySelector('[data-operating-max="off"]').textContent === "Max 5.25 V",
+      && svg.querySelector('[data-operating-range="off"]').textContent === "4.7499 V to 5.25 V",
       "the exported schematic keeps both supply tolerances, net arrows, and output bounds");
     check([...svg.querySelectorAll("[data-net-arrow]")].every(port =>
       port.querySelector("[data-supply-symbol]").getAttribute("stroke") === "#6ee7ac"

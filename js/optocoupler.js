@@ -129,6 +129,8 @@
       .find(([factor]) => Math.abs(value) >= factor);
     return scaled ? `${Number((value / scaled[0]).toPrecision(5))} ${scaled[1]}${unit}` : `${value.toExponential(3)} ${unit}`;
   };
+  const formatRange = (bounds, unit) => bounds?.every(Number.isFinite)
+    ? `${format(bounds[0], unit)} to ${format(bounds[1], unit)}` : "—";
   const percent = value => Number.isFinite(value) ? `${value.toFixed(2)}%` : "—";
   const scales = { "mV": 1e-3, "V": 1, "Ω": 1, "kΩ": 1000, "MΩ": 1000000 };
   const ctrModes = ["estimatePct", "minPct", "maxPct"];
@@ -828,10 +830,9 @@
         if (name) label(tile, start, valueY, name, 15, accent);
         fit(label(tile, end, valueY, format(value, unit), paired ? 22 : narrow ? 25 : 30, accent,
           { "text-anchor": "end", "font-weight": 700, "data-operating-value": key }), end - start - (name ? 70 : 0));
-        const half = (end - start) / 2 - 4, boundsY = valueY + (paired ? 20 : 24);
-        fit(label(tile, start, boundsY, `Min ${format(bounds[0], unit)}`, 14, accent, { "data-operating-min": key }), half);
-        fit(label(tile, end, boundsY, `Max ${format(bounds[1], unit)}`, 14, accent,
-          { "text-anchor": "end", "data-operating-max": key }), half);
+        const boundsY = valueY + (paired ? 20 : 24);
+        fit(label(tile, end, boundsY, formatRange(bounds, unit), 14, accent,
+          { "text-anchor": "end", "data-operating-range": key }), end - start);
       });
     });
     for (const [x, width, text, color, fill] of [[margin, 79, "Known", known, "#173b31"], [margin + 87, 112, "Calculated", calculated, "#462b32"]]) {
@@ -880,25 +881,24 @@
   }
 
   function operatingRows(device) {
-    const range = (bounds, unit) => bounds.map(value => format(value, unit)).join(" to ");
     const { led } = device;
     const rows = [
       [driverCard.name, `${format(state.drive, "V")} (±${state.driveTolerance}%)`],
-      [`${driverCard.name} range`, range(result.driveRange, "V")],
+      [`${driverCard.name} range`, formatRange(result.driveRange, "V")],
       [pullupCard.name, `${format(state.pullup, "V")} (±${state.pullupTolerance}%)`],
-      [`${pullupCard.name} range`, range(result.pullupRange, "V")],
+      [`${pullupCard.name} range`, formatRange(result.pullupRange, "V")],
       ["LED forward current", format(result.forward, "A")],
-      ["LED forward current range", range(result.forwardRange, "A")],
+      ["LED forward current range", formatRange(result.forwardRange, "A")],
       ["LED forward voltage", format(result.vf, "V")],
-      [`LED Vf model anchors at ${led.referenceMa} mA`, range([led.minV, led.maxV], "V")],
+      [`LED Vf model anchors at ${led.referenceMa} mA`, formatRange([led.minV, led.maxV], "V")],
       ["Active-region current transfer ratio", percent(result.ctr)],
       ["Datasheet current transfer ratio range", `${device.ctr.minPct}% to ${device.ctr.maxPct}% at ${device.ctr.referenceMa} mA, ${device.ctr.referenceV} V`],
       ["Collector current", format(result.on.collector, "A")],
-      ["Collector current range", range(result.collectorRange, "A")],
+      ["Collector current range", formatRange(result.collectorRange, "A")],
       ["Driven output", format(result.on.voltage, "V")],
-      ["Driven output range", range(result.onRange, "V")],
+      ["Driven output range", formatRange(result.onRange, "V")],
       ["Dark output", format(result.off.voltage, "V")],
-      ["Dark output range", range(result.offRange, "V")],
+      ["Dark output range", formatRange(result.offRange, "V")],
       ["Output DC power", format(result.on.voltage * result.on.collector, "W")]
     ];
     if (device.pins.base) rows.push(["Base voltage", format(result.on.base, "V")],
