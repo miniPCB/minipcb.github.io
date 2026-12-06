@@ -225,20 +225,20 @@
     return { input, select, update, readInput };
   }
 
-  function supplyCard(caption, role) {
+  function supplyCard(name, caption, role) {
     const field = card();
-    field.body.classList.add("supply-card");
-    const label = put(field.body, "label", "", caption);
+    const label = put(field.body, "label", "component-header", name);
     label.htmlFor = role;
     return { ...field, q: quantity(field.body, role, caption, ["mV", "V"], () => state[role], value => { state[role] = value; }) };
   }
 
-  const driverCard = supplyCard("Driver voltage", "drive");
-  const pullupCard = supplyCard("Pull-up voltage", "pullup");
+  const driverCard = supplyCard("VDRV", "Driver voltage", "drive");
+  const pullupCard = supplyCard("VPULL", "Pull-up voltage", "pullup");
   const resistorCards = state.resistors.map((_, index) => {
     const field = card(), id = `R${index + 1}`;
-    const caption = [`${id} · Series`, `${id} · Pull-up`, `${id} · Base`][index];
-    put(field.body, "div", "component-header", caption);
+    const role = ["Series", "Pull-up", "Base"][index], caption = `${id} · ${role}`;
+    const header = put(field.body, "div", "component-header", `${id} `);
+    put(header, "span", "component-role", role);
     const q = quantity(field.body, `resistance-${index + 1}`, `${id} resistance`, ["Ω", "kΩ", "MΩ"],
       () => state.resistors[index].value, value => updateResistor(index, { value }), index);
     const meta = put(field.body, "div", "resistor-meta"), tolerance = put(meta, "select"), footprint = put(meta, "select");
@@ -261,7 +261,9 @@
     return { ...field, id, caption, q, tolerance, footprint, stats };
   });
   const deviceCard = card(), deviceFields = put(deviceCard.body, "div", "device-fields");
-  const partLabel = put(deviceFields, "label", "", "U1 · Optocoupler"), partSelect = put(partLabel, "select");
+  const partLabel = put(deviceFields, "label"), partHeading = put(partLabel, "span", "component-header", "U1 ");
+  put(partHeading, "span", "component-role", "Device");
+  const partSelect = put(partLabel, "select");
   partSelect.id = "optocouplerPart";
   const ctrLabel = put(deviceFields, "label", "", "CTR"), ctrSelect = put(ctrLabel, "select");
   ctrSelect.id = "ctrAssumption";
@@ -397,20 +399,26 @@
     svg(host, "line", { x1, y1, x2, y2, stroke });
   }
 
-  function resistor(host, x, y, length, name, narrow, failed = false, lowerNet = net) {
-    const middle = y + length / 2, half = narrow ? 19 : 26, body = narrow ? 14 : 20;
-    wire(host, x, y, x, middle - half - lead);
-    wire(host, x, middle - half - lead, x, middle - half, known);
-    wire(host, x, middle + half, x, middle + half + lead, known);
-    wire(host, x, middle + half + lead, x, y + length, lowerNet);
-    svg(host, "rect", { x: x - body / 2, y: middle - half, width: body, height: half * 2, rx: 2,
-      fill: failed ? "#a32d3c" : "#13202c", stroke: known });
-    label(host, x + 14, middle + 5, name, 16, known);
+  const resistorHalfLength = narrow => narrow ? 19 : 26;
+
+  function resistor(host, x, y, name, narrow, failed, horizontal = false) {
+    const half = resistorHalfLength(narrow), body = narrow ? 14 : 20;
+    const dx = horizontal ? 1 : 0, dy = 1 - dx;
+    wire(host, x - dx * (half + lead), y - dy * (half + lead), x - dx * half, y - dy * half, known);
+    wire(host, x + dx * half, y + dy * half, x + dx * (half + lead), y + dy * (half + lead), known);
+    svg(host, "rect", { x: x - (horizontal ? half : body / 2), y: y - (horizontal ? body / 2 : half),
+      width: horizontal ? half * 2 : body, height: horizontal ? body : half * 2, rx: 2,
+      fill: failed ? "#a32d3c" : "#13202c", stroke: known, "data-resistor-symbol": name });
+    const base = name === "R3";
+    label(host, x + (horizontal ? 0 : base ? -14 : 14), y + (horizontal ? 28 : 5), name, 16, known,
+      { "text-anchor": horizontal ? "middle" : base ? "end" : "start" });
   }
 
-  function supplyNet(host, x, y, name, offset) {
-    wire(host, x, y, x + offset, y);
-    label(host, x + offset / 2, y - 10, name, 15, net, { "text-anchor": "middle", "data-net-label": name });
+  function supplyNet(host, x1, y1, x2, y2, name) {
+    const vertical = x1 === x2, port = svg(host, "g", { "data-net-arrow": name });
+    arrow(port, x1, y1, x2, y2, net);
+    label(port, (x1 + x2) / 2 - (vertical ? 9 : 0), vertical ? (y1 + y2) / 2 + 4 : y1 - 10, name, 15, net,
+      { "text-anchor": vertical ? "end" : "middle", "data-net-label": name });
   }
 
   function ground(host, x, y, name, narrow) {
@@ -426,23 +434,70 @@
       transform: `translate(${x2} ${y2}) rotate(${angle * 180 / Math.PI})` });
   }
 
-  function drawCircuit(device, width, top, narrow, stresses) {
+  function circuitLayout(width, narrow, hasBase, shunt) {
+    const drawingWidth = Math.min(width, 920), margin = 12 + (width - drawingWidth) / 2;
+    const top = 140, supplyHeight = 86, symbolReach = lead + resistorHalfLength(narrow);
+    const deviceHeight = hasBase ? 142 : 94;
+    const driverWidth = narrow ? Math.min(186, Math.max(106, width * .28)) : Math.min(212, Math.max(150, drawingWidth * .19));
+    const seriesWidth = narrow ? Math.min(232, width - driverWidth - 2 * margin - 8) : Math.min(232, drawingWidth * .27);
+    const seriesHeight = seriesWidth < 152 ? 238 : 190;
+    const seriesTop = narrow ? top + deviceHeight + 12 : top;
+    const driverY = seriesTop + seriesHeight + 29;
+    const railWidth = Math.min(232, drawingWidth * .23), railGap = narrow ? 34 : 44;
+    const pinSpacing = narrow ? Math.min(136, Math.max(64, width * .25)) : 136;
+    const a = narrow ? Math.max(24, margin + seriesWidth / 2 - symbolReach) : width - margin - railWidth - railGap - pinSpacing;
+    const c = a + pinSpacing;
+    const driverX = narrow ? width - margin - driverWidth : margin;
+    const driverStart = narrow ? width - margin - 9 : driverX + driverWidth + 10;
+    const seriesX = narrow ? a + symbolReach : (a + driverStart + 28) / 2;
+    const driverEnd = narrow ? seriesX + symbolReach : seriesX - symbolReach;
+    const right = c + railGap, rightWidth = Math.min(232, width - margin - right);
+    const pullupTop = narrow ? driverY + 43 : top;
+    const pullupStart = pullupTop + 20, pullupEnd = pullupTop + 65;
+    const pullupResistorTop = pullupTop + supplyHeight + 8;
+    const pullupResistorHeight = rightWidth < 152 ? 238 : 190;
+    const r2Y = pullupResistorTop + pullupResistorHeight / 2;
+    const upper = pullupResistorTop + pullupResistorHeight + 34;
+    const lower = upper + 102, baseTop = lower + 30;
+    const r3Y = baseTop + pullupResistorHeight / 2;
+    const groundY = shunt ? r3Y + symbolReach + 20 : lower + 55;
+    const bottom = Math.max(groundY + 48, shunt ? baseTop + pullupResistorHeight : 0);
+    const deviceWidth = narrow ? Math.min(420, width - 2 * margin) : Math.min(276, a - margin - 38);
+    return {
+      a, c, driverStart, driverEnd, driverY, seriesX, pullupStart, pullupEnd, r2Y, r3Y, upper, lower, groundY, bottom,
+      deviceBox: { x: narrow ? (width - deviceWidth) / 2 : a - 38 - deviceWidth,
+        y: narrow ? top : upper - 10, width: deviceWidth, height: deviceHeight },
+      driverBox: { x: driverX, y: narrow ? driverY - 29 - supplyHeight : driverY - supplyHeight / 2, width: driverWidth, height: supplyHeight },
+      seriesBox: { x: seriesX - seriesWidth / 2, y: seriesTop, width: seriesWidth, height: seriesHeight },
+      pullupBox: { x: right, y: pullupTop, width: rightWidth, height: supplyHeight },
+      pullupResistorBox: { x: right, y: pullupResistorTop, width: rightWidth, height: pullupResistorHeight },
+      baseBox: { x: right, y: baseTop, width: rightWidth, height: pullupResistorHeight }
+    };
+  }
+
+  function drawCircuit(device, layout, narrow, stresses) {
     const circuit = svg(artwork, "g", { "stroke-width": narrow ? 2 : 3, "stroke-linecap": "round", "stroke-linejoin": "round" });
-    const middle = width / 2, half = Math.min(92, Math.max(35, (width - 172) / 2));
-    const a = middle - half, c = middle + half, b = c - 24;
-    const upper = top + 120, lower = upper + 102, y = upper + 51;
-    const groundY = lower + (result.shunt ? 130 : 52);
-    const stub = narrow ? 35 : 60;
-    supplyNet(circuit, a, top, "VDRV", -stub);
-    supplyNet(circuit, c, top, "VPULL", stub);
-    resistor(circuit, a, top, upper - top, "R1", narrow, stresses[0].failed);
-    resistor(circuit, c, top, upper - top, "R2", narrow, stresses[1].failed, calculated);
+    const { a, c, driverStart, driverEnd, driverY, seriesX, pullupStart, pullupEnd, r2Y, r3Y, upper, lower, groundY } = layout;
+    const middle = (a + c) / 2, b = c - 24, y = upper + 51;
+    const reach = lead + resistorHalfLength(narrow);
+    const driverArrowEnd = narrow ? Math.max(driverEnd, driverStart - 46) : Math.min(driverEnd, driverStart + 46);
+    supplyNet(circuit, driverStart, driverY, driverArrowEnd, driverY, "VDRV");
+    wire(circuit, driverArrowEnd, driverY, driverEnd, driverY);
+    resistor(circuit, seriesX, driverY, "R1", narrow, stresses[0].failed, true);
+    if (!narrow) wire(circuit, seriesX + reach, driverY, a, driverY);
+    wire(circuit, a, driverY, a, upper);
+    supplyNet(circuit, c, pullupStart, c, pullupEnd, "VPULL");
+    wire(circuit, c, pullupEnd, c, r2Y - reach);
+    resistor(circuit, c, r2Y, "R2", narrow, stresses[1].failed);
+    wire(circuit, c, r2Y + reach, c, upper, calculated);
     const coupler = svg(circuit, "g", { "data-optocoupler": device.id, role: "img", "aria-label": `${device.name} optocoupler pinout` });
     svg(coupler, "rect", { x: a - 22, y: upper, width: c - a + 44, height: lower - upper,
       rx: 12, fill: "#142535", stroke: "#638ba5", "stroke-width": 1.5 });
     svg(coupler, "line", { x1: middle, y1: upper + 25, x2: middle, y2: lower - 8,
       stroke: "#638ba5", "stroke-width": 1, "stroke-dasharray": "3 5" });
-    label(coupler, middle, upper + 16, `U1 · ${device.name}`, narrow ? 13 : 16, "#eaf6ff", { "text-anchor": "middle" });
+    const captionBeside = c - a < 100;
+    label(coupler, captionBeside ? c + 31 : middle, upper + 16, `U1 · ${device.name}`, narrow ? 13 : 16, "#eaf6ff",
+      { "text-anchor": captionBeside ? "start" : "middle" });
     const pin = (x, pinY, mark, terminal) => label(coupler, x, pinY, `${mark}${device.pins[terminal]}`, 12, muted,
       { "data-terminal": terminal, "text-anchor": "end" });
     wire(coupler, a, upper, a, y - 10);
@@ -462,7 +517,7 @@
     arrow(coupler, a + 14, y - 11, b - 5, y - 4, "#ffcf73");
     wire(circuit, a, lower, a, groundY);
     wire(circuit, c, lower, c, groundY);
-    const outputY = upper - 12, terminal = c + stub;
+    const outputY = upper - 12, terminal = c + (narrow ? 45 : 60);
     wire(circuit, c, outputY, terminal, outputY, calculated);
     svg(circuit, "circle", { cx: c, cy: outputY, r: 3, fill: calculated });
     svg(circuit, "circle", { cx: terminal, cy: outputY, r: 4, fill: "#101823", stroke: calculated });
@@ -472,9 +527,11 @@
       const base = svg(circuit, "g", { "data-base-pin": device.pins.base });
       wire(base, b, y, baseX, y);
       wire(base, baseX, y, baseX, baseY);
-      label(base, baseX + 8, baseY - 3, `B${device.pins.base}`, 13, net);
+      label(base, baseX - 8, baseY - 3, `B${device.pins.base}`, 13, net, { "text-anchor": "end" });
       if (result.shunt) {
-        resistor(base, baseX, baseY, groundY - baseY, "R3", narrow, stresses[2].failed);
+        wire(base, baseX, baseY, baseX, r3Y - reach);
+        resistor(base, baseX, r3Y, "R3", narrow, stresses[2].failed);
+        wire(base, baseX, r3Y + reach, baseX, groundY);
         wire(base, baseX, groundY, c, groundY);
         svg(base, "circle", { cx: c, cy: groundY, r: 3.5, fill: net });
       } else svg(base, "circle", { cx: baseX, cy: baseY, r: 4, fill: "#101823", stroke: net });
@@ -483,29 +540,32 @@
     ground(circuit, c, groundY, "OUT GND", narrow);
   }
 
-  function exportCard(name, value, x, y, width, height) {
+  function exportCard(name, value, { x, y, width, height }, component) {
     const group = svg(artwork, "g", { "data-export-card": "" });
     svg(group, "rect", { x, y, width, height, rx: 10, fill: "#142535", stroke: "#2b475b" });
-    fit(label(group, x + 8, y + 24, name, 15), width - 16);
-    fit(label(group, x + 8, y + 49, value, 16, known), width - 16);
+    fit(label(group, x + 8, y + 24, name, 16, known), width - 16);
+    svg(group, "rect", { x: x + 8, y: y + 33, width: width - 16, height: 44, rx: 8, fill: "#1e3547", stroke: "#6a8ca5" });
+    fit(label(group, x + 14, y + 61, value, 16, known), width - 28);
+    if (component) {
+      const { part, stress } = component;
+      const settings = `±${part.tolerance}% · ${part.footprint}`;
+      fit(label(group, x + 8, y + 108, settings, 15), width - 16);
+      wire(group, x + 8, y + 132, x + width - 8, y + 132, "#2b4152");
+      for (const [index, [name, value]] of [["Pstress", stress.p], ["Vstress", stress.v]].entries()) {
+        fit(label(group, x + 8, y + 151 + index * 18, `${name} ${percent(value)}`, 13,
+          value > 100 * (1 + 1e-12) ? calculated : known), width - 16);
+      }
+    }
   }
 
   function draw(stresses) {
     const device = activeDevice();
     if (!device) return;
     const width = Math.max(232, viewport.clientWidth), narrow = width < 630;
-    const stacked = width < 405;
     const margin = 12, gap = 8;
-    const columns = narrow ? 2 : 4, cardWidth = (width - 2 * margin - (columns - 1) * gap) / columns;
-    const deviceTop = 140, deviceHeight = device.pins.base ? 138 : 90;
-    const firstCards = deviceTop + deviceHeight + 10;
-    const top = firstCards + (narrow ? 126 : 222);
-    const circuitBottom = top + 222 + (result.shunt ? 130 : 52) + 48;
-    const resistorTop = narrow ? circuitBottom + 6 : firstCards;
-    const resistorWidth = stacked ? width - 2 * margin : cardWidth;
-    const resistorStep = 198;
-    const baseTop = narrow ? resistorTop + (stacked ? 2 : 1) * resistorStep : circuitBottom + 6;
-    const tilesTop = baseTop + (result.shunt ? resistorStep : 0);
+    const layout = circuitLayout(width, narrow, Boolean(device.pins.base), Boolean(result.shunt));
+    const { deviceBox, driverBox, seriesBox, pullupBox, pullupResistorBox, baseBox } = layout;
+    const tilesTop = layout.bottom + 8;
     const tileWidth = (width - 2 * margin - gap) / 2, rowHeight = 72;
     const footer = tilesTop + 2 * rowHeight + gap + 12, height = footer + 42;
     const focusedTitle = document.activeElement?.id === "schematicTitle";
@@ -530,31 +590,32 @@
       if (["Enter", " "].includes(event.key)) { event.preventDefault(); openTitle(); }
     });
     if (focusedTitle) titleButton.focus({ preventScroll: true });
-    const deviceWidth = Math.min(420, width - 2 * margin);
-    position(deviceCard.host, (width - deviceWidth) / 2, deviceTop, deviceWidth, deviceHeight);
-    exportCard(`U1 · ${device.name}`, `${device.partNumber} · ${ctrLabels[ctrModes.indexOf(state.ctr)]}`,
-      (width - deviceWidth) / 2, deviceTop, deviceWidth, deviceHeight);
-    position(driverCard.host, margin, firstCards, cardWidth, 90);
-    position(pullupCard.host, width - margin - cardWidth, firstCards, cardWidth, 90);
-    exportCard("VDRV · Driver", format(state.drive, "V"), margin, firstCards, cardWidth, 90);
-    exportCard("VPULL · Pull-up", format(state.pullup, "V"), width - margin - cardWidth, firstCards, cardWidth, 90);
-    const resistorColumns = stacked ? [0, 0] : narrow ? [0, 1] : [1, 2];
-    resistorCards.slice(0, 2).forEach((field, index) => {
-      const x = margin + resistorColumns[index] * (resistorWidth + gap), y = resistorTop + (stacked ? index * resistorStep : 0);
-      position(field.host, x, y, resistorWidth, 188);
-      exportCard(field.caption, format(state.resistors[index].value, "Ω"), x, y, resistorWidth, 188);
-    });
-    resistorCards[2].host.style.display = result.shunt ? "" : "none";
-    if (result.shunt) {
-      position(resistorCards[2].host, width - margin - resistorWidth, baseTop, resistorWidth, 188);
-      exportCard(resistorCards[2].caption, format(result.shunt, "Ω"), width - margin - resistorWidth, baseTop, resistorWidth, 188);
+    function place(field, box) {
+      position(field.host, box.x, box.y, box.width, box.height);
+      field.body.toggleAttribute("data-slim", box.width < 152);
     }
-    drawCircuit(device, width, top, narrow, stresses);
+    place(deviceCard, deviceBox);
+    exportCard(`U1 · ${device.name}`, `${device.partNumber} · ${ctrLabels[ctrModes.indexOf(state.ctr)]}`,
+      deviceBox);
+    place(driverCard, driverBox);
+    place(pullupCard, pullupBox);
+    exportCard("VDRV", format(state.drive, "V"), driverBox);
+    exportCard("VPULL", format(state.pullup, "V"), pullupBox);
+    const resistorBoxes = [seriesBox, pullupResistorBox, baseBox];
+    resistorCards.forEach((field, index) => {
+      const visible = index < 2 || Boolean(result.shunt);
+      field.host.style.display = visible ? "" : "none";
+      if (!visible) return;
+      const box = resistorBoxes[index], part = state.resistors[index];
+      place(field, box);
+      exportCard(field.caption, format(part.value, "Ω"), box, { part, stress: stresses[index] });
+    });
+    drawCircuit(device, layout, narrow, stresses);
     const tiles = [
+      ["on", "VOUT · Driven", result.on.voltage, "V", "#75d5ff", "#12354b"],
       ["forward", "LED current", result.forward, "A", "#81e6b8", "#143d35"],
       ["collector", "Collector current", result.on.collector, "A", "#ffd083", "#44331c"],
-      ["on", "VOUT · Driven", result.on.voltage, "V", "#ffb4b4", "#462b32"],
-      ["off", "VOUT · Dark", result.off.voltage, "V", "#75d5ff", "#12354b"]
+      ["off", "VOUT · Dark", result.off.voltage, "V", "#d0acff", "#2c2348"]
     ];
     tiles.forEach(([key, caption, value, unit, accent, fill], index) => {
       const x = margin + index % 2 * (tileWidth + gap), y = tilesTop + Math.floor(index / 2) * (rowHeight + gap);

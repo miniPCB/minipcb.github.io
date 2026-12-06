@@ -38,6 +38,10 @@ not add a permission or confirmation step to an authorized task.
 
 - Use blue `#54d2ff` for ordinary nets, including internal connections and ground.
   Never use grey for electrical wiring. Neutral text and UI borders may stay grey.
+- When a supply is represented by a named net, draw its arrow along the incoming
+  wire, pointing into the circuit. Place its label beside the arrow and its
+  editable voltage card beside the port. Use horizontal arrows on horizontal
+  feed lines and vertical arrows on vertical rails.
 - A calculated voltage net uses red: VMID in Find VMID, VTOP in Find VTOP.
   Keep an entire net, its branches, junction dots and terminal outlines consistent.
   Put the VMID net label beside the output terminal in desktop/mobile drawings
@@ -54,8 +58,11 @@ not add a permission or confirmation step to an authorized task.
   clear of its wire and within the frame. This is the calculator's
   drawing convention, not a physical lead-length specification. Full-view resistor
   bodies are 52 px tall; keep both leads equal and the rectangle at its normal size.
-- Center full-view resistor symbols within their allocated rows. Grow the drawing for
-  series, parallel and mixed networks; keep all resistor symbols vertical.
+- Center full-view resistor symbols within their allocated rows. Use vertical
+  symbols on vertical rails and horizontal symbols on horizontal feed lines.
+  Center a horizontal resistor's information card above its body. For vertical
+  resistors, align the adjacent card to the body. Grow the drawing for series,
+  parallel and mixed networks and leave clearance around reference designators.
 - Draw connection dots at real three-way and four-way junctions. Do not add dots
   at ordinary bends or at unconnected crossings.
 - Check supply, ground, load resistor and current-source boundaries as well as
@@ -78,13 +85,25 @@ not add a permission or confirmation step to an authorized task.
   Retain the backing source fields required by direct editors and the solver,
   with their container hidden and inert; do not expose it during validation.
   A part's focused Options editor may still expose its catalog-specific settings.
+- Match the LED Current and Voltage Divider information cards. Use the dark
+  `#142535` block, a role-colored monospaced reference above the value, and an
+  inset editable field with `#1e3547` fill and `#6a8ca5` border. Place the unit
+  selector with the value. Put resistor tolerance and package together below
+  it, followed by a `#2b4152` divider and the Pstress and Vstress readouts.
+  Reflow tight card rows on phones and keep card edges clear of nearby wiring
+  and labels. Keep exported SVG readouts beside their components.
 - Put the green Known and red Calculated keys in that order inside the circuit
   frame so circuit-image exports retain them. Keep the four nominal operating-point
   blocks inside the frame, beneath the circuit and above the keys, without a
   section heading. Reflow them on phones and include them in framed image exports.
-  The blue RTOP : RBOT tile uses the nominal equivalent arm resistances, excludes
-  the load, and normalizes RBOT to 1. Keep its information color distinct from
-  the red Calculated role.
+  Match Ohm's Law and LED Current's readout palette in reading order: blue
+  `#75d5ff` on `#12354b`, green `#81e6b8` on `#143d35`, amber `#ffd083` on
+  `#44331c`, and violet `#d0acff` on `#2c2348`. Use each accent for its left
+  stripe, caption, and value, with the monospaced value right-aligned. Use
+  the calculator's own quantities, typically voltage, current, resistance,
+  and power. The blue RTOP : RBOT tile uses the nominal equivalent arm
+  resistances, excludes the load, and normalizes RBOT to 1. Keep its information
+  color distinct from the red Calculated role.
 - Offer Find Design Solutions only in Find real resistor combinations.
   Find VMID, including multi-part networks, and calculated inverse quantities
   update directly from their known inputs without an unrelated search action.

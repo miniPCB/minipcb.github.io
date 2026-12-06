@@ -35,6 +35,21 @@
     const reading = name => number(q(`[data-operating-value="${name}"]`).textContent);
     const rows = () => [...get("partsListRows").rows].map(row => row.cells[0].textContent);
     const on = () => reading("on");
+    const cardBox = id => get(id).closest("foreignObject").getBoundingClientRect();
+    const partBox = id => q(`[data-resistor-symbol="${id}"]`).getBoundingClientRect();
+    const port = id => q(`[data-net-arrow="${id}"] line`);
+    const palette = [
+      ["on", "#75d5ff", "#12354b"], ["forward", "#81e6b8", "#143d35"],
+      ["collector", "#ffd083", "#44331c"], ["off", "#d0acff", "#2c2348"]
+    ];
+    const sharedPalette = root => {
+      const tiles = [...root.querySelectorAll("[data-operating-point]")];
+      return tiles.length === palette.length && tiles.every((tile, index) => {
+        const [key, accent, fill] = palette[index], [background, stripe] = tile.querySelectorAll("rect");
+        return tile.dataset.operatingPoint === key && background.getAttribute("fill") === fill && stripe.getAttribute("fill") === accent
+          && [...tile.querySelectorAll("text")].every(label => label.getAttribute("fill") === accent);
+      });
+    };
 
     check(!get("ltspiceDownload").disabled && get("optocouplerPart").options.length === 2, "both datasheet models load");
     check(q('[data-optocoupler="pc817"]') && !q("[data-base-pin]")
@@ -47,6 +62,19 @@
       const input = get(id), host = input.closest("foreignObject");
       return host && host.closest("#schematic") && input.getBoundingClientRect().height >= 44;
     }), "both supplies and resistors have active information cards inside the schematic");
+    const driver = port("VDRV"), pullup = port("VPULL");
+    const driverBounds = driver.getBoundingClientRect(), pullupBounds = pullup.getBoundingClientRect();
+    const driverCard = cardBox("drive"), pullupCard = cardBox("pullup");
+    check(driver.y1.baseVal.value === driver.y2.baseVal.value && driver.x1.baseVal.value < driver.x2.baseVal.value
+      && driverCard.right < driverBounds.left && driverCard.top < driverBounds.top && driverCard.bottom > driverBounds.bottom
+      && pullup.x1.baseVal.value === pullup.x2.baseVal.value && pullup.y1.baseVal.value < pullup.y2.baseVal.value
+      && pullupCard.left > pullupBounds.right && pullupCard.top < pullupBounds.top && pullupCard.bottom > pullupBounds.bottom,
+      "the horizontal driver and vertical pull-up arrows point into their rails beside their editable voltage cards");
+    const r1 = partBox("R1"), r1Card = cardBox("resistance-1"), r2 = partBox("R2"), r2Card = cardBox("resistance-2");
+    check(r1.width > r1.height && r1Card.bottom < r1.top && Math.abs(r1.left + r1.right - r1Card.left - r1Card.right) < 2
+      && r2.height > r2.width && r2Card.left > r2.right && r2Card.top < r2.top && r2Card.bottom > r2.bottom,
+      "the series card is centered over its horizontal symbol and the pull-up card aligns beside its vertical symbol");
+    check(sharedPalette(doc), "the operating-point tiles match the shared blue, green, amber, and violet palette");
     check(reading("forward") > 0.0048 && reading("forward") < 0.0053
       && on() > 0.03 && on() < 0.22 && reading("off") > 4.999,
       "the default LED and nonlinear saturated transistor give the expected DC levels");
@@ -136,6 +164,9 @@
     check(svg.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,")
       && !svg.querySelector("foreignObject, [tabindex]") && svg.documentElement.textContent.includes("Isolated interface")
       && svg.querySelectorAll("[data-net-label]").length === 2, "the standalone SVG embeds branding, net labels, and circuit readouts");
+    check(svg.querySelectorAll("[data-net-arrow]").length === 2 && svg.querySelectorAll("[data-resistor-symbol]").length === 3
+      && svg.documentElement.textContent.includes("Pstress") && sharedPalette(svg),
+      "the exported schematic keeps the net arrows, resistor cards, and shared readout colors");
     frame.style.width = "320px";
     await wait(200);
     check(get("schematic").hasAttribute("data-compact") && doc.documentElement.scrollWidth <= 320
@@ -145,6 +176,12 @@
       }) && [...doc.querySelectorAll(".part-stress button")].every(button =>
         button.getBoundingClientRect().bottom <= button.closest("foreignObject").getBoundingClientRect().bottom),
       "the exposed-base controls fit inside their cards at phone width and keep touch-sized targets");
+    const compactSeries = partBox("R1"), compactSeriesCard = cardBox("resistance-1"), compactDriver = port("VDRV");
+    check(compactSeriesCard.bottom < compactSeries.top && compactSeriesCard.left < compactSeries.left
+      && compactSeriesCard.right > compactSeries.right && compactDriver.y1.baseVal.value === compactDriver.y2.baseVal.value
+      && compactDriver.x1.baseVal.value > compactDriver.x2.baseVal.value
+      && cardBox("resistance-2").left > partBox("R2").right && cardBox("resistance-3").left > partBox("R3").right,
+      "the compact schematic still pairs each resistor with its nearby card and points the driver arrow into the series resistor");
     get("characteristicsToggle").click();
     check(!get("characteristicsDrawer").inert && !get("calculatorMemory").open, "the characteristics drawer works at phone width");
   } catch (error) { failures.push(error.stack || String(error)); }
