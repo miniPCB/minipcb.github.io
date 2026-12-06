@@ -327,10 +327,22 @@
     check(clipboard.startsWith("REF DES\tQTY\tVALUE\tTOLERANCE\tFOOTPRINT\tPN\tDESCRIPTION")
       && clipboard.includes("R0805") && clipboard.includes("U1\t1\tOLS449"), "Copy BOM returns a tab-separated report for all physical parts");
 
-    get("resistance-1").focus();
-    check(!get("resistorOptions").hidden && get("resistorSuggestions").children.length === 6,
+    const nearestPanel = get("resistorOptions"), nearestList = get("resistorSuggestions");
+    desktopControl.focus();
+    check(!nearestPanel.hidden && nearestList.children.length === 6,
       "resistor values show six distinct catalog suggestions");
-    get("resistorSuggestions").firstElementChild.click();
+    const firstOption = nearestList.firstElementChild, caption = nearestPanel.firstElementChild;
+    const optionStyle = win.getComputedStyle(firstOption), editorBounds = box(desktopControl.parentElement);
+    check(near(box(nearestPanel).width, editorBounds.width) && near(box(nearestPanel).left, editorBounds.left)
+      && near(box(nearestPanel).top - editorBounds.bottom, 4) && win.getComputedStyle(nearestPanel).padding === "4px"
+      && win.getComputedStyle(caption).padding === "2px 3px 5px" && win.getComputedStyle(caption).fontSize === "11px"
+      && optionStyle.padding === "5px 3px" && optionStyle.columnGap === "4px" && optionStyle.fontSize === "13px"
+      && box(firstOption).height < 44 && win.getComputedStyle(firstOption.lastElementChild).fontSize === "11px",
+      "nearest values use the reference desktop spacing, typography, and alignment under the editor");
+    check(firstOption.querySelector("span").textContent === "430 Ω" && firstOption.querySelector("small").textContent === "exact"
+      && [...nearestList.children].slice(1).every(option => /^[+−]\d+(?:\.\d{1,2})?%$/.test(option.querySelector("small").textContent)),
+      "nearest values show the exact match and signed percentage differences in separate columns");
+    firstOption.click();
     check(get("partsListRows").rows[0].cells[1].textContent.startsWith("TNPW"), "selecting a suggestion applies a catalog part and updates the BOM");
     desktopStress.querySelector('[data-stress-metric="v"]').click();
     const ratings = get("resistorRatingLimits"), reference = get("resistorRatingReference");
@@ -469,6 +481,16 @@
       }) && [...doc.querySelectorAll(".resistor-card select, .part-stress")].every(control =>
         box(control).height >= 43.85 && box(control).bottom <= box(control.closest("foreignObject")).bottom),
       "the exposed-base controls fit inside their cards at phone width and keep touch-sized targets");
+    desktopControl.focus({ preventScroll: true });
+    const compactMenu = box(nearestPanel), compactEditor = box(desktopControl.parentElement), compactFrame = box(get("schematic"));
+    check(!nearestPanel.hidden && compactMenu.left >= 0 && compactMenu.right <= 320
+      && near(compactMenu.left - compactFrame.left, 12) && near(compactFrame.right - compactMenu.right, 12)
+      && near(compactMenu.top - compactEditor.bottom, 4)
+      && [...nearestList.children].every(option => box(option).height >= 44
+        && box(option.firstElementChild).right + 4 <= box(option.lastElementChild).left),
+      "nearest values retain two columns and 44 px touch targets on a phone");
+    desktopControl.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
+    desktopControl.blur();
     check(near(box(desktopControl).top - box(resistorCard).top, 44) && near(box(desktopControl).left - box(resistorCard).left, 8)
       && win.getComputedStyle(desktopControl).fontSize === "16px" && near(box(desktopMeta).top - box(resistorCard).top, 96)
       && near(box(desktopMeta.children[1]).top - box(desktopMeta.children[0]).bottom, 5)

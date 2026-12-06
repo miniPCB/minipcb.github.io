@@ -249,7 +249,7 @@
         get("resistorSuggestions").firstElementChild?.focus();
       });
     }
-    return { input, select, update, readInput };
+    return { row, input, select, update, readInput };
   }
 
   const toleranceDialog = get("customTolerance"), toleranceInput = get("customToleranceInput");
@@ -407,11 +407,13 @@
       .sort((a, b) => Math.abs(a.errorPct) - Math.abs(b.errorPct)).slice(0, 6);
     if (!distinct.length) { hideSuggestions(); return; }
     for (const choice of distinct) {
-      const button = put(suggestionList, "button", "", format(choice.resistanceOhms, "Ω"));
+      const button = put(suggestionList, "button");
       button.type = "button";
       button.setAttribute("role", "option");
       button.title = choice.mpn;
-      put(button, "span", "", `${choice.errorPct > 0 ? "+" : ""}${choice.errorPct.toFixed(2)}%`);
+      put(button, "span", "", format(choice.resistanceOhms, "Ω"));
+      const difference = choice.errorPct;
+      put(button, "small", "", difference === 0 ? "exact" : `${difference > 0 ? "+" : "−"}${Number(Math.abs(difference).toFixed(2))}%`);
       button.addEventListener("pointerdown", event => event.preventDefault());
       button.addEventListener("click", () => {
         drafts.delete(field.q.input);
@@ -421,9 +423,12 @@
         hideSuggestions();
       });
     }
-    const target = field.q.input.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
-    suggestionPanel.style.width = `${Math.min(Math.max(180, target.width + 44), frame.width - 16)}px`;
-    suggestionPanel.style.left = `${Math.min(target.left - frame.left, frame.width - parseFloat(suggestionPanel.style.width) - 8)}px`;
+    const target = field.q.row.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
+    const compact = schematic.hasAttribute("data-compact");
+    const width = compact ? frame.width - 24 : Math.min(Math.max(180, target.width), frame.width - 16);
+    const left = compact ? 12 : Math.min(target.left - frame.left, frame.width - width - 8);
+    suggestionPanel.style.width = `${width}px`;
+    suggestionPanel.style.left = `${left}px`;
     suggestionPanel.style.top = `${target.bottom - frame.top + 4}px`;
     suggestionPanel.hidden = false;
   }

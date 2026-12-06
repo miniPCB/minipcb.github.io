@@ -127,6 +127,22 @@ and exports within the task's existing authorization.
   at right. Refresh the list while typing and support keyboard and touch.
   Apply a known value within the current mode. When a choice replaces the
   calculated resistance, ask which quantity to solve and preserve other parts.
+- Use the [Voltage Divider](voltage_divider.html) and [LED Current](led_current.html)
+  `schematic-nearby` lists as the reference for Nearest catalog values.
+  Place the list 4 px below the resistance editor row. On desktop, align it
+  to the full row, including the unit control, widening as needed to fit
+  both columns on one line. In compact schematics, use the available
+  schematic width with 12 px side insets.
+
+  | Element | Formatting |
+  | --- | --- |
+  | Panel | 4 px padding, 1 px `#6a8ca5` border, 6 px corners, `#142535` background |
+  | Caption | 11 px system sans-serif in `#a8bece`, padding 2 px top, 3 px sides, 5 px bottom |
+  | Recommendation row | Full-width flex row with space between columns, 4 px minimum column gap, 5 px vertical and 3 px horizontal padding, 3 px corners |
+  | Left column | 13 px monospace in `#c6e3ff`, resistance in engineering units with a space before the unit, such as `4.7 kΩ` |
+  | Right column | 11 px monospace in `#a8bece`, right-aligned. Show `exact` for a match, otherwise show the signed percentage, typically with up to two decimal places and no trailing zeros |
+  | Interaction | Transparent rows by default, `#24445a` on hover or keyboard selection. Use content-height rows on desktop and at least 44 px touch targets at viewports up to 780 px |
+
 - Use these dimensions for detailed resistor cards, measured from the card's
   upper left.
 
