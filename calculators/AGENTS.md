@@ -398,13 +398,17 @@ and exports within the task's existing authorization.
 ### Optocoupler
 
 - [Optocoupler](optocoupler.html) is standalone and loads its device catalog
-  from `parts/optocouplers/`. Keep PC817 and OLS449 as the default choices
-  for an internal or exposed base. Show the device and package in the U1
-  selector and offer a base-emitter shunt for devices with an exposed base.
-  The driver resistor is horizontal with its card above. The pull-up resistor
-  is vertical with its card alongside. Resistors have ratings and catalog
-  controls, with construction menus reserved for circuits that support
-  insertion.
+  from `parts/optocouplers/`. The rail selects output topology independently
+  of the U1 device and shunt. Default to PC817 and Inverting, including
+  Inverting on recall of snapshots that predate the topology setting. Show
+  the device and package in U1 and offer the shunt checkbox for devices with
+  an exposed base. R3 always connects from base to emitter.
+- In Inverting, use R2 as the collector pull-up and VOUT at the collector.
+  In Non-inverting, connect the collector directly to the output supply,
+  take VOUT at the emitter, and place R2 from VOUT to output ground. Keep
+  the driver resistor horizontal with its card above. Keep R2 vertical
+  with its card alongside. Resistors have ratings and catalog controls, with
+  construction menus reserved for circuits that support insertion.
 - Spell out VDRIVER and VPULLUP. Draw the driver port horizontally and the
   pull-up port vertically, each with its own voltage and tolerance card.
   Leave pin numbers in the device data and label the overview with its
@@ -422,6 +426,10 @@ and exports within the task's existing authorization.
   device's nominal transfer ratio automatically and use its minimum and
   maximum for the driven tolerance sweep. Identify modeled bounds, the
   nominal basis, the datasheet conditions and the model temperature in the
-  report. Spell out current transfer ratio in reports.
+  report. Spell out current transfer ratio in reports. Solve the output
+  load line in collector-emitter voltage and reference the shunt current to
+  the emitter. Report the driven collector-emitter voltage and the device's
+  saturation test conditions separately from VOUT. Anchor the model to
+  published test conditions where possible.
 - Export the nominal LTspice netlist as `.cir` and keep the tolerance ranges
   in the schematic and Markdown reports.

@@ -42,6 +42,9 @@
     const min = name => number(range(name)[0]), max = name => number(range(name)[1]);
     const rows = () => [...get("partsListRows").rows].map(row => row.cells[0].textContent);
     const on = () => reading("on");
+    const mode = name => q(`.mode-choice[data-topology="${name}"]`);
+    const characteristic = name => [...get("characteristicsTable").tBodies[0].rows]
+      .find(row => row.cells[0].textContent === name)?.cells[1].textContent;
     const symbolWiring = () => [...doc.querySelectorAll("[data-optocoupler] line")]
       .filter(line => !line.closest("[data-led-emission]") && !line.hasAttribute("stroke-dasharray"));
     const cardBox = id => get(id).closest("foreignObject").getBoundingClientRect();
@@ -76,6 +79,9 @@
       && get("characteristicsTable").textContent.includes("Nominal current transfer ratio at datasheet conditions")
       && get("characteristicsTable").textContent.includes("Datasheet current transfer ratio range"),
       "U1 offers the device selection and the report identifies the transfer ratio basis");
+    check(mode("inverting").getAttribute("aria-pressed") === "true" && !mode("non-inverting").disabled
+      && get("resistance-3").value === "220" && get("resistance-3").parentElement.querySelector("select").value === "kΩ",
+      "new circuits default to Inverting with a 220 kΩ optional shunt");
     check(q('[data-optocoupler="pc817"]') && !q("[data-base-pin], [data-terminal]")
       && !/\b(?:A1|K2|C4|E3)\b/.test(q('[data-optocoupler="pc817"]').textContent),
       "the PC817 overview shows the device and its internal-base topology without terminal labels");
@@ -194,11 +200,13 @@
       && min("collector") < collectorBounds[0] && max("collector") > collectorBounds[1]
       && min("forward") === ledBounds[0] && max("forward") === ledBounds[1],
       "custom VPULLUP tolerance widens dark voltage and collector current without changing the isolated LED range");
+    mode("non-inverting").click();
     q("#calculatorMemory summary").click();
     q('[data-memory-restore="legacy"]').click(); await wait(50);
     check(get("driveTolerance").value === "0" && get("pullupTolerance").value === "0"
-      && min("drive") === 3.3 && get("schematicTitle").textContent === "Legacy interface",
-      "older saves restore with zero supply tolerance");
+      && min("drive") === 3.3 && get("schematicTitle").textContent === "Legacy interface"
+      && mode("inverting").getAttribute("aria-pressed") === "true" && get("resistance-3").value === "47",
+      "older saves restore the original shunt value in Inverting with zero supply tolerance");
     get("memoryClose").click();
     change("resistance-1", "10 kΩ");
     change("resistance-2", "10 Ω");
@@ -231,7 +239,7 @@
       const hasBase = id === "cny17-3";
       check(q(`[data-optocoupler="${id}"]`) && Boolean(q('[data-base-pin="6"]')) === hasBase
         && Boolean(get("baseShunt").offsetHeight) === hasBase
-        && q(`[data-exposed="${hasBase}"]`).getAttribute("aria-pressed") === "true"
+        && mode("inverting").getAttribute("aria-pressed") === "true"
         && get("partsListRows").lastElementChild.cells[1].textContent === partNumber
         && get("deviceSource").querySelector("a").href.endsWith(".pdf"),
         `${name} updates the schematic topology, BOM, and datasheet link`);
@@ -260,10 +268,10 @@
     check(Math.abs(reading("forward") - 0.02) < 1e-7 && Math.abs(on() - 0.1) < 0.01,
       "the PC817 meets the nominal forward and saturation diode anchors");
 
-    q('[data-exposed="true"]').click();
+    change("optocouplerPart", "ols449");
     check(q('[data-optocoupler="ols449"]') && q('[data-base-pin="4"]')
       && !/\b(?:A1|K6|C3|E5|B4)\b/.test(get("schematic").textContent),
-      "the exposed-base option loads the OLS449 and draws its base connection without pin labels");
+      "selecting OLS449 in U1 draws its exposed base without pin labels");
     const enclosure = q('[data-optocoupler="ols449"] rect');
     const symbolTop = enclosure.y.baseVal.value, symbolBottom = symbolTop + enclosure.height.baseVal.value;
     const greenLeads = symbolWiring();
@@ -290,6 +298,11 @@
     change(baseTolerance, "1");
     change("resistance-3", "47 kΩ");
     check(on() < 0.3, "a light base load allows the phototransistor to pull down again");
+    const vbe = number(characteristic("Base-emitter voltage"));
+    check(closeTo(number(characteristic("Base shunt current")), vbe / 47000, .0001)
+      && number(characteristic("Driven collector-emitter voltage with R3 open")) < on()
+      && characteristic("Datasheet saturation voltage") === "300 mV max at 1 mA LED, 5 mA collector",
+      "the report compares open-base and loaded VCE and accounts for the current diverted by R3");
     check(get("characteristicsTable").textContent.includes("1500% to 4000%") && get("deviceSource").querySelector("a").href.startsWith("https://www.skyworksinc.com/"),
       "the characteristics identify the calibrated CTR bounds and manufacturer source");
 
@@ -332,7 +345,7 @@
     check(saved?.state.device === "ols449" && saved.state.baseConnected && saved.state.driveTolerance === 2 && saved.state.pullupTolerance === 5
       && !Object.hasOwn(saved.state, "ctr"),
       "Memory captures the title, model, exposed-base connection, and both supply tolerances");
-    q('[data-exposed="false"]').click();
+    change("optocouplerPart", "pc817");
     check(!q("[data-base-pin]") && rows().join() === "R1,R2,U1", "switching to an internal base removes its shunt from the circuit");
     change("driveTolerance", "0"); change("pullupTolerance", "0");
     if (!get("calculatorMemory").open) q("#calculatorMemory summary").click();
@@ -359,8 +372,9 @@
       && cir.includes(".param RIN=") && cir.includes("R1 VDRIVER SENSE {RIN}") && cir.includes("VPULLUP VPULLUP 0 DC 5"),
       "the netlist carries the diode, transistor, optical source, input resistance, and actual shunt");
     const opticalGain = Number(cir.match(/^BPHOTO C_INTERNAL BASE I=\{([^*]+)/m)?.[1]);
-    check(closeTo(opticalGain, (27.5 / 751) * 1.08 * (1 + 1 / 12) * 1.0002, 1e-9),
-      "the nominal LTspice optical source uses the same catalog transfer ratio and test conditions");
+    check(closeTo(opticalGain, (27.5 / 109) * 1.08 * (1 + 1 / 1.3) * 1.0002, 1e-9)
+      && closeTo(opticalGain * .01 * (10 / 10.08) / (1 + 10 / 1.3) / 1.0002 * 15 / 27.5, .0003, .003),
+      "the LTspice optical source follows the catalog ratio and the OLS449 lower photocurrent anchor");
     get("markdownDownload").click();
     const markdown = await payload[1].text();
     check(markdown.includes("## Parts list") && markdown.includes("Collector current range") && markdown.includes("Dark output range")
@@ -383,6 +397,55 @@
       && port.querySelector("[data-net-label]").getAttribute("font-size") === "20"),
       "the exported supply symbols keep their stroke color and net label typography");
     check(matchesOutputStyle(svg, false), "the SVG export preserves the VOUT terminal's formatting");
+
+    change("pullupTolerance", "0");
+    const inverted = { on: on(), off: reading("off"), low: min("on"), high: max("on"), current: reading("collector"),
+      vbe: characteristic("Base-emitter voltage") };
+    mode("non-inverting").click();
+    const outputJunction = q('[data-wire-junction][data-wire-net="VOUT"]');
+    const shuntReturn = q('[data-base-pin="4"] line[data-wire-net="VOUT"][x2="' + outputJunction.getAttribute("cx") + '"]');
+    check(mode("non-inverting").getAttribute("aria-pressed") === "true" && q('[data-optocoupler="ols449"]')
+      && get("baseShunt").checked && shuntReturn.getAttribute("y2") === outputJunction.getAttribute("cy")
+      && matchesOutputStyle(doc, false) && box(outputJunction).top < partBox("R2").top,
+      "switching topology retains the device and shunt and connects R3 to emitter VOUT above the pull-down");
+    check(Math.abs(on() + inverted.on - 5) < .0001 && Math.abs(reading("off") + inverted.off - 5) < .0001
+      && Math.abs(min("on") + inverted.high - 5) < .0001 && Math.abs(max("on") + inverted.low - 5) < .0001
+      && reading("collector") === inverted.current && characteristic("Base-emitter voltage") === inverted.vbe,
+      "moving the load preserves the DC current and VBE while reversing driven and dark output levels and bounds");
+    check(cardBox("resistance-2").top > box(q('[data-net-label="VOUT"]')).bottom
+      && cardBox("optocouplerPart").top > cardBox("drive").bottom,
+      "non-inverting cards clear the desktop VOUT label and driver editor");
+    const shuntedOutput = on();
+    change("baseShunt", false);
+    check(on() > shuntedOutput && rows().join() === "R1,R2,U1"
+      && mode("non-inverting").getAttribute("aria-pressed") === "true",
+      "the U1 checkbox opens the shunt in non-inverting mode without changing the topology");
+    change("baseShunt", true);
+    get("ltspiceDownload").click();
+    const emitterCir = await payload[1].text();
+    check(emitterCir.includes("R2 OUT 0 4700") && emitterCir.includes("RC VPULLUP C_INTERNAL 8")
+      && emitterCir.includes("QPHOTO C_INTERNAL BASE OUT PHOTO_NPN") && emitterCir.includes("R3 BASE OUT 47000")
+      && emitterCir.includes("RDARK C_INTERNAL OUT") && emitterCir.includes("V(C_INTERNAL,OUT)")
+      && emitterCir.includes("Collector_emitter_V PARAM V(VPULLUP,OUT)"),
+      "the non-inverting LTspice model and measurements use the emitter as the local reference");
+    get("markdownDownload").click();
+    check((await payload[1].text()).includes("| Output topology | Non-inverting |"), "Markdown identifies the non-inverting output");
+    payload = null;
+    get("downloadCircuit").click();
+    for (let attempt = 0; !payload && attempt < 20; attempt++) await wait(25);
+    const emitterSvg = new DOMParser().parseFromString(await payload[1].text(), "image/svg+xml");
+    check(matchesOutputStyle(emitterSvg, false) && emitterSvg.querySelector('[data-output-topology="non-inverting"] [data-base-pin] [data-wire-net="VOUT"]'),
+      "the exported non-inverting drawing keeps the shunt on VOUT");
+    get("memorySave").click();
+    const emitterSave = JSON.parse(localStorage.getItem(key)).entries.find(entry => entry.state.topology === "non-inverting");
+    mode("inverting").click();
+    q("#calculatorMemory summary").click();
+    q(`[data-memory-restore="${emitterSave.id}"]`).click();
+    await wait(50);
+    check(mode("non-inverting").getAttribute("aria-pressed") === "true" && get("baseShunt").checked,
+      "Memory restores the non-inverting topology and its shunt");
+    get("memoryClose").click();
+
     frame.style.width = "320px";
     await wait(200);
     check(get("schematic").hasAttribute("data-compact") && doc.documentElement.scrollWidth <= 320
@@ -405,8 +468,22 @@
       "the compact schematic pairs the resistors with their cards and keeps the driver arrow at the free end of the feed");
     check(["VDRIVER", "VPULLUP"].every(name => matchesSourceStyle(name, true)),
       "compact source symbols use the divider's smaller heads and labels while retaining the 20 px leads");
+    check(matchesOutputStyle(doc, true) && box(q('[data-net-label="VOUT"]')).bottom < cardBox("resistance-2").top,
+      "compact emitter VOUT matches the terminal style and clears the pull-down card");
+    mode("inverting").click();
     check(matchesOutputStyle(doc, true) && box(q('[data-net-label="VOUT"]')).top > cardBox("resistance-2").bottom,
-      "compact VOUT matches the divider's terminal layout and the label clears the pull-up card");
+      "compact collector VOUT clears the pull-up card");
+    change("optocouplerPart", "cny17-3");
+    change("baseShunt", false);
+    change("drive", "5.492 V"); change("resistance-2", "1 kΩ"); change("pullup", "2.75 V");
+    check(Math.abs(reading("forward") - .01) < 1e-5 && Math.abs(on() - .25) < .01,
+      "the CNY17-3 model reproduces its typical 250 mV at 10 mA LED current and 2.5 mA collector current");
+    change("drive", "1.49 V"); change("resistance-2", "22 kΩ"); change("pullup", "5 V");
+    check(on() < .4, "at 1 mA LED current the open-base CNY17-3 has enough drive for the light load");
+    change("baseShunt", true); change("resistance-3", "100 kΩ");
+    check(on() > .4, "at the same operating point a 100 kΩ shunt can prevent a low on-state VCE");
+    change("resistance-3", "220 kΩ");
+    check(on() < .4, "a larger shunt leaves more drive to reach a low VCE under those conditions");
     get("characteristicsToggle").click();
     check(!get("characteristicsDrawer").inert && !get("calculatorMemory").open, "the characteristics drawer works at phone width");
   } catch (error) { failures.push(error.stack || String(error)); }
