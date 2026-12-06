@@ -101,6 +101,18 @@ and exports within the task's existing authorization.
   the offsets in compact layouts and circuit exports.
 - Draw LED emission as two short parallel arrows with open heads angled
   downward about 45° away from the diode.
+- Use the [Optocoupler](optocoupler.html) phototransistor as the BJT
+  drawing reference. In the upright layout, draw a vertical 32 px base bar
+  with the base lead perpendicular to its midpoint when the pin is exposed.
+  Put the collector above the emitter and use separate diagonal legs with a
+  24 px horizontal run and about 14 px of rise or fall. Use 3 px symbol
+  strokes at full size and 2 px strokes in the compact schematic.
+- Draw the emitter arrowhead as a filled triangle in the symbol color,
+  12 px long along the emitter leg and 12 px wide across it in both
+  layouts. For NPN, point it away from the base with its tip at the emitter
+  bend. For PNP, point it toward the base along the emitter leg and leave
+  clearance to the base bar. Keep arrowheads clear of unrelated wiring and
+  preserve their shape and size in exports.
 
 ### Schematic editors and readouts
 

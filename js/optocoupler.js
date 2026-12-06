@@ -566,7 +566,7 @@
   function arrow(host, x1, y1, x2, y2, color) {
     wire(host, x1, y1, x2, y2, color);
     const angle = Math.atan2(y2 - y1, x2 - x1);
-    svg(host, "path", { d: "M-7 -4 L0 0 L-7 4 Z", fill: color, stroke: "none",
+    svg(host, "path", { d: "M-12 -6 L0 0 L-12 6 Z", fill: color, stroke: "none",
       transform: `translate(${x2} ${y2}) rotate(${angle * 180 / Math.PI})` });
   }
 
