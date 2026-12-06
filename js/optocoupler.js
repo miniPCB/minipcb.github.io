@@ -13,6 +13,7 @@
   };
   const toleranceChoices = [0.1, 0.25, 0.5, 1, 2, 5];
   const ratingPercentages = [100, 90, 80, 75, 60, 50, 40, 25, 20, 10, 5, 1];
+  const stressMetrics = [["p", "Pstress"], ["v", "Vstress"]];
   const tnpwId = "vishay-tnpw-e3";
   const net = "#54d2ff", known = "#6ee7ac", calculated = "#ff8e8e", muted = "#a8bece";
   const lead = 20, photoKneeV = 0.001;
@@ -236,9 +237,11 @@
   const pullupCard = supplyCard("VPULL", "Pull-up voltage", "pullup");
   const resistorCards = state.resistors.map((_, index) => {
     const field = card(), id = `R${index + 1}`;
-    const role = ["Series", "Pull-up", "Base"][index], caption = `${id} · ${role}`;
-    const header = put(field.body, "div", "component-header", `${id} `);
-    put(header, "span", "component-role", role);
+    field.body.classList.add("resistor-card");
+    put(field.body, "div", "component-header", id);
+    const failure = put(field.body, "span", "resistor-failure", "FAIL");
+    failure.hidden = true;
+    failure.title = "Nominal resistor stress exceeds the design limit";
     const q = quantity(field.body, `resistance-${index + 1}`, `${id} resistance`, ["Ω", "kΩ", "MΩ"],
       () => state.resistors[index].value, value => updateResistor(index, { value }), index);
     const meta = put(field.body, "div", "resistor-meta"), tolerance = put(meta, "select"), footprint = put(meta, "select");
@@ -248,17 +251,18 @@
     options(footprint, ["0805"]);
     tolerance.addEventListener("change", () => { updateResistor(index, { tolerance: Number(tolerance.value) }); refresh(); });
     footprint.addEventListener("change", () => { updateResistor(index, { footprint: footprint.value }); refresh(); });
-    const stress = put(field.body, "div", "part-stress");
-    const stats = ["Pstress", "Vstress"].map(label => {
-      const button = put(stress, "button");
-      button.type = "button";
-      put(button, "span", "", label);
-      const display = put(button, "strong", "", "—");
-      button.setAttribute("aria-label", `${id} ${label} ratings and design limits`);
-      button.addEventListener("click", () => openRatings(index));
-      return display;
+    const ratingButton = put(field.body, "button", "part-stress");
+    ratingButton.type = "button";
+    ratingButton.setAttribute("aria-label", `${id} Pstress and Vstress ratings and design limits`);
+    ratingButton.setAttribute("aria-haspopup", "dialog");
+    ratingButton.setAttribute("aria-controls", "resistorRatings");
+    ratingButton.addEventListener("click", () => openRatings(index));
+    const stats = stressMetrics.map(([, label]) => {
+      const cell = put(ratingButton, "span", "stress-cell");
+      put(cell, "span", "stress-label", label);
+      return put(cell, "span", "stress-value", "—");
     });
-    return { ...field, id, caption, q, tolerance, footprint, stats };
+    return { ...field, id, q, tolerance, footprint, stats, failure, ratingButton };
   });
   const deviceCard = card(), deviceFields = put(deviceCard.body, "div", "device-fields");
   const partLabel = put(deviceFields, "label"), partHeading = put(partLabel, "span", "component-header", "U1 ");
@@ -383,7 +387,7 @@
     state.voltageLimit = Number(get("resistorVoltageLimit").value);
     get("resistorRatings").close();
     refresh();
-    resistorCards[ratingIndex].stats[0].parentElement.focus();
+    resistorCards[ratingIndex].ratingButton.focus();
   });
 
   function label(host, x, y, content, size, fill = muted, attrs = {}) {
@@ -434,28 +438,42 @@
       transform: `translate(${x2} ${y2}) rotate(${angle * 180 / Math.PI})` });
   }
 
+  function resistorCardLayout(width, narrow) {
+    const compact = narrow || width < 240;
+    const inset = compact ? 8 : 12, controlHeight = compact ? 44 : 36;
+    const valueTop = compact ? 44 : 34, metaGap = compact ? 5 : 12;
+    const metaTop = valueTop + controlHeight + (compact ? 8 : 12);
+    const stackedMeta = width < 172, stackedStress = width - 2 * inset < 180;
+    const extraRow = stackedMeta ? controlHeight + metaGap : 0;
+    const stressTop = metaTop + controlHeight + extraRow + 8;
+    const height = (compact ? 198 : 156) + extraRow;
+    return { compact, inset, controlHeight, valueTop, metaTop, metaGap, stackedMeta, stackedStress, stressTop, height };
+  }
+
   function circuitLayout(width, narrow, hasBase, shunt) {
     const drawingWidth = Math.min(width, 920), margin = 12 + (width - drawingWidth) / 2;
     const top = 140, supplyHeight = 86, symbolReach = lead + resistorHalfLength(narrow);
     const deviceHeight = hasBase ? 142 : 94;
     const driverWidth = narrow ? Math.min(186, Math.max(106, width * .28)) : Math.min(212, Math.max(150, drawingWidth * .19));
-    const seriesWidth = narrow ? Math.min(232, width - driverWidth - 2 * margin - 8) : Math.min(232, drawingWidth * .27);
-    const seriesHeight = seriesWidth < 152 ? 238 : 190;
-    const seriesTop = narrow ? top + deviceHeight + 12 : top;
-    const driverY = seriesTop + seriesHeight + 29;
-    const railWidth = Math.min(232, drawingWidth * .23), railGap = narrow ? 34 : 44;
+    const narrowSeriesWidth = Math.min(252, width - driverWidth - 2 * margin - 8);
+    const railWidth = Math.min(252, drawingWidth * .28, drawingWidth - 490), railGap = narrow ? 34 : 44;
     const pinSpacing = narrow ? Math.min(136, Math.max(64, width * .25)) : 136;
-    const a = narrow ? Math.max(24, margin + seriesWidth / 2 - symbolReach) : width - margin - railWidth - railGap - pinSpacing;
+    const a = narrow ? Math.max(24, margin + narrowSeriesWidth / 2 - symbolReach) : width - margin - railWidth - railGap - pinSpacing;
     const c = a + pinSpacing;
     const driverX = narrow ? width - margin - driverWidth : margin;
     const driverStart = narrow ? width - margin - 9 : driverX + driverWidth + 10;
     const seriesX = narrow ? a + symbolReach : (a + driverStart + 28) / 2;
+    const seriesWidth = narrow ? narrowSeriesWidth : Math.min(252, 2 * (seriesX - driverX - driverWidth - 8));
+    const seriesCard = resistorCardLayout(seriesWidth, narrow);
+    const seriesTop = narrow ? top + deviceHeight + 12 : top;
+    const driverY = seriesTop + seriesCard.height + 29;
     const driverEnd = narrow ? seriesX + symbolReach : seriesX - symbolReach;
-    const right = c + railGap, rightWidth = Math.min(232, width - margin - right);
+    const right = c + railGap, rightWidth = Math.min(252, width - margin - right);
     const pullupTop = narrow ? driverY + 43 : top;
     const pullupStart = pullupTop + 20, pullupEnd = pullupTop + 65;
     const pullupResistorTop = pullupTop + supplyHeight + 8;
-    const pullupResistorHeight = rightWidth < 152 ? 238 : 190;
+    const railCard = resistorCardLayout(rightWidth, narrow);
+    const pullupResistorHeight = railCard.height;
     const r2Y = pullupResistorTop + pullupResistorHeight / 2;
     const upper = pullupResistorTop + pullupResistorHeight + 34;
     const lower = upper + 102, baseTop = lower + 30;
@@ -468,10 +486,10 @@
       deviceBox: { x: narrow ? (width - deviceWidth) / 2 : a - 38 - deviceWidth,
         y: narrow ? top : upper - 10, width: deviceWidth, height: deviceHeight },
       driverBox: { x: driverX, y: narrow ? driverY - 29 - supplyHeight : driverY - supplyHeight / 2, width: driverWidth, height: supplyHeight },
-      seriesBox: { x: seriesX - seriesWidth / 2, y: seriesTop, width: seriesWidth, height: seriesHeight },
+      seriesBox: { x: seriesX - seriesWidth / 2, y: seriesTop, width: seriesWidth, ...seriesCard },
       pullupBox: { x: right, y: pullupTop, width: rightWidth, height: supplyHeight },
-      pullupResistorBox: { x: right, y: pullupResistorTop, width: rightWidth, height: pullupResistorHeight },
-      baseBox: { x: right, y: baseTop, width: rightWidth, height: pullupResistorHeight }
+      pullupResistorBox: { x: right, y: pullupResistorTop, width: rightWidth, ...railCard },
+      baseBox: { x: right, y: baseTop, width: rightWidth, ...railCard }
     };
   }
 
@@ -513,8 +531,12 @@
     wire(coupler, c, y + 22, c, lower);
     pin(c - 4, upper + 33, "C", "collector");
     pin(c - 4, lower - 8, "E", "emitter");
-    arrow(coupler, a + 14, y - 22, b - 5, y - 13, "#ffcf73");
-    arrow(coupler, a + 14, y - 11, b - 5, y - 4, "#ffcf73");
+    const light = svg(coupler, "g", { "data-led-emission": "", fill: "none", stroke: "#ffcf73", "stroke-width": 1.7 });
+    for (const offset of [-7, 3]) {
+      const tipX = a + 27, tipY = y + offset - 13;
+      wire(light, a + 14, y + offset, tipX, tipY, "#ffcf73");
+      svg(light, "path", { d: `M${tipX - 6} ${tipY}h6v6` });
+    }
     wire(circuit, a, lower, a, groundY);
     wire(circuit, c, lower, c, groundY);
     const outputY = upper - 12, terminal = c + (narrow ? 45 : 60);
@@ -540,22 +562,50 @@
     ground(circuit, c, groundY, "OUT GND", narrow);
   }
 
-  function exportCard(name, value, { x, y, width, height }, component) {
+  function exportCard(name, value, { x, y, width, height }) {
     const group = svg(artwork, "g", { "data-export-card": "" });
     svg(group, "rect", { x, y, width, height, rx: 10, fill: "#142535", stroke: "#2b475b" });
     fit(label(group, x + 8, y + 24, name, 16, known), width - 16);
     svg(group, "rect", { x: x + 8, y: y + 33, width: width - 16, height: 44, rx: 8, fill: "#1e3547", stroke: "#6a8ca5" });
     fit(label(group, x + 14, y + 61, value, 16, known), width - 28);
-    if (component) {
-      const { part, stress } = component;
-      const settings = `±${part.tolerance}% · ${part.footprint}`;
-      fit(label(group, x + 8, y + 108, settings, 15), width - 16);
-      wire(group, x + 8, y + 132, x + width - 8, y + 132, "#2b4152");
-      for (const [index, [name, value]] of [["Pstress", stress.p], ["Vstress", stress.v]].entries()) {
-        fit(label(group, x + 8, y + 151 + index * 18, `${name} ${percent(value)}`, 13,
-          value > 100 * (1 + 1e-12) ? calculated : known), width - 16);
-      }
+  }
+
+  function stressColor(value) {
+    if (!Number.isFinite(value)) return muted;
+    if (value > 100 * (1 + 1e-12)) return calculated;
+    return value >= 100 ? "#ffba52" : known;
+  }
+
+  function exportResistorCard(id, part, stress, box) {
+    const { x, y, width, height, compact, inset, controlHeight, valueTop, metaTop, metaGap, stackedMeta, stackedStress, stressTop } = box;
+    const group = svg(artwork, "g", { "data-export-card": "", "data-resistor-card": id });
+    svg(group, "rect", { x, y, width, height, rx: 10, fill: "#142535" });
+    label(group, x + 12, y + 24, id, 18, known);
+    if (stress.failed) {
+      svg(group, "rect", { x: x + width - 58, y: y + 6, width: 46, height: 22, rx: 6, fill: "#502b35", stroke: calculated });
+      label(group, x + width - 35, y + 21, "FAIL", 12, calculated, { "text-anchor": "middle" });
     }
+    const left = x + inset, inner = width - 2 * inset, column = stackedMeta ? inner : (inner - metaGap) / 2;
+    const controls = [
+      [format(part.value, "Ω"), left, valueTop, inner, compact ? 18 : 24, known],
+      [`±${part.tolerance}%`, left, metaTop, column, compact ? 16 : 20, "#c6d7e5"],
+      [part.footprint, stackedMeta ? left : left + column + metaGap,
+        stackedMeta ? metaTop + controlHeight + metaGap : metaTop, column, compact ? 16 : 20, known]
+    ];
+    for (const [content, fieldX, top, fieldWidth, size, color] of controls) {
+      svg(group, "rect", { x: fieldX, y: y + top, width: fieldWidth, height: controlHeight, rx: 6, fill: "#1e3547", stroke: "#6a8ca5" });
+      fit(label(group, fieldX + 9, y + top + controlHeight / 2, content, size, color,
+        { "dominant-baseline": "central" }), fieldWidth - 18);
+    }
+    wire(group, left, y + stressTop, left + inner, y + stressTop, "#2b4152");
+    const cellWidth = stackedStress ? inner : (inner - 12) / 2;
+    stressMetrics.forEach(([key, name], index) => {
+      const cellX = left + (stackedStress ? 0 : index * (cellWidth + 12));
+      const baseline = y + stressTop + 17 + (stackedStress ? index * 23 : 0);
+      label(group, cellX, baseline, name, 10.5);
+      fit(label(group, cellX + cellWidth, baseline, percent(stress[key]), 16, stressColor(stress[key]),
+        { "text-anchor": "end" }), cellWidth - 47);
+    });
   }
 
   function draw(stresses) {
@@ -607,8 +657,15 @@
       field.host.style.display = visible ? "" : "none";
       if (!visible) return;
       const box = resistorBoxes[index], part = state.resistors[index];
-      place(field, box);
-      exportCard(field.caption, format(part.value, "Ω"), box, { part, stress: stresses[index] });
+      position(field.host, box.x, box.y, box.width, box.height);
+      field.body.toggleAttribute("data-compact-card", box.compact);
+      field.body.toggleAttribute("data-stacked-meta", box.stackedMeta);
+      field.body.toggleAttribute("data-stacked-stress", box.stackedStress);
+      for (const [name, property] of [["inset", "inset"], ["row-height", "controlHeight"], ["value-top", "valueTop"],
+        ["meta-top", "metaTop"], ["meta-gap", "metaGap"], ["stress-top", "stressTop"]]) {
+        field.body.style.setProperty(`--card-${name}`, `${box[property]}px`);
+      }
+      exportResistorCard(field.id, part, stresses[index], box);
     });
     drawCircuit(device, layout, narrow, stresses);
     const tiles = [
@@ -771,9 +828,11 @@
       field.q.update();
       field.tolerance.value = part.tolerance;
       field.footprint.value = part.footprint;
-      [stress?.p, stress?.v].forEach((value, at) => {
-        field.stats[at].textContent = percent(value);
-        field.stats[at].toggleAttribute("data-overload", value > 100 * (1 + 1e-12));
+      field.failure.hidden = !stress?.failed;
+      stressMetrics.forEach(([key], at) => {
+        const value = stress?.[key], display = field.stats[at];
+        display.textContent = display.title = percent(value);
+        display.style.color = stressColor(value);
       });
     });
     draw(stresses);

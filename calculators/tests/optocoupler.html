@@ -60,8 +60,26 @@
       "the schematic represents the two supply connections with net labels");
     check(["drive", "pullup", "resistance-1", "resistance-2"].every(id => {
       const input = get(id), host = input.closest("foreignObject");
-      return host && host.closest("#schematic") && input.getBoundingClientRect().height >= 44;
+      return host && host.closest("#schematic") && input.getBoundingClientRect().height >= 36;
     }), "both supplies and resistors have active information cards inside the schematic");
+    const resistorCard = get("resistance-1").closest(".resistor-card");
+    const desktopControl = get("resistance-1"), desktopMeta = resistorCard.querySelector(".resistor-meta");
+    const desktopStress = resistorCard.querySelector(".part-stress");
+    const box = node => node.getBoundingClientRect();
+    const near = (actual, expected) => Math.abs(actual - expected) < .15;
+    check(near(box(resistorCard).width, 252) && near(box(resistorCard).height, 156)
+      && near(box(desktopControl).top - box(resistorCard).top, 34) && near(box(desktopControl).left - box(resistorCard).left, 12)
+      && near(box(desktopControl).height, 36) && win.getComputedStyle(desktopControl).fontSize === "24px"
+      && near(box(desktopMeta).top - box(resistorCard).top, 82) && win.getComputedStyle(desktopMeta).columnGap === "12px"
+      && near(box(desktopStress).top - box(desktopMeta).bottom, 8)
+      && win.getComputedStyle(desktopStress.querySelector(".stress-value")).fontSize === "16px",
+      "the full-size resistor card follows the reference dimensions and stress typography");
+    const emissions = [...doc.querySelectorAll("[data-led-emission] line")].map(line => ({
+      dx: line.x2.baseVal.value - line.x1.baseVal.value, dy: line.y2.baseVal.value - line.y1.baseVal.value
+    }));
+    check(emissions.length === 2 && emissions.every(({ dx, dy }) => dx > 0 && dy === -dx && Math.hypot(dx, dy) < 22)
+      && q("[data-led-emission]").getAttribute("fill") === "none" && doc.querySelectorAll("[data-led-emission] path").length === 2,
+      "the diode emits a short pair of parallel diagonal arrows");
     const driver = port("VDRV"), pullup = port("VPULL");
     const driverBounds = driver.getBoundingClientRect(), pullupBounds = pullup.getBoundingClientRect();
     const driverCard = cardBox("drive"), pullupCard = cardBox("pullup");
@@ -126,6 +144,17 @@
       "resistor values show six distinct catalog suggestions");
     get("resistorSuggestions").firstElementChild.click();
     check(get("partsListRows").rows[0].cells[1].textContent.startsWith("TNPW"), "selecting a suggestion applies a catalog part and updates the BOM");
+    desktopStress.click();
+    check(get("resistorRatings").open && get("resistorRatingsTitle").textContent.startsWith("R1"),
+      "the stress row opens the selected resistor's ratings");
+    get("resistorPowerLimit").value = "1";
+    get("resistorRatingsForm").requestSubmit();
+    check(doc.activeElement === desktopStress && !get("resistorRatings").open && !resistorCard.querySelector(".resistor-failure").hidden
+      && win.getComputedStyle(desktopStress.querySelector(".stress-value")).color === "rgb(255, 142, 142)",
+      "an over-limit rating marks the card and returns focus to the stress row");
+    desktopStress.click();
+    get("resistorPowerLimit").value = "100";
+    get("resistorRatingsForm").requestSubmit();
     press(get("schematicTitle"));
     get("titleInput").value = "Isolated interface";
     get("titleEditor").requestSubmit();
@@ -173,9 +202,14 @@
       && ["drive", "pullup", "resistance-1", "resistance-2", "resistance-3", "optocouplerPart"].every(id => {
         const input = get(id), box = input.getBoundingClientRect(), host = input.closest("foreignObject").getBoundingClientRect();
         return box.width >= 40 && box.height >= 44 && box.right <= 320 && box.bottom <= host.bottom;
-      }) && [...doc.querySelectorAll(".part-stress button")].every(button =>
-        button.getBoundingClientRect().bottom <= button.closest("foreignObject").getBoundingClientRect().bottom),
+      }) && [...doc.querySelectorAll(".resistor-card select, .part-stress")].every(control =>
+        box(control).height >= 43.85 && box(control).bottom <= box(control.closest("foreignObject")).bottom),
       "the exposed-base controls fit inside their cards at phone width and keep touch-sized targets");
+    check(near(box(desktopControl).top - box(resistorCard).top, 44) && near(box(desktopControl).left - box(resistorCard).left, 8)
+      && win.getComputedStyle(desktopControl).fontSize === "16px" && near(box(desktopMeta).top - box(resistorCard).top, 96)
+      && near(box(desktopMeta.children[1]).top - box(desktopMeta.children[0]).bottom, 5)
+      && near(box(desktopStress).top - box(desktopMeta).bottom, 8),
+      "the compact card reflows the controls while keeping the reference spacing and font size");
     const compactSeries = partBox("R1"), compactSeriesCard = cardBox("resistance-1"), compactDriver = port("VDRV");
     check(compactSeriesCard.bottom < compactSeries.top && compactSeriesCard.left < compactSeries.left
       && compactSeriesCard.right > compactSeries.right && compactDriver.y1.baseVal.value === compactDriver.y2.baseVal.value

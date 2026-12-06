@@ -48,6 +48,10 @@ not add a permission or confirmation step to an authorized task.
   and exports; the separate voltage information box does not replace that label.
 - Component symbols retain their role colors: green for known, red for calculated,
   yellow for missing data. Do not extend symbol color along arbitrary wire runs.
+- Draw LED emission as two short, parallel arrows beside the diode, angled
+  about 45° away from it with open arrowheads, as in LED Current. In
+  optocouplers, aim toward the detector and leave a clear gap between the
+  arrowheads and the detector symbol.
 - Use European (IEC rectangular) resistor symbols for miniPCB calculator drawings,
   including divider parts and the load. Keep an open load visible as a faint,
   unfilled resistor with its Open label; it remains electrically absent.
@@ -85,13 +89,28 @@ not add a permission or confirmation step to an authorized task.
   Retain the backing source fields required by direct editors and the solver,
   with their container hidden and inert; do not expose it during validation.
   A part's focused Options editor may still expose its catalog-specific settings.
-- Match the LED Current and Voltage Divider information cards. Use the dark
-  `#142535` block, a role-colored monospaced reference above the value, and an
-  inset editable field with `#1e3547` fill and `#6a8ca5` border. Place the unit
-  selector with the value. Put resistor tolerance and package together below
-  it, followed by a `#2b4152` divider and the Pstress and Vstress readouts.
-  Reflow tight card rows on phones and keep card edges clear of nearby wiring
-  and labels. Keep exported SVG readouts beside their components.
+- Use Voltage Divider's full-size resistor card and LED Current's compact card
+  as the formatting references. Measure offsets from the upper left of the card.
+
+  | Element | Full-size card | Compact card |
+  | --- | --- | --- |
+  | Card | 252 × 156 px where space permits, 12 px field inset | 198 px tall before any extra control rows, 8 px field inset |
+  | Reference | Bare ref des, 18 px monospace, 12 px from the left and baseline at 24 px | Same |
+  | Value and unit | Top at 34 px, 36 px high, 24 px value, 3 px gap to a separate unit selector when present | Top at 44 px, 44 px high, 16 px native editor text |
+  | Tolerance and package | Top at 82 px, 36 px high, two equal columns and a 12 px gap, 20 px text | Top at 96 px, 44 px high, 5 px gap, 16 px native editor text |
+  | Stress divider | 8 px below the controls, 1 px high | Same |
+  | Pstress and Vstress | 10.5 px muted labels left-aligned, 16 px percentages right-aligned, 12 px between cells | Same typography, stack cells at a 23 px pitch when the inner width is below 180 px |
+
+  Use a borderless `#142535` card with 10 px corners. Use `#1e3547` fill,
+  `#6a8ca5` 1 px borders, and 6 px corners for editable controls. Use `#c6d7e5`
+  for tolerance, `#6ee7ac` for known values and package, and `#2b4152` for
+  the stress divider. Over-limit stresses use red `#ff8e8e` and a compact
+  FAIL badge beside the ref des. Keep each label and percentage on one line.
+  Stack tolerance above package where the labels and dropdown arrows cannot
+  fit in two columns, and grow the card by the added row and gap. Give each
+  mobile control a 44 px touch target, including entry to the ratings dialog.
+  Keep card edges clear of wiring and labels. Carry the same hierarchy,
+  insets, alignment, and colors into the exported schematic.
 - Put the green Known and red Calculated keys in that order inside the circuit
   frame so circuit-image exports retain them. Keep the four nominal operating-point
   blocks inside the frame, beneath the circuit and above the keys, without a
