@@ -671,10 +671,10 @@
     }
     wire(circuit, a, lower + optocouplerLead, a, inputGroundY);
     wire(circuit, c, nonInverting ? r2Y + reach : lower + optocouplerLead, c, groundY);
-    const terminal = c + (narrow ? 45 : 60), terminalRadius = narrow ? 4 : 6;
+    const terminal = c + (narrow ? 45 : 60), terminalRadius = narrow ? 4 : 6, junctionRadius = narrow ? 4 : 5;
     svg(circuit, "line", { x1: c, y1: outputY, x2: terminal - terminalRadius, y2: outputY, ...outputNet,
       "stroke-width": narrow ? 2.5 : 4, "data-output-net": "VOUT" });
-    svg(circuit, "circle", { cx: c, cy: outputY, r: narrow ? 4 : 5, fill: calculated,
+    svg(circuit, "circle", { cx: c, cy: outputY, r: junctionRadius, fill: calculated,
       "data-wire-junction": "", "data-wire-net": "VOUT" });
     svg(circuit, "circle", { cx: terminal, cy: outputY, r: terminalRadius, fill: "#101823", ...outputNet,
       "data-output-terminal": "VOUT" });
@@ -688,13 +688,16 @@
       wire(coupler, baseX, y, baseX, lower + optocouplerLead, known);
       wire(base, baseX, lower + optocouplerLead, baseX, baseY);
       if (shunt) {
-        const returnY = nonInverting ? outputY : groundY;
+        const returnY = nonInverting ? r3Y + reach + 12 : groundY;
         wire(base, baseX, baseY, baseX, r3Y - reach);
         resistor(base, baseX, r3Y, "R3", narrow, stresses[2].failed);
         const returnNet = nonInverting ? outputNet : { stroke: net };
         svg(base, "line", { x1: baseX, y1: r3Y + reach, x2: baseX, y2: returnY, ...returnNet });
         svg(base, "line", { x1: baseX, y1: returnY, x2: c, y2: returnY, ...returnNet });
-        if (!nonInverting) svg(base, "circle", { cx: c, cy: returnY, r: 3.5, fill: net });
+        if (nonInverting) {
+          svg(base, "circle", { cx: c, cy: returnY, r: junctionRadius, fill: calculated,
+            "data-wire-junction": "", "data-wire-net": "VOUT" });
+        } else svg(base, "circle", { cx: c, cy: returnY, r: 3.5, fill: net });
       } else svg(base, "circle", { cx: baseX, cy: baseY, r: 4, fill: "#101823", stroke: net });
     }
     ground(circuit, a, inputGroundY, "IN GND", narrow);

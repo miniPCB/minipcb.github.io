@@ -115,6 +115,21 @@
         && name.getAttribute("font-family") === "Consolas, 'Courier New', monospace"
         && at(name, "x") === x + dx && at(name, "y") === y + dy;
     };
+    const hasOffsetShunt = root => {
+      const circuit = root.querySelector('[data-output-topology="non-inverting"]');
+      const tap = circuit?.querySelector('[data-output-net="VOUT"]');
+      if (!tap) return false;
+      const x = tap.getAttribute("x1"), outputY = Number(tap.getAttribute("y1"));
+      const rail = circuit.querySelector(`:scope > line[data-wire-net="VOUT"][x1="${x}"][x2="${x}"]`);
+      const branch = circuit.querySelector(`[data-base-pin] line[data-wire-net="VOUT"][x2="${x}"]`);
+      if (!rail || !branch) return false;
+      const shuntY = Number(branch.getAttribute("y2"));
+      const dots = [...circuit.querySelectorAll(`circle[data-wire-junction][data-wire-net="VOUT"][cx="${x}"]`)];
+      return branch.getAttribute("y1") === branch.getAttribute("y2") && Number(branch.getAttribute("x1")) < Number(x)
+        && Number(rail.getAttribute("y1")) < shuntY && shuntY < outputY && outputY < Number(rail.getAttribute("y2"))
+        && dots.length === 2 && [shuntY, outputY].every(y => dots.some(dot =>
+          Number(dot.getAttribute("cy")) === y && dot.getAttribute("fill") === "#ff8e8e"));
+    };
     const matchesSourceStyle = (name, compact) => {
       const [fontSize, labelGap, span, depth, strokeWidth] = compact ? [15, 14, 16, 10, 2.5] : [20, 18, 20, 14, 3];
       const group = q(`[data-net-arrow="${name}"]`);
@@ -403,11 +418,10 @@
       vbe: characteristic("Base-emitter voltage") };
     mode("non-inverting").click();
     const outputJunction = q('[data-wire-junction][data-wire-net="VOUT"]');
-    const shuntReturn = q('[data-base-pin="4"] line[data-wire-net="VOUT"][x2="' + outputJunction.getAttribute("cx") + '"]');
     check(mode("non-inverting").getAttribute("aria-pressed") === "true" && q('[data-optocoupler="ols449"]')
-      && get("baseShunt").checked && shuntReturn.getAttribute("y2") === outputJunction.getAttribute("cy")
+      && get("baseShunt").checked && hasOffsetShunt(doc)
       && matchesOutputStyle(doc, false) && box(outputJunction).top < partBox("R2").top,
-      "switching topology retains the device and shunt and connects R3 to emitter VOUT above the pull-down");
+      "switching topology retains the device and shunt and places the R3 return above the VOUT tap");
     check(Math.abs(on() + inverted.on - 5) < .0001 && Math.abs(reading("off") + inverted.off - 5) < .0001
       && Math.abs(min("on") + inverted.high - 5) < .0001 && Math.abs(max("on") + inverted.low - 5) < .0001
       && reading("collector") === inverted.current && characteristic("Base-emitter voltage") === inverted.vbe,
@@ -434,8 +448,8 @@
     get("downloadCircuit").click();
     for (let attempt = 0; !payload && attempt < 20; attempt++) await wait(25);
     const emitterSvg = new DOMParser().parseFromString(await payload[1].text(), "image/svg+xml");
-    check(matchesOutputStyle(emitterSvg, false) && emitterSvg.querySelector('[data-output-topology="non-inverting"] [data-base-pin] [data-wire-net="VOUT"]'),
-      "the exported non-inverting drawing keeps the shunt on VOUT");
+    check(matchesOutputStyle(emitterSvg, false) && hasOffsetShunt(emitterSvg),
+      "the exported non-inverting drawing keeps both emitter junctions separate");
     get("memorySave").click();
     const emitterSave = JSON.parse(localStorage.getItem(key)).entries.find(entry => entry.state.topology === "non-inverting");
     mode("inverting").click();
@@ -470,6 +484,7 @@
       "compact source symbols use the divider's smaller heads and labels while retaining the 20 px leads");
     check(matchesOutputStyle(doc, true) && box(q('[data-net-label="VOUT"]')).bottom < cardBox("resistance-2").top,
       "compact emitter VOUT matches the terminal style and clears the pull-down card");
+    check(hasOffsetShunt(doc), "the compact schematic keeps the R3 return and VOUT tap separate");
     mode("inverting").click();
     check(matchesOutputStyle(doc, true) && box(q('[data-net-label="VOUT"]')).top > cardBox("resistance-2").bottom,
       "compact collector VOUT clears the pull-up card");

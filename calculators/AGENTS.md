@@ -95,8 +95,10 @@ and exports within the task's existing authorization.
   Center the card above a horizontal resistor and align it beside a vertical
   resistor. Grow series, parallel and mixed circuit layouts as needed to keep
   cards, wiring and labels clear.
-- Draw dots at connected three- and four-way junctions. Leave ordinary bends
-  and unconnected crossings without dots.
+- Avoid four-way junctions. Offset connected branches along the same net to
+  form separate three-way junctions, each with its own dot in the net color.
+  Leave ordinary bends and unconnected crossings without dots. Preserve
+  the offsets in compact layouts and circuit exports.
 - Draw LED emission as two short parallel arrows with open heads angled
   downward about 45° away from the diode.
 
