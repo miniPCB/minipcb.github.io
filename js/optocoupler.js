@@ -45,10 +45,12 @@
   }
 
   function ledCurrent(supply, resistance, diode) {
-    if (!supply) return 0;
-    const voltageAt = current => diode.slope * Math.log1p(current / diode.saturation) + current * (resistance + diode.seriesOhms);
+    const seriesOhms = resistance + diode.seriesOhms;
+    const upper = supply / seriesOhms;
+    if (!upper) return 0;
+    const voltageAt = current => diode.slope * Math.log1p(current / diode.saturation) + current * seriesOhms;
     // Logarithmic bracketing also resolves the sub-microampere part of the load line.
-    return Math.exp(root(Math.log(Number.MIN_VALUE), Math.log(supply / (resistance + diode.seriesOhms)),
+    return Math.exp(root(Math.log(Number.MIN_VALUE), Math.log(upper),
       x => voltageAt(Math.exp(x)) > supply));
   }
 
@@ -58,7 +60,8 @@
   }
 
   function transistorPoint(device, vce, forward, ctrPct, shunt, leakageFraction) {
-    const { forwardBeta, reverseBeta, saturationA, leakageMaxNa, leakageReferenceV } = device.transistor;
+    const { forwardBeta, reverseBeta, saturationA } = device.transistor;
+    const { leakageConductance = 0 } = device;
     const vt = thermalVoltage(device.temperatureC), { referenceV } = device.ctr;
     // A small collection knee keeps the optical source passive at zero collector voltage.
     const photo = forward * ctrPct / (100 * (forwardBeta + 1))
@@ -70,8 +73,18 @@
       junction(voltage) / forwardBeta + junction(voltage - vce) / reverseBeta + voltage * baseConductance > photo);
     // Ebers–Moll collector current includes reverse transport when the base–collector junction conducts.
     const collector = junction(vbe) - (1 + 1 / reverseBeta) * junction(vbe - vce) + photo
-      + leakageFraction * vce * leakageMaxNa * 1e-9 / leakageReferenceV;
+      + leakageFraction * vce * leakageConductance;
     return { vbe, photo, collector };
+  }
+
+  function darkConductance(device) {
+    const { leakageMaxNa, leakageReferenceV, collectorOhms } = device.transistor;
+    const ratedCurrent = leakageMaxNa * 1e-9;
+    const internalVce = leakageReferenceV - ratedCurrent * collectorOhms;
+    if (!positive(internalVce)) throw new Error("Invalid dark-current reference.");
+    // The datasheet rating is total terminal current with the LED off and the base open.
+    const intrinsic = transistorPoint(device, internalVce, 0, 0, 0, 0).collector;
+    return Math.max(0, (ratedCurrent - intrinsic) / internalVce);
   }
 
   function outputPoint(device, supply, load, forward, ctrPct, shunt, nonInverting, leakageFraction = 1) {
@@ -1317,7 +1330,7 @@
 
   function spiceNetlist(device) {
     const { diode, nonInverting, shunt } = result;
-    const { forwardBeta, reverseBeta, saturationA, collectorOhms, leakageReferenceV, leakageMaxNa } = device.transistor;
+    const { forwardBeta, reverseBeta, saturationA, collectorOhms } = device.transistor;
     const { lowKneeMa, highKneeMa, referenceMa, referenceV, estimatePct } = device.ctr;
     const normalized = (referenceMa / (referenceMa + lowKneeMa)) / (1 + referenceMa / highKneeMa);
     const factor = estimatePct / (100 * (forwardBeta + 1) * normalized) * (1 + photoKneeV / referenceV);
@@ -1335,7 +1348,7 @@
       `R2 ${nonInverting ? "OUT 0" : "VPULLUP OUT"} ${state.resistors[1].value}`,
       `RC ${collector} C_INTERNAL ${collectorOhms}`,
       `QPHOTO C_INTERNAL BASE ${emitter} PHOTO_NPN`, `BPHOTO C_INTERNAL BASE I={${drive}}`,
-      `RDARK C_INTERNAL ${emitter} ${leakageReferenceV / (leakageMaxNa * 1e-9)}`,
+      ...(device.leakageConductance ? [`RDARK C_INTERNAL ${emitter} ${1 / device.leakageConductance}`] : []),
       ...(shunt ? [`R3 BASE ${emitter} ${shunt}`] : []),
       `.model INPUT_LED D(IS=${diode.saturation} N=${device.led.ideality} RS=${diode.seriesOhms} TNOM=${device.temperatureC})`,
       `.model PHOTO_NPN NPN(IS=${saturationA} BF=${forwardBeta} BR=${reverseBeta} TNOM=${device.temperatureC})`,
@@ -1356,7 +1369,7 @@
     return [`# ${mdEscape(title())}`, stamp, `Device · ${device.manufacturer} ${device.partNumber}`,
       `[${device.source.document} datasheet](${device.source.url})`, "## Circuit characteristics",
       markdownTable(["Measurement", "Value"], operatingRows(device)), "## Parts list", markdownTable(bomHeader, bom.slice(1)),
-      "## DC model", `The LED uses the Shockley equation with series resistance. Current-dependent optical injection drives an Ebers–Moll BJT. The solver finds the collector-emitter voltage at the intersection with the R2 load line. R3, when connected, draws the base-emitter voltage divided by its resistance. Modeled ranges combine supply and resistor tolerances, LED forward-voltage curves, current transfer ratio bounds, and leakage at ${device.temperatureC} °C.`,
+      "## DC model", `The LED uses the Shockley equation with series resistance. Current-dependent optical injection drives an Ebers–Moll BJT. The solver finds the collector-emitter voltage at the intersection with the R2 load line. R3, when connected, draws the base-emitter voltage divided by its resistance. Modeled ranges combine supply and resistor tolerances, LED forward-voltage curves, current transfer ratio bounds, and leakage at ${device.temperatureC} °C. The maximum modeled dark current with the base open is calibrated at the datasheet leakage test voltage.`,
       mdEscape(device.led.voltageBasis), mdEscape(device.ctr.basis),
       ...(device.transistor.baseDriveBasis ? [mdEscape(device.transistor.baseDriveBasis)] : []),
       "## LTspice netlist", `\`\`\`spice\n${spiceNetlist(device)}\`\`\``, ""].join("\n\n");
@@ -1478,7 +1491,7 @@
         || ![led.minV, led.referenceV, led.maxV].every(voltage => positive(diodeParameters(part, voltage).saturation))
         || ctr.minPct > ctr.estimatePct || ctr.estimatePct > ctr.maxPct
         || (ctr.minLowKneeMa !== undefined && !positive(ctr.minLowKneeMa))) throw new Error("Invalid optocoupler entry.");
-      catalog.set(part.id, part);
+      catalog.set(part.id, { ...part, leakageConductance: darkConductance(part) });
     }
     if (!catalog.has(state.device)) throw new Error("Default device missing.");
     options(partSelect, parts.map(part => part.id), parts.map(part => `${part.name} (${part.package})`));

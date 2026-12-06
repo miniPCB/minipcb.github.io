@@ -499,7 +499,9 @@ and exports within the task's existing authorization.
   load line in collector-emitter voltage and reference the shunt current to
   the emitter. Report the driven collector-emitter voltage and the device's
   saturation test conditions separately from VOUT. Anchor the model to
-  published test conditions where possible.
+  published test conditions where possible. Calibrate the added dark
+  conductance to the device's total open-base leakage at the published test
+  voltage. Use that same conductance in the DC solve and the SPICE export.
 - Follow LED Current's design-alert cards below the mode controls. Use 1 mA
   as the low-current guideline for the driver and driven R2 current, and
   10 mA as the high driven-current guideline. Compare both nominal and

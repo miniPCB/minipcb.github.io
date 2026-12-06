@@ -652,6 +652,13 @@
       && hasAlert("ratingsPrompt", "DC limits exceeded", "R2 drops", "25 V design limit", "higher working-voltage rating")
       && !get("ratingsPrompt").textContent.includes("R2 dissipates"),
       "a resistor voltage-only failure recommends a higher working-voltage rating");
+    change("optocouplerPart", "cny17-3"); change("baseShunt", false); change("pullupTolerance", "0");
+    change("resistance-2", "1 kΩ"); change("drive", "0 V"); change("pullup", "10.0001 V");
+    check(Math.abs(reading("collector") - 100e-9) < 1e-11 && Math.abs(on() - 10) < 1e-6,
+      "at its open-base leakage test voltage, the CNY17-3 model includes intrinsic leakage in the rated terminal current");
+    change("drive", "5e-324 V");
+    check(reading("forward") === 0 && on() === reading("off") && !get("ltspiceDownload").disabled,
+      "an input below numeric current resolution gives a finite LED-off result");
   } catch (error) { failures.push(error.stack || String(error)); }
   finally {
     frame.remove();
