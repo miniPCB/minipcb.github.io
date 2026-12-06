@@ -10,6 +10,12 @@ document.getElementById('calculator').addEventListener('load',async event=>{try{
   assert(drawing().querySelectorAll('[data-net-label="VMID"]').length===1&&name?.textContent==='VMID'&&w.getComputedStyle(name).fill===color('VMID',mode),label+': output has one VMID net label with the current net color');
   const text=name.getBBox(),terminal=pin.getBBox(),gap=mobile?terminal.y-text.y-text.height:text.x-terminal.x-terminal.width;
   assert(gap>=3&&gap<=16&&(mobile?Math.abs(text.x+text.width-(terminal.x+terminal.width/2))<2:Math.abs(text.y+text.height/2-(terminal.y+terminal.height/2))<10),label+': VMID is next to the pin with a clear gap');
+  const cx=pin.cx.baseVal.value,cy=pin.cy.baseVal.value,radius=mobile?4:6,pinStyle=w.getComputedStyle(pin),nameStyle=w.getComputedStyle(name);
+  const run=[...drawing().querySelectorAll('path[data-wire-net="VMID"]')].find(path=>same(point(path,true),{x:cx-radius,y:cy}));
+  assert(pin.r.baseVal.value===radius&&pinStyle.fill==='rgb(16, 24, 35)'&&parseFloat(pinStyle.strokeWidth)===(mobile?2.5:3)
+    &&parseFloat(nameStyle.fontSize)===(mobile?14:20)&&nameStyle.textAnchor===(mobile?'end':'start')
+    &&Number(name.getAttribute('x'))===cx+(mobile?0:16)&&Number(name.getAttribute('y'))===cy+(mobile?-12:6)
+    &&run&&parseFloat(w.getComputedStyle(run).strokeWidth)===(mobile?2.5:mode==='vout'?4:3),label+': VMID uses the shared output terminal dimensions and typography');
   const snapshot=new DOMParser().parseFromString(w.circuitFrameSnapshot().markup,'image/svg+xml'),saved=snapshot.querySelector('[data-net-label="VMID"]');
   assert(!snapshot.querySelector('parsererror')&&saved?.textContent==='VMID'&&saved.getAttribute('fill')===name.getAttribute('fill')&&snapshot.querySelector('[data-output-terminal="VMID"]'),label+': framed SVG retains the output label, terminal and role color');
  };

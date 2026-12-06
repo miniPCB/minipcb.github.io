@@ -65,6 +65,25 @@ and exports within the task's existing authorization.
   the circuit. Put the corresponding voltage card beside the port, or below
   a compact overview, with clearance for the label and wiring. Use the same
   symbol, label, colors and placement in the circuit export.
+- Use [Voltage Divider's VMID](voltage_divider.html) as the shared reference
+  for a named output terminal. Draw a horizontal run ending at the left rim
+  of an open circle. Fill the circle with schematic background `#101823` and
+  draw the wire, outline, connected junction dot and label in the net color.
+  Use `#54d2ff` for an ordinary net and `#ff8e8e` for a calculated voltage.
+  Set the label in regular-weight `Consolas, 'Courier New', monospace`.
+
+  | Element | Full-size schematic | Compact schematic |
+  | --- | --- | --- |
+  | Terminal radius and outline | 6 px radius, 3 px stroke | 4 px radius, 2.5 px stroke |
+  | Junction dot radius | 5 px | 4 px |
+  | Horizontal output wire | 3 px, or 4 px for a calculated output | 2.5 px |
+  | Label size | 20 px | 14 px |
+  | Label position relative to terminal center | Start-aligned, 16 px right, baseline 6 px down | End-aligned on the center x-coordinate, baseline 12 px up |
+
+  Reserve room for the label within the frame and clear of cards and wires.
+  Keep it at the terminal when an information card or operating-point block
+  also displays that voltage. Carry the terminal and label into schematic
+  exports with the same formatting.
 - Use green `#6ee7ac` for known symbols, red `#ff8e8e` for calculated
   symbols and yellow `#ffcf73` for missing data. Transition to the net color
   at the end of the symbol lead.

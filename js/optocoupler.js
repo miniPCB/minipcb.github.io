@@ -601,7 +601,7 @@
     const railCard = resistorCardLayout(rightWidth, narrow);
     const pullupResistorHeight = railCard.height;
     const r2Y = pullupResistorTop + pullupResistorHeight / 2;
-    const upper = pullupResistorTop + pullupResistorHeight + 42;
+    const upper = pullupResistorTop + pullupResistorHeight + (narrow ? 46 : 42);
     const lower = upper + 102, baseTop = lower + 30;
     const r3Y = baseTop + pullupResistorHeight / 2;
     const groundY = shunt ? r3Y + symbolReach + 20 : lower + 55;
@@ -629,7 +629,8 @@
     wire(circuit, a, driverY, a, upper - optocouplerLead);
     supplyNet(circuit, c, pullupStart, c, r2Y - reach, pullupCard.name, narrow);
     resistor(circuit, c, r2Y, "R2", narrow, stresses[1].failed);
-    wire(circuit, c, r2Y + reach, c, upper - optocouplerLead, calculated);
+    const outputNet = { stroke: calculated, "stroke-width": narrow ? 2.5 : 3, "data-wire-net": "VOUT" };
+    svg(circuit, "line", { x1: c, y1: r2Y + reach, x2: c, y2: upper - optocouplerLead, ...outputNet });
     const coupler = svg(circuit, "g", { "data-optocoupler": device.id, role: "img", "aria-label": `${device.name} optocoupler` });
     svg(coupler, "rect", { x: a - 22, y: upper, width: c - a + 44, height: lower - upper,
       rx: 12, fill: "#142535", stroke: "#638ba5", "stroke-width": 1.5 });
@@ -655,11 +656,16 @@
     }
     wire(circuit, a, lower + optocouplerLead, a, groundY);
     wire(circuit, c, lower + optocouplerLead, c, groundY);
-    const outputY = upper - 18, terminal = c + (narrow ? 45 : 60);
-    wire(circuit, c, outputY, terminal, outputY, calculated);
-    svg(circuit, "circle", { cx: c, cy: outputY, r: 3, fill: calculated });
-    svg(circuit, "circle", { cx: terminal, cy: outputY, r: 4, fill: "#101823", stroke: calculated });
-    label(circuit, terminal, outputY - 10, "VOUT", 13, calculated, { "text-anchor": "middle" });
+    const outputY = upper - 18, terminal = c + (narrow ? 45 : 60), terminalRadius = narrow ? 4 : 6;
+    svg(circuit, "line", { x1: c, y1: outputY, x2: terminal - terminalRadius, y2: outputY, ...outputNet,
+      "stroke-width": narrow ? 2.5 : 4, "data-output-net": "VOUT" });
+    svg(circuit, "circle", { cx: c, cy: outputY, r: narrow ? 4 : 5, fill: calculated,
+      "data-wire-junction": "", "data-wire-net": "VOUT" });
+    svg(circuit, "circle", { cx: terminal, cy: outputY, r: terminalRadius, fill: "#101823", ...outputNet,
+      "data-output-terminal": "VOUT" });
+    label(circuit, terminal + (narrow ? 0 : 16), outputY + (narrow ? -12 : 6), "VOUT", narrow ? 14 : 20, calculated, {
+      "text-anchor": narrow ? "end" : "start", "font-family": "Consolas, 'Courier New', monospace", "data-net-label": "VOUT"
+    });
     if (device.pins.base) {
       const baseX = middle + 9, baseY = lower + 19;
       const base = svg(circuit, "g", { "data-base-pin": device.pins.base });

@@ -68,7 +68,8 @@
       && !/\b(?:A1|K2|C4|E3)\b/.test(q('[data-optocoupler="pc817"]').textContent),
       "the PC817 overview shows the device and its internal-base topology without terminal labels");
     check(q('[data-net-label="VDRIVER"]').textContent === "VDRIVER" && q('[data-net-label="VPULLUP"]').textContent === "VPULLUP"
-      && [...doc.querySelectorAll("#schematic circle")].every(circle => Number(circle.getAttribute("r")) <= 4),
+      && [...doc.querySelectorAll("#schematic circle:not([data-output-terminal], [data-wire-junction])")]
+        .every(circle => Number(circle.getAttribute("r")) <= 4),
       "the schematic represents the two supply connections with net labels");
     check(["drive", "pullup", "resistance-1", "resistance-2"].every(id => {
       const input = get(id), host = input.closest("foreignObject");
@@ -79,6 +80,23 @@
     const desktopStress = resistorCard.querySelector(".part-stress");
     const box = node => node.getBoundingClientRect();
     const near = (actual, expected) => Math.abs(actual - expected) < .15;
+    const matchesOutputStyle = (root, compact) => {
+      const terminal = root.querySelector('[data-output-terminal="VOUT"]'), name = root.querySelector('[data-net-label="VOUT"]');
+      const run = root.querySelector('[data-output-net="VOUT"]'), dot = root.querySelector('[data-wire-junction][data-wire-net="VOUT"]');
+      if (!terminal || !name || !run || !dot) return false;
+      const [radius, rim, junction, width, font, dx, dy, anchor] = compact
+        ? [4, 2.5, 4, 2.5, 14, 0, -12, "end"] : [6, 3, 5, 4, 20, 16, 6, "start"];
+      const at = (node, attr) => Number(node.getAttribute(attr));
+      const x = at(terminal, "cx"), y = at(terminal, "cy");
+      return at(terminal, "r") === radius && at(terminal, "stroke-width") === rim && terminal.getAttribute("fill") === "#101823"
+        && at(run, "x1") === at(dot, "cx") && at(run, "x2") === x - radius && at(run, "y2") === y
+        && at(run, "stroke-width") === width && at(dot, "r") === junction
+        && [terminal, run].every(node => node.getAttribute("stroke") === "#ff8e8e")
+        && [name, dot].every(node => node.getAttribute("fill") === "#ff8e8e")
+        && name.textContent === "VOUT" && at(name, "font-size") === font && name.getAttribute("text-anchor") === anchor
+        && name.getAttribute("font-family") === "Consolas, 'Courier New', monospace"
+        && at(name, "x") === x + dx && at(name, "y") === y + dy;
+    };
     const matchesSourceStyle = (name, compact) => {
       const [fontSize, labelGap, span, depth, strokeWidth] = compact ? [15, 14, 16, 10, 2.5] : [20, 18, 20, 14, 3];
       const group = q(`[data-net-arrow="${name}"]`);
@@ -121,6 +139,7 @@
       "horizontal driver and vertical pull-up ports point toward the free end of each feed beside their voltage cards");
     check(["VDRIVER", "VPULLUP"].every(name => matchesSourceStyle(name, false)),
       "desktop source symbols match the divider's open arrow, lead, lettering and colors");
+    check(matchesOutputStyle(doc, false), "desktop VOUT matches the divider's calculated output terminal and label");
     const r1 = partBox("R1"), r1Card = cardBox("resistance-1"), r2 = partBox("R2"), r2Card = cardBox("resistance-2");
     check(r1.width > r1.height && r1Card.bottom < r1.top && Math.abs(r1.left + r1.right - r1Card.left - r1Card.right) < 2
       && r2.height > r2.width && r2Card.left > r2.right && r2Card.top < r2.top && r2Card.bottom > r2.bottom,
@@ -295,7 +314,7 @@
     const svg = new DOMParser().parseFromString(await payload[1].text(), "image/svg+xml");
     check(svg.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,")
       && !svg.querySelector("foreignObject, [tabindex]") && svg.documentElement.textContent.includes("Isolated interface")
-      && svg.querySelectorAll("[data-net-label]").length === 2, "the standalone SVG embeds branding, net labels, and circuit readouts");
+      && svg.querySelectorAll("[data-net-label]").length === 3, "the standalone SVG embeds branding, net labels, and circuit readouts");
     check(svg.querySelectorAll("[data-net-arrow]").length === 2 && svg.querySelectorAll("[data-resistor-symbol]").length === 3
       && svg.documentElement.textContent.includes("Pstress") && sharedPalette(svg)
       && svg.querySelector('[data-supply-card="VDRIVER"]').textContent.includes("±2%")
@@ -305,6 +324,7 @@
       port.querySelector("[data-supply-symbol]").getAttribute("stroke") === "#6ee7ac"
       && port.querySelector("[data-net-label]").getAttribute("font-size") === "20"),
       "the exported supply symbols keep their stroke color and net label typography");
+    check(matchesOutputStyle(svg, false), "the SVG export preserves the VOUT terminal's formatting");
     frame.style.width = "320px";
     await wait(200);
     check(get("schematic").hasAttribute("data-compact") && doc.documentElement.scrollWidth <= 320
@@ -327,6 +347,8 @@
       "the compact schematic pairs the resistors with their cards and keeps the driver arrow at the free end of the feed");
     check(["VDRIVER", "VPULLUP"].every(name => matchesSourceStyle(name, true)),
       "compact source symbols use the divider's smaller heads and labels while retaining the 20 px leads");
+    check(matchesOutputStyle(doc, true) && box(q('[data-net-label="VOUT"]')).top > cardBox("resistance-2").bottom,
+      "compact VOUT matches the divider's terminal layout and the label clears the pull-up card");
     get("characteristicsToggle").click();
     check(!get("characteristicsDrawer").inert && !get("calculatorMemory").open, "the characteristics drawer works at phone width");
   } catch (error) { failures.push(error.stack || String(error)); }
