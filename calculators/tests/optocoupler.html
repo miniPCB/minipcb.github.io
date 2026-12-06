@@ -575,8 +575,16 @@
     change("optocouplerPart", "pc817"); change("drive", "3.3 V"); change("resistance-2", "100 kΩ");
     change("pullup", "79 V"); change("pullupTolerance", "2");
     check(get("driverOverCurrentPrompt").hidden
-      && hasAlert("ratingsPrompt", "Possible collector-emitter overvoltage", "80.58 V", "rated limit is 80 V"),
-      "a tolerance corner can exceed the device's blocking-voltage rating while nominal voltage is within range");
+      && hasAlert("pullupOvervoltagePrompt", "VPULLUP may be too high", "79 V", "+2%", "80.58 V", "80 V PC817 collector-emitter rating"),
+      "the VPULLUP warning identifies an upper tolerance corner above the device rating");
+    change("pullupTolerance", "0"); change("pullup", "80 V");
+    check(get("pullupOvervoltagePrompt").hidden, "VPULLUP at the rated limit with zero tolerance clears the overvoltage warning");
+    change("pullup", "81 V");
+    check(hasAlert("pullupOvervoltagePrompt", "VPULLUP too high", "81 V", "80 V PC817 collector-emitter rating"),
+      "nominal rail overvoltage is reported directly in the non-inverting circuit");
+    mode("inverting").click(); change("pullup", "75 V"); change("optocouplerPart", "cny17-3");
+    check(hasAlert("pullupOvervoltagePrompt", "VPULLUP too high", "75 V", "70 V CNY17-3 collector-emitter rating"),
+      "the inverting circuit compares the rail with the newly selected device rating");
   } catch (error) { failures.push(error.stack || String(error)); }
   finally {
     frame.remove();

@@ -126,7 +126,7 @@
     const highOutput = driven.reduce((high, point) => point.collector > high.collector ? point : high);
     const highDrivenVce = driven.reduce((high, point) => point.vce > high.vce ? point : high);
     return { forward, vf, nominalCtr, on, off, openBase, shunt, nonInverting, diode, driveRange, pullupRange, forwardRange,
-      driven, lowOutput, highOutput, highDrivenVce, peakVce: Math.max(highDrivenVce.vce, ...dark.map(point => point.vce)),
+      driven, lowOutput, highOutput, highDrivenVce,
       collectorRange: [lowOutput.collector, highOutput.collector], onRange: extrema(driven.map(point => point.voltage)),
       vceRange: [Math.min(...driven.map(point => point.vce)), highDrivenVce.vce],
       offRange: extrema(dark.map(point => point.voltage)) };
@@ -1099,19 +1099,24 @@
       ? "Driver current is below 1 µA. Check VDRIVER and R1." : "");
     updateOutputDrivePrompts(device);
 
+    // With the LED off, the phototransistor can see nearly the full output rail.
+    const maximumPullup = result.pullupRange[1];
+    if (above(maximumPullup, limits.collectorV)) {
+      const nominalHigh = above(state.pullup, limits.collectorV);
+      const nominal = format(state.pullup, "V"), rating = `${format(limits.collectorV, "V")} ${device.name} collector-emitter rating`;
+      const message = nominalHigh ? `VPULLUP is ${nominal}, above the ${rating}.`
+        : `Nominal VPULLUP is ${nominal}. At +${state.pullupTolerance}% supply tolerance it can reach ${format(maximumPullup, "V")} and exceed the ${rating}.`;
+      setPrompt("pullupOvervoltagePrompt", nominalHigh ? "VPULLUP too high" : "VPULLUP may be too high",
+        `${message} U1 can see the full rail when the LED is off.`);
+    } else setPrompt("pullupOvervoltagePrompt");
+
     const faults = [
       above(result.forward * result.vf * 1000, limits.inputMw) && "LED dissipation",
-      above(Math.max(result.on.vce, result.off.vce), limits.collectorV) && "collector-emitter voltage",
       above(result.on.dissipation * 1000, limits.outputMw) && "phototransistor dissipation",
       above((result.forward * result.vf + result.on.dissipation) * 1000, limits.totalMw) && "combined device dissipation",
       ...stresses.map((stress, index) => stress.failed && `R${index + 1} design stress`)
     ].filter(Boolean);
-    const cornerOvervoltage = above(result.peakVce, limits.collectorV) && !faults.includes("collector-emitter voltage");
-    let ratingMessage = faults.length ? `Nominal limits exceeded for ${faults.join(", ")}.` : "";
-    if (cornerOvervoltage) {
-      ratingMessage += `${ratingMessage ? " " : ""}A tolerance corner reaches ${format(result.peakVce, "V")} across the collector and emitter. The rated limit is ${format(limits.collectorV, "V")}.`;
-    }
-    setPrompt("ratingsPrompt", faults.length ? "DC limits exceeded" : "Possible collector-emitter overvoltage", ratingMessage);
+    setPrompt("ratingsPrompt", "DC limits exceeded", faults.length ? `Nominal limits exceeded for ${faults.join(", ")}.` : "");
   }
 
   function refresh(save = true) {
