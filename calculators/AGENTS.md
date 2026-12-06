@@ -473,7 +473,11 @@ and exports within the task's existing authorization.
   guideline. Report potential issues at tolerance corners separately from
   nominal issues. Give VPULLUP a dedicated warning against the selected
   device's collector-emitter rating, including the upper supply tolerance
-  because the dark transistor can see the full rail. Evaluate R3 by
+  because the dark transistor can see the full rail. Give the nominal rail
+  target for the entered tolerance. For DC stress faults, show each
+  component's calculated load, applicable limit, and corrective action.
+  Prioritize lowering VPULLUP when it exceeds the blocking rating and
+  output-side stress is also over limit. Evaluate R3 by
   comparing the same operating point with its shunt open. Flag when R3
   causes the circuit to miss the low-current guideline or the selected
   device's saturation-test voltage reference. Present that voltage as a

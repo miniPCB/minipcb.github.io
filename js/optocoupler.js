@@ -944,9 +944,9 @@
     const voltages = [result.forward * state.resistors[0].value, result.on.collector * state.resistors[1].value, result.on.vbe];
     return activeResistors().map((part, index) => {
       const rating = partRating(index), voltage = voltages[index], power = voltage ** 2 / part.value;
-      const p = 100 * power / (rating.power * state.powerLimit / 100);
-      const v = 100 * voltage / (rating.voltage * state.voltageLimit / 100);
-      return { voltage, power, p, v, rating, failed: p > 100 * (1 + 1e-12) || v > 100 * (1 + 1e-12) };
+      const powerLimit = rating.power * state.powerLimit / 100, voltageLimit = rating.voltage * state.voltageLimit / 100;
+      const p = 100 * power / powerLimit, v = 100 * voltage / voltageLimit;
+      return { voltage, power, powerLimit, voltageLimit, p, v, rating, failed: above(p, 100) || above(v, 100) };
     });
   }
 
@@ -1114,6 +1114,40 @@
       `${when}, driven VOUT ${nominalHigh ? "is" : "could be"} ${reading} from ${rail}. Compare with the required logic level. The datasheet test limit is ${format(reference, "V")} at ${test.forwardMa} mA LED and ${test.collectorMa} mA collector.`);
   }
 
+  function updateRatingsPrompt({ limits }, stresses, pullupTooHigh) {
+    const inputPower = result.forward * result.vf, outputPower = result.on.dissipation;
+    const inputLimit = limits.inputMw / 1000, outputLimit = limits.outputMw / 1000, totalLimit = limits.totalMw / 1000;
+    const outputOver = above(outputPower, outputLimit), totalOver = above(inputPower + outputPower, totalLimit);
+    const railFirst = pullupTooHigh && (outputOver || totalOver || stresses[1].failed);
+    const details = [];
+    if (railFirst) details.push("Lower VPULLUP first, then recheck the output stress below.");
+    if (above(inputPower, inputLimit)) {
+      details.push(`U1 LED dissipation is ${format(inputPower, "W")} against a ${format(inputLimit, "W")} rating. Increase R1 or lower VDRIVER.`);
+    }
+    if (outputOver) {
+      const advice = railFirst ? "If this stays high, choose an optocoupler with a higher output power rating."
+        : "Lower VPULLUP or choose an optocoupler with a higher output power rating.";
+      details.push(`U1's output transistor dissipates ${format(outputPower, "W")} against a ${format(outputLimit, "W")} rating. ${advice}`);
+    }
+    if (totalOver) {
+      const advice = railFirst ? "Recheck both sides of U1."
+        : "Reduce input LED dissipation or lower VPULLUP, then recheck both sides of U1.";
+      details.push(`U1's total dissipation is ${format(inputPower + outputPower, "W")} against a ${format(totalLimit, "W")} rating. ${advice}`);
+    }
+    for (const [index, stress] of stresses.entries()) {
+      if (!stress.failed) continue;
+      const powerOver = above(stress.p, 100), voltageOver = above(stress.v, 100), loads = [];
+      if (powerOver) loads.push(`dissipates ${format(stress.power, "W")} (${format(stress.powerLimit, "W")} design limit)`);
+      if (voltageOver) loads.push(`drops ${format(stress.voltage, "V")} (${format(stress.voltageLimit, "V")} design limit)`);
+      const rating = powerOver && voltageOver ? "higher power and working-voltage ratings"
+        : powerOver ? "a higher power rating" : "a higher working-voltage rating";
+      const advice = index === 0 ? "Lower VDRIVER or choose" : index === 1
+        ? (railFirst ? "If the stress persists, choose" : "Lower VPULLUP or choose") : "Choose";
+      details.push(`R${index + 1} ${loads.join(" and ")}. ${advice} a replacement with ${rating}.`);
+    }
+    setPrompt("ratingsPrompt", "DC limits exceeded", details.join("\n\n"));
+  }
+
   function updateDesignPrompts(device, stresses) {
     const { limits } = device;
     currentPrompt("driverOverCurrentPrompt", {
@@ -1148,17 +1182,12 @@
       const nominal = format(state.pullup, "V"), rating = `${format(limits.collectorV, "V")} ${device.name} collector-emitter rating`;
       const message = nominalHigh ? `VPULLUP is ${nominal}, above the ${rating}.`
         : `Nominal VPULLUP is ${nominal}. At +${state.pullupTolerance}% supply tolerance it can reach ${format(maximumPullup, "V")} and exceed the ${rating}.`;
+      const nominalLimit = Math.floor(100 * limits.collectorV / (1 + state.pullupTolerance / 100)) / 100;
       setPrompt("pullupOvervoltagePrompt", nominalHigh ? "VPULLUP too high" : "VPULLUP may be too high",
-        `${message} U1 can see the full rail when the LED is off.`);
+        `${message} Lower VPULLUP below ${format(nominalLimit, "V")} nominal at this tolerance, or choose a higher-voltage optocoupler.`);
     } else setPrompt("pullupOvervoltagePrompt");
 
-    const faults = [
-      above(result.forward * result.vf * 1000, limits.inputMw) && "LED dissipation",
-      above(result.on.dissipation * 1000, limits.outputMw) && "phototransistor dissipation",
-      above((result.forward * result.vf + result.on.dissipation) * 1000, limits.totalMw) && "combined device dissipation",
-      ...stresses.map((stress, index) => stress.failed && `R${index + 1} design stress`)
-    ].filter(Boolean);
-    setPrompt("ratingsPrompt", "DC limits exceeded", faults.length ? `Nominal limits exceeded for ${faults.join(", ")}.` : "");
+    updateRatingsPrompt(device, stresses, above(state.pullup, limits.collectorV));
   }
 
   function refresh(save = true) {

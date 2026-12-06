@@ -610,12 +610,14 @@
       "the driver checks the selected device's LED rating at the high-current corner");
     change("drive", "10.5 V");
     check(hasAlert("driverOverCurrentPrompt", "Driver overcurrent", "above the 20 mA")
-      && hasAlert("ratingsPrompt", "DC limits exceeded", "LED dissipation"), "the driver rating and thermal warning can coexist");
+      && hasAlert("ratingsPrompt", "DC limits exceeded", "U1 LED dissipation", "30 mW rating", "Increase R1 or lower VDRIVER"),
+      "the driver rating and actionable LED thermal warning can coexist");
     change("optocouplerPart", "pc817"); change("drive", "3.3 V"); change("resistance-2", "100 kΩ");
     change("pullup", "79 V"); change("pullupTolerance", "2");
     check(get("driverOverCurrentPrompt").hidden
-      && hasAlert("pullupOvervoltagePrompt", "VPULLUP may be too high", "79 V", "+2%", "80.58 V", "80 V PC817 collector-emitter rating"),
-      "the VPULLUP warning identifies an upper tolerance corner above the device rating");
+      && hasAlert("pullupOvervoltagePrompt", "VPULLUP may be too high", "79 V", "+2%", "80.58 V",
+        "80 V PC817 collector-emitter rating", "below 78.43 V nominal"),
+      "the VPULLUP warning identifies the overvoltage corner and recommends a nominal rail for that tolerance");
     change("pullupTolerance", "0"); change("pullup", "80 V");
     check(get("pullupOvervoltagePrompt").hidden, "VPULLUP at the rated limit with zero tolerance clears the overvoltage warning");
     change("pullup", "81 V");
@@ -624,6 +626,18 @@
     mode("inverting").click(); change("pullup", "75 V"); change("optocouplerPart", "cny17-3");
     check(hasAlert("pullupOvervoltagePrompt", "VPULLUP too high", "75 V", "70 V CNY17-3 collector-emitter rating"),
       "the inverting circuit compares the rail with the newly selected device rating");
+    change("optocouplerPart", "pc817"); change("resistance-2", "4.7 kΩ"); change("pullup", "100 V");
+    const outputPower = characteristic("Phototransistor DC dissipation");
+    check(hasAlert("pullupOvervoltagePrompt", "VPULLUP too high", "below 80 V nominal")
+      && hasAlert("ratingsPrompt", "DC limits exceeded", "Lower VPULLUP first", `output transistor dissipates ${outputPower}`,
+        "150 mW rating", "R2 dissipates", "140 mW design limit", "higher power rating"),
+      "simultaneous output stress describes the calculated loads, limits, and which change to make first");
+    const pullupFootprint = get("resistance-2").closest(".resistor-card").querySelector('[aria-label="R2 footprint"]');
+    change("pullup", "50 V"); change("resistance-2", "100 kΩ"); change(pullupFootprint, "0201");
+    check(get("pullupOvervoltagePrompt").hidden
+      && hasAlert("ratingsPrompt", "DC limits exceeded", "R2 drops", "25 V design limit", "higher working-voltage rating")
+      && !get("ratingsPrompt").textContent.includes("R2 dissipates"),
+      "a resistor voltage-only failure recommends a higher working-voltage rating");
   } catch (error) { failures.push(error.stack || String(error)); }
   finally {
     frame.remove();
