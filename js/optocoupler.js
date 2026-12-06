@@ -117,7 +117,7 @@
   const percent = value => Number.isFinite(value) ? `${value.toFixed(2)}%` : "—";
   const scales = { "mV": 1e-3, "V": 1, "Ω": 1, "kΩ": 1000, "MΩ": 1000000 };
   const ctrModes = ["estimatePct", "minPct", "maxPct"];
-  const ctrLabels = ["Estimate", "Minimum", "Maximum"];
+  const ctrLabels = ["Nominal", "Minimum", "Maximum"];
 
   function svg(host, name, attrs = {}, content) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", name);
@@ -408,16 +408,9 @@
     label(host, x + 14, middle + 5, name, 16, known);
   }
 
-  function supply(host, x, top, bottom, name, narrow, side) {
-    const center = (top + bottom) / 2, radius = narrow ? 13 : 21;
-    wire(host, x, top, x, center - radius - lead);
-    wire(host, x, center - radius - lead, x, center - radius, known);
-    wire(host, x, center + radius, x, center + radius + lead, known);
-    wire(host, x, center + radius + lead, x, bottom);
-    svg(host, "circle", { cx: x, cy: center, r: radius, fill: "#13202c", stroke: known });
-    label(host, x, center - 2, "+", 15, known, { "text-anchor": "middle" });
-    label(host, x, center + 11, "−", 15, known, { "text-anchor": "middle" });
-    label(host, x + side * 12, center + radius + 22, name, 16, known, { "text-anchor": side > 0 ? "start" : "end" });
+  function supplyNet(host, x, y, name, offset) {
+    wire(host, x, y, x + offset, y);
+    label(host, x + offset / 2, y - 10, name, 15, net, { "text-anchor": "middle", "data-net-label": name });
   }
 
   function ground(host, x, y, name, narrow) {
@@ -436,14 +429,12 @@
   function drawCircuit(device, width, top, narrow, stresses) {
     const circuit = svg(artwork, "g", { "stroke-width": narrow ? 2 : 3, "stroke-linecap": "round", "stroke-linejoin": "round" });
     const middle = width / 2, half = Math.min(92, Math.max(35, (width - 172) / 2));
-    const input = narrow ? 22 : 72, output = width - input;
     const a = middle - half, c = middle + half, b = c - 24;
     const upper = top + 120, lower = upper + 102, y = upper + 51;
     const groundY = lower + (result.shunt ? 130 : 52);
-    supply(circuit, input, top, groundY, "V1", narrow, 1);
-    supply(circuit, output, top, groundY, "V2", narrow, -1);
-    wire(circuit, input, top, a, top);
-    wire(circuit, c, top, output, top);
+    const stub = narrow ? 35 : 60;
+    supplyNet(circuit, a, top, "VDRV", -stub);
+    supplyNet(circuit, c, top, "VPULL", stub);
     resistor(circuit, a, top, upper - top, "R1", narrow, stresses[0].failed);
     resistor(circuit, c, top, upper - top, "R2", narrow, stresses[1].failed, calculated);
     const coupler = svg(circuit, "g", { "data-optocoupler": device.id, role: "img", "aria-label": `${device.name} optocoupler pinout` });
@@ -471,9 +462,7 @@
     arrow(coupler, a + 14, y - 11, b - 5, y - 4, "#ffcf73");
     wire(circuit, a, lower, a, groundY);
     wire(circuit, c, lower, c, groundY);
-    wire(circuit, input, groundY, a, groundY);
-    wire(circuit, c, groundY, output, groundY);
-    const outputY = upper - 12, terminal = c + (output - c) / 2;
+    const outputY = upper - 12, terminal = c + stub;
     wire(circuit, c, outputY, terminal, outputY, calculated);
     svg(circuit, "circle", { cx: c, cy: outputY, r: 3, fill: calculated });
     svg(circuit, "circle", { cx: terminal, cy: outputY, r: 4, fill: "#101823", stroke: calculated });
@@ -510,7 +499,7 @@
     const columns = narrow ? 2 : 4, cardWidth = (width - 2 * margin - (columns - 1) * gap) / columns;
     const deviceTop = 140, deviceHeight = device.pins.base ? 138 : 90;
     const firstCards = deviceTop + deviceHeight + 10;
-    const top = firstCards + (narrow ? 106 : 204);
+    const top = firstCards + (narrow ? 126 : 222);
     const circuitBottom = top + 222 + (result.shunt ? 130 : 52) + 48;
     const resistorTop = narrow ? circuitBottom + 6 : firstCards;
     const resistorWidth = stacked ? width - 2 * margin : cardWidth;
@@ -547,8 +536,8 @@
       (width - deviceWidth) / 2, deviceTop, deviceWidth, deviceHeight);
     position(driverCard.host, margin, firstCards, cardWidth, 90);
     position(pullupCard.host, width - margin - cardWidth, firstCards, cardWidth, 90);
-    exportCard("V1 · Driver", format(state.drive, "V"), margin, firstCards, cardWidth, 90);
-    exportCard("V2 · Pull-up", format(state.pullup, "V"), width - margin - cardWidth, firstCards, cardWidth, 90);
+    exportCard("VDRV · Driver", format(state.drive, "V"), margin, firstCards, cardWidth, 90);
+    exportCard("VPULL · Pull-up", format(state.pullup, "V"), width - margin - cardWidth, firstCards, cardWidth, 90);
     const resistorColumns = stacked ? [0, 0] : narrow ? [0, 1] : [1, 2];
     resistorCards.slice(0, 2).forEach((field, index) => {
       const x = margin + resistorColumns[index] * (resistorWidth + gap), y = resistorTop + (stacked ? index * resistorStep : 0);
@@ -784,20 +773,21 @@
     const { lowKneeMa, highKneeMa, referenceMa, referenceV } = device.ctr;
     const normalized = (referenceMa / (referenceMa + lowKneeMa)) / (1 + referenceMa / highKneeMa);
     const factor = device.ctr[state.ctr] / (100 * (forwardBeta + 1) * normalized) * (1 + photoKneeV / referenceV);
-    const led = "max(I(VSENSE),0)", vc = "max(V(C_INTERNAL),0)";
+    const led = "max(V(VDRV,ANODE)/RIN,0)", vc = "max(V(C_INTERNAL),0)";
     const drive = `${factor}*${led}*(${led}/(${led}+${lowKneeMa / 1000}))/(1+${led}/${highKneeMa / 1000})*${vc}/(${vc}+${photoKneeV})`;
     return [
       `* ${title().replace(/[^\x20-\x7e]/g, "")} | ${device.partNumber}`,
       "* DC estimation model; RREF provides a numerical reference for the isolated input.",
-      `VDRV DRV IN_GND DC ${state.drive}`, `R1 DRV SENSE ${state.resistors[0].value}`, "VSENSE SENSE ANODE 0",
-      "DLED ANODE IN_GND INPUT_LED", "RREF IN_GND 0 1e12",
-      `VPULL VPU 0 DC ${state.pullup}`, `R2 VPU OUT ${state.resistors[1].value}`, `RC OUT C_INTERNAL ${collectorOhms}`,
+      `.param RIN=${state.resistors[0].value}`,
+      `VDRV VDRV IN_GND DC ${state.drive}`, "R1 VDRV SENSE {RIN}", "VSENSE SENSE ANODE 0",
+      "DLED ANODE IN_GND INPUT_LED", "RREF IN_GND 0 1e6",
+      `VPULL VPULL 0 DC ${state.pullup}`, `R2 VPULL OUT ${state.resistors[1].value}`, `RC OUT C_INTERNAL ${collectorOhms}`,
       "QPHOTO C_INTERNAL BASE 0 PHOTO_NPN", `BPHOTO C_INTERNAL BASE I={${drive}}`,
       `RDARK C_INTERNAL 0 ${leakageReferenceV / (leakageMaxNa * 1e-9)}`,
       ...(result.shunt ? [`R3 BASE 0 ${result.shunt}`] : []),
       `.model INPUT_LED D(IS=${diode.saturation} N=${device.led.ideality} RS=${diode.seriesOhms} TNOM=${device.temperatureC})`,
       `.model PHOTO_NPN NPN(IS=${saturationA} BF=${forwardBeta} BR=${reverseBeta} TNOM=${device.temperatureC})`,
-      `.temp ${device.temperatureC}`, ".options gmin=1e-15 abstol=1e-15 reltol=1e-6",
+      `.temp ${device.temperatureC}`, ".options gmin=1e-13 abstol=1e-11 reltol=1e-4",
       ".op", ".meas op LED_current_A PARAM I(VSENSE)", ".meas op Collector_current_A PARAM -I(VPULL)",
       ".meas op Output_V PARAM V(OUT)", ".end", ""
     ].join("\n");

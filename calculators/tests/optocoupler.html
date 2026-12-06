@@ -40,6 +40,9 @@
     check(q('[data-optocoupler="pc817"]') && !q("[data-base-pin]")
       && q('[data-terminal="cathode"]').textContent === "K2" && q('[data-terminal="collector"]').textContent === "C4",
       "the PC817 has the four-terminal pinout");
+    check(q('[data-net-label="VDRV"]').textContent === "VDRV" && q('[data-net-label="VPULL"]').textContent === "VPULL"
+      && [...doc.querySelectorAll("#schematic circle")].every(circle => Number(circle.getAttribute("r")) <= 4),
+      "the schematic represents the two supply connections with net labels");
     check(["drive", "pullup", "resistance-1", "resistance-2"].every(id => {
       const input = get(id), host = input.closest("foreignObject");
       return host && host.closest("#schematic") && input.getBoundingClientRect().height >= 44;
@@ -63,11 +66,18 @@
     change("pullup", "5 V");
     change("resistance-2", "4.7 kΩ");
     change("ctrAssumption", "estimatePct");
+    change("drive", "9.8 V"); change("pullup", "4.8 V");
+    check(Math.abs(reading("forward") - 0.02) < 1e-7 && Math.abs(on() - 0.1) < 0.01,
+      "the PC817 meets the nominal forward and saturation diode anchors");
 
     q('[data-exposed="true"]').click();
     check(q('[data-optocoupler="ols449"]') && q('[data-base-pin="4"]') && q('[data-terminal="cathode"]').textContent === "K6",
       "the exposed-base option loads the OLS449 and shows its actual base pin");
     check(rows().join() === "R1,R2,U1" && get("resistance-3").getBoundingClientRect().height === 0, "the open base requires no BOM resistor");
+    change("drive", "1.6897 V"); change("pullup", "23.7 V");
+    check(Math.abs(reading("forward") - 0.001) < 1e-7 && Math.abs(reading("collector") - 0.005) < 0.00002 && on() < 0.3,
+      "the OLS449 meets the datasheet saturation limit at its near-matching test point");
+    change("drive", "3.3 V"); change("pullup", "5 V");
     const openBase = on();
     change("baseShunt", true);
     change("resistance-3", "1 kΩ");
@@ -114,7 +124,9 @@
     get("ltspiceDownload").click();
     const cir = await payload[1].text();
     check(payload[0] === "isolated_interface.cir" && cir.includes("QPHOTO C_INTERNAL BASE 0 PHOTO_NPN")
-      && cir.includes("R3 BASE 0 47000") && cir.includes("BPHOTO") && cir.includes("RREF IN_GND 0 1e12"), "the netlist carries the diode, transistor, optical source, and actual shunt");
+      && cir.includes("R3 BASE 0 47000") && cir.includes("BPHOTO") && cir.includes("RREF IN_GND 0 1e6")
+      && cir.includes(".param RIN=") && cir.includes("R1 VDRV SENSE {RIN}"),
+      "the netlist carries the diode, transistor, optical source, input resistance, and actual shunt");
     get("markdownDownload").click();
     check((await payload[1].text()).includes("## Parts list") && (await payload[1].text()).includes("## Circuit characteristics"), "Markdown reports the actual circuit and components");
     payload = null;
@@ -122,14 +134,17 @@
     for (let attempt = 0; !payload && attempt < 20; attempt++) await wait(25);
     const svg = new DOMParser().parseFromString(await payload[1].text(), "image/svg+xml");
     check(svg.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,")
-      && !svg.querySelector("foreignObject, [tabindex]") && svg.documentElement.textContent.includes("Isolated interface"), "the standalone SVG embeds branding and the circuit readouts");
+      && !svg.querySelector("foreignObject, [tabindex]") && svg.documentElement.textContent.includes("Isolated interface")
+      && svg.querySelectorAll("[data-net-label]").length === 2, "the standalone SVG embeds branding, net labels, and circuit readouts");
     frame.style.width = "320px";
     await wait(200);
     check(get("schematic").hasAttribute("data-compact") && doc.documentElement.scrollWidth <= 320
       && ["drive", "pullup", "resistance-1", "resistance-2", "resistance-3", "optocouplerPart"].every(id => {
-        const box = get(id).getBoundingClientRect();
-        return box.width >= 40 && box.height >= 44 && box.right <= 320;
-      }), "the exposed-base controls fit at phone width and keep touch-sized targets");
+        const input = get(id), box = input.getBoundingClientRect(), host = input.closest("foreignObject").getBoundingClientRect();
+        return box.width >= 40 && box.height >= 44 && box.right <= 320 && box.bottom <= host.bottom;
+      }) && [...doc.querySelectorAll(".part-stress button")].every(button =>
+        button.getBoundingClientRect().bottom <= button.closest("foreignObject").getBoundingClientRect().bottom),
+      "the exposed-base controls fit inside their cards at phone width and keep touch-sized targets");
     get("characteristicsToggle").click();
     check(!get("characteristicsDrawer").inert && !get("calculatorMemory").open, "the characteristics drawer works at phone width");
   } catch (error) { failures.push(error.stack || String(error)); }
