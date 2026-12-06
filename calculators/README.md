@@ -1,6 +1,6 @@
 # Moving the calculators to another website
 
-The Voltage Divider and Ohm’s Law calculators run in the browser. Serve their HTML, JavaScript, and local assets on any static web host. They need no application server, database, API key, or JavaScript CDN. You can publish either calculator on its own or both together.
+Voltage Divider, Ohm’s Law, LED Current, and Optocoupler run in the browser. You can publish any one or any combination on a static web host. Their calculations, catalogs, Memory, and downloads use local assets and browser APIs. The [GitLab Pages example](#gitlab-pages-example) automates the same copy steps.
 
 ## Files to copy
 
@@ -8,14 +8,16 @@ Paths are relative to the repository root. Copy the shared files once, then add 
 
 | Calculator | Entry point | Additional files |
 | --- | --- | --- |
-| Voltage Divider | [calculators/voltage_divider.html](voltage_divider.html) | [js/resistor-environment.js](../js/resistor-environment.js), [js/divider-current-load.js](../js/divider-current-load.js), and [images/voltage_divider.svg](../images/voltage_divider.svg). The page includes its CSS, main application script, design search, BOM, and export logic. Keep the entire HTML, including its hidden backing controls. |
-| Ohm’s Law | [calculators/ohms_law.html](ohms_law.html) | [calculators/ohms_law.css](ohms_law.css) and [js/ohms-law.js](../js/ohms-law.js). The script handles source and resistor editing, series and parallel networks, tolerance ranges, stress, and circuit downloads. |
+| Voltage Divider | [calculators/voltage_divider.html](voltage_divider.html) | [js/resistor-environment.js](../js/resistor-environment.js), [js/divider-current-load.js](../js/divider-current-load.js), [js/circuit-image-export.js](../js/circuit-image-export.js), and [images/voltage_divider.svg](../images/voltage_divider.svg). Keep the full HTML, which contains the application, styles, and hidden schematic inputs. |
+| Ohm’s Law | [calculators/ohms_law.html](ohms_law.html) | [calculators/ohms_law.css](ohms_law.css), [js/ohms-law.js](../js/ohms-law.js), and [js/circuit-image-export.js](../js/circuit-image-export.js). |
+| LED Current | [calculators/led_current.html](led_current.html) | [calculators/led_current.css](led_current.css), [js/led-current.js](../js/led-current.js), and [parts/LEDs/index.json](../parts/LEDs/index.json) with every file in its `files` list. Retain the uppercase `LEDs` directory name. |
+| Optocoupler | [calculators/optocoupler.html](optocoupler.html) | [calculators/optocoupler.css](optocoupler.css), [js/optocoupler.js](../js/optocoupler.js), and [parts/optocouplers/index.json](../parts/optocouplers/index.json) with every file in its `files` list. The manifest currently loads PC817 and OLS449. |
 
 | Shared file | Purpose |
 | --- | --- |
 | [js/calculator-memory.js](../js/calculator-memory.js) | Memory drawer, autosave, and saved calculation recall. Use the version from the same checkout as the pages. |
-| [js/circuit-image-export.js](../js/circuit-image-export.js) | Framed SVG, PNG, JPEG, and BMP exports. |
-| [js/resistor-parts.js](../js/resistor-parts.js) | Local catalog loader. The Voltage Divider uses it for part selection and ratings. Ohm’s Law uses it for footprint power and voltage references. |
+| [calculators/calculator-memory.css](calculator-memory.css) | Shared Memory drawer layout, menu, and resize controls. |
+| [js/resistor-parts.js](../js/resistor-parts.js) | Local resistor catalog loader for part selection, footprint ratings, or both, depending on the calculator. |
 | [parts/index.json](../parts/index.json) | Catalog manifest and preferred-value series. Copy every family file listed in `families[].file`, relative to `parts/`. |
 | [parts/resistors/vishay-tnpw-e3.json](../parts/resistors/vishay-tnpw-e3.json) and [parts/resistors/vishay-eh-m55342.json](../parts/resistors/vishay-eh-m55342.json) | The two families in the current manifest. Retain their source and revision fields. |
 | [logo.png](../logo.png) | Logo used in the circuit, export dialog, and generated images. A missing logo can prevent image exports. |
@@ -36,28 +38,38 @@ For catalog maintenance, keep [parts/schema.json](../parts/schema.json) and [par
    ├── logo.png
    ├── favicon.png
    ├── calculators/
-   │   ├── voltage_divider.html   # If publishing the Voltage Divider
-   │   ├── ohms_law.html          # If publishing Ohm’s Law
-   │   ├── ohms_law.css           # Ohm’s Law stylesheet
+   │   ├── calculator-memory.css
+   │   ├── …                      # Selected calculator pages and styles
    │   └── build.json             # Optional generated metadata
    ├── js/                        # Shared modules and selected tool scripts
-   ├── parts/                     # Manifest and its family files
-   └── images/                    # Voltage Divider fallback schematic
+   ├── parts/                     # Resistor manifest and any selected device catalogs
+   └── images/                    # Fallback schematic if publishing Voltage Divider
    ```
 
-2. Link to each selected page from your site navigation and repoint the `../tools.html` breadcrumbs. For a project prefix, change the Voltage Divider’s `/favicon.png` to `../favicon.png`. Ohm’s Law already uses a relative icon link. Configure the destination domain through your host. The repository’s [CNAME](../CNAME) belongs to miniPCB.
-3. Keep the page-relative paths and exact filename case. The calculators load scripts from `../js/` and the logo from `../logo.png`. Ohm’s Law loads its stylesheet beside its page. The Voltage Divider loads its fallback from `../images/`. The catalog loader resolves `../parts/` relative to its own script URL. Preserve script order and loading attributes. The Voltage Divider’s scripts run before its inline app, and Ohm’s Law uses ordered `defer` scripts.
-4. Preview over HTTP, then publish over HTTPS. From the publishing root, run `python -m http.server 8000` and visit `http://localhost:8000/calculators/voltage_divider.html` or `http://localhost:8000/calculators/ohms_law.html`. From one directory above the publishing root, test again with the publishing directory in the URL to catch accidental root-relative references.
+2. Link your navigation to the selected entries. Repoint the `../tools.html` breadcrumbs to your landing page or provide a replacement `tools.html`. For a project prefix, change the Voltage Divider’s `/favicon.png` to `../favicon.png`. The other three use relative icon links. Configure the destination domain through your host. The repository’s [CNAME](../CNAME) belongs to miniPCB.
+3. Keep the page-relative paths and exact filename case. Stylesheets are beside the pages and scripts are in `../js/`. The resistor catalog loader resolves `../parts/` from its own script URL. LED Current and Optocoupler resolve their device catalogs from the page. Preserve script loading order and attributes. The Voltage Divider loads its dependencies before the inline app, and the standalone calculators use ordered `defer` scripts.
+4. Preview over HTTP, then publish over HTTPS. From the publishing root, run `python -m http.server 8000` and open `/calculators/<entry>.html` from the table above on that server. Preview again from one directory above the publishing root, with that directory name in the URL, to catch root-relative references before publishing under a prefix.
 
-Serve JavaScript, catalog JSON, and images from the same origin and return the actual files for those requests. A missing catalog can disable part search and leave some footprint ratings unavailable. Publish pages, scripts, styles, and catalogs from the same checkout. On updates, revalidate unversioned assets or update their query-string versions. A `?v=…` suffix is part of the URL only.
+Serve JavaScript, catalog JSON, and images from the same origin and return the actual files for those requests. Missing files can disable resistor search or ratings, prevent LED catalog choices from loading, or prevent Optocoupler from starting. Publish pages, scripts, styles, and catalogs from the same checkout. On updates, revalidate unversioned assets or update their query-string versions. A `?v=…` suffix is part of the URL only.
 
 Use a current browser that supports interactive SVG, `foreignObject` editors, native dialogs, canvas, and browser downloads. If the destination uses Content Security Policy, account for the calculators’ inline scripts and styles, same-origin fetches, and `data:` and `blob:` URLs for images and downloads. A sandboxed iframe also needs the permissions those features require. Clipboard copying has a manual fallback for browsers that restrict clipboard access.
 
-Calculation Memory is local to the browser profile and site origin. The Voltage Divider uses `minipcb-divider-memory-v1` and Ohm’s Law uses `minipcb-ohms-law-memory-v1`. A copy on a different origin starts with separate history. A copy at a different path on the same origin uses the same history key for that tool. Download any reports you need to retain before moving sites.
+## Move saved calculations
+
+Memory is local to the browser profile and origin. A new path on the same origin keeps the history for that calculator. A new origin, including switching from HTTP to HTTPS, has its own history.
+
+| Calculator | Local Storage key |
+| --- | --- |
+| Voltage Divider | `minipcb-divider-memory-v1` |
+| Ohm’s Law | `minipcb-ohms-law-memory-v1` |
+| LED Current | `minipcb-led-current-memory-v1` |
+| Optocoupler | `minipcb-optocoupler-memory-v1` |
+
+To keep editable snapshots across origins, save the current calculation and copy the complete JSON value for that key from the old origin’s Local Storage viewer in browser developer tools. On the new origin, close any open calculator tabs and use the landing page’s storage viewer to add the same key and value. Back up an existing destination value before replacing it. This copies one complete history. Open the calculator and confirm it can recall a saved circuit. Download Markdown or schematic reports separately when you only need a record of the circuit.
 
 ## Build and source attribution
 
-Both calculators read `calculators/build.json` from beside their HTML. For a published build, write plain JSON with these fields.
+All four calculators read `calculators/build.json` from beside their HTML. For a published build, write plain JSON with these fields.
 
 | Field | Value |
 | --- | --- |
@@ -69,14 +81,14 @@ The build stamp stays fixed while the circuit changes. The Voltage Divider also 
 For a fork, update the corresponding source links as well as the metadata.
 
 - In [voltage_divider.html](voltage_divider.html), replace the original public calculator URL used in reports and CSV exports. Set `calculatorRepository` to the repository being published and update its commit URL pattern and accessible label for the destination Git host.
-- In [js/ohms-law.js](../js/ohms-law.js), update the commit URL in the schematic stamp and the one in the Markdown report.
+- In [js/ohms-law.js](../js/ohms-law.js), [js/led-current.js](../js/led-current.js), and [js/optocoupler.js](../js/optocoupler.js), update the commit URLs in the schematic stamp and Markdown report for each tool you publish.
 - Keep manufacturer evidence links intact. If the build points to an upstream revision, ensure the timestamp, revision, and commit link all describe the build being served.
 
 ## GitLab Pages example
 
-This job packages either calculator or both. It generates a small landing page, rewrites the published copies’ navigation and attribution, and versions their script and stylesheet URLs by content. Use it in a dedicated calculator repository or integrate the copy steps into your existing site build. GitLab Pages serves the artifact from `public/`, which needs a root `index.html`. [GitLab Pages guide](https://docs.gitlab.com/user/project/pages/) · [GitLab CI publish syntax](https://docs.gitlab.com/ci/yaml/#pagespublish)
+This job packages the selected calculators, generates a landing page, rewrites navigation and attribution, and versions scripts and stylesheets by content. Use it in a dedicated calculator repository or incorporate the copy steps into your existing build. GitLab Pages serves the output from `public/`. [GitLab Pages guide](https://docs.gitlab.com/user/project/pages/) · [GitLab CI publish syntax](https://docs.gitlab.com/ci/yaml/#pagespublish)
 
-Put this in `.gitlab-ci.yml`. Both calculators are published by default. Set the optional `CALCULATORS` variable to `voltage_divider` or `ohms_law` to publish only one.
+Put this in `.gitlab-ci.yml` on GitLab 17.10 or later. It publishes all four calculators by default. To publish a subset, set `CALCULATORS` to one or more comma-separated entry names. The valid names are `voltage_divider`, `ohms_law`, `led_current`, and `optocoupler`. For example, `CALCULATORS=led_current,optocoupler` publishes the two LED-based tools.
 
 ```yaml
 deploy-calculators:
@@ -100,30 +112,51 @@ deploy-calculators:
           "voltage_divider": (
               "Voltage Divider Calculator",
               ["js/resistor-environment.js", "js/divider-current-load.js",
-               "images/voltage_divider.svg"],
+               "js/circuit-image-export.js", "images/voltage_divider.svg"],
           ),
           "ohms_law": (
               "Ohm’s Law Calculator",
-              ["calculators/ohms_law.css", "js/ohms-law.js"],
+              ["calculators/ohms_law.css", "js/ohms-law.js", "js/circuit-image-export.js"],
+          ),
+          "led_current": (
+              "LED Current Calculator",
+              ["calculators/led_current.css", "js/led-current.js"],
+          ),
+          "optocoupler": (
+              "Optocoupler Calculator",
+              ["calculators/optocoupler.css", "js/optocoupler.js"],
           ),
       }
-      selected = [name.strip() for name in os.getenv("CALCULATORS", ",".join(tools)).split(",")]
-      if any(name not in tools for name in selected):
-          raise SystemExit("CALCULATORS must contain voltage_divider, ohms_law, or both.")
-      selected = list(dict.fromkeys(selected))
+      device_indexes = {
+          "led_current": Path("parts/LEDs/index.json"),
+          "optocoupler": Path("parts/optocouplers/index.json"),
+      }
+      standalone_scripts = {
+          "ohms_law": "js/ohms-law.js",
+          "led_current": "js/led-current.js",
+          "optocoupler": "js/optocoupler.js",
+      }
+      requested = os.getenv("CALCULATORS", ",".join(tools))
+      selected = list(dict.fromkeys(name.strip() for name in requested.split(",") if name.strip()))
+      if not selected or any(name not in tools for name in selected):
+          raise SystemExit("CALCULATORS must select from: " + ", ".join(tools))
 
       output = Path("public")
       manifest = Path("parts/index.json")
       catalog = json.loads(manifest.read_text(encoding="utf-8"))
       files = [
-          "logo.png", "favicon.png", "js/calculator-memory.js",
-          "js/circuit-image-export.js", "js/resistor-parts.js", manifest,
+          "logo.png", "favicon.png", "calculators/calculator-memory.css",
+          "js/calculator-memory.js", "js/resistor-parts.js", manifest,
           *(manifest.parent / family["file"] for family in catalog["families"]),
       ]
       for name in selected:
           files.extend([f"calculators/{name}.html", *tools[name][1]])
+          if name in device_indexes:
+              index = device_indexes[name]
+              catalog_files = json.loads(index.read_text(encoding="utf-8"))["files"]
+              files.extend([index, *(index.parent / file for file in catalog_files)])
 
-      for path in files:
+      for path in dict.fromkeys(map(Path, files)):
           target = output / path
           target.parent.mkdir(parents=True, exist_ok=True)
           shutil.copy2(path, target)
@@ -132,14 +165,16 @@ deploy-calculators:
       public_base = (os.getenv("CALCULATORS_PUBLIC_BASE_URL") or os.environ["CI_PAGES_URL"]).rstrip("/")
       upstream_repository = "https://github.com/miniPCB/minipcb.github.io"
       commit_path = "/-/commit/"
-      if "ohms_law" in selected:
-          script = output / "js/ohms-law.js"
+      for name in selected:
+          if name not in standalone_scripts:
+              continue
+          script = output / standalone_scripts[name]
           source = script.read_text(encoding="utf-8").replace(
               upstream_repository + "/commit/", repository + commit_path
           )
           script.write_text(source, encoding="utf-8")
 
-      asset_url = re.compile(r'\b(src|href)="(\.\./js/[^"?]+\.js|ohms_law\.css)(?:\?[^"]*)?"')
+      asset_url = re.compile(r'\b(src|href)="(\.\./js/[^"?]+\.js|[a-z_][a-z0-9_-]*\.css)(?:\?[^"]*)?"')
       links = []
       for name in selected:
           label = tools[name][0]
@@ -180,9 +215,9 @@ deploy-calculators:
     publish: public
 ```
 
-The job uses GitLab’s `CI_PROJECT_URL`, `CI_COMMIT_SHA`, and `CI_PAGES_URL`. To use a custom domain in attribution, set `CALCULATORS_PUBLIC_BASE_URL` to the published site base URL, including any project prefix. `CALCULATOR_PUBLIC_URL` can override the full Voltage Divider URL. The replacements assume the original miniPCB source strings, so review them if you have already customized the code. [GitLab predefined variables](https://docs.gitlab.com/ci/variables/predefined_variables/)
+The job uses GitLab’s `CI_PROJECT_URL`, `CI_COMMIT_SHA`, and `CI_PAGES_URL`. To use a custom domain in attribution, set `CALCULATORS_PUBLIC_BASE_URL` to the published site base URL, including any project prefix. `CALCULATOR_PUBLIC_URL` can override the full Voltage Divider URL. The replacements assume the original miniPCB source strings, so review them if you have already customized the code. If you run the copy steps locally, start with an empty output directory so it contains only the selected calculators. [GitLab predefined variables](https://docs.gitlab.com/ci/variables/predefined_variables/)
 
-To add another calculator to the recipe, add a `tools` entry keyed by its HTML filename without `.html`. List its tool-specific styles, scripts, and fetched assets. Include any page-specific URL rewrites and extend the asset matcher if the new page uses other stylesheet paths.
+To add another calculator to the recipe, add a `tools` entry keyed by its HTML filename without `.html`. List its styles, scripts, and fetched assets. Add a device manifest to `device_indexes` if needed. Register its main script in `standalone_scripts` if it uses the same GitHub commit links. Adapt the rewrites if it uses different paths or attribution.
 
 ## Verify the moved copy
 
@@ -191,9 +226,11 @@ Serve the prepared output itself with `python -m http.server 8000 --directory pu
 1. Open each selected calculator from the landing page and confirm that its breadcrumb returns there. Check the browser Network and Console panels for script, stylesheet, catalog, and image failures. If you publish build metadata, verify that the stamp opens the exact deployed revision and stays fixed during edits.
 2. **Voltage Divider.** Confirm that equal divider resistors and an open load produce half the input voltage. Check the solve modes, a signed current load, tolerance bounds, real-part search, and the parts list. Verify a selection from each catalog family under compatible settings.
 3. **Ohm’s Law.** Confirm that 12 V across 1 kΩ produces 12 mA. Add series and parallel resistors, edit their values, tolerances, and footprints, and check dissipation and stress. Switch to a current source and verify the calculated load voltage and tolerance range.
-4. Try the direct editors, Memory recall, and Circuit Characteristics on desktop and at phone width. Reload and confirm the saved circuit can be recalled. Download a framed image, LTspice schematic, and Markdown report from each tool and check the current circuit, units, and attribution. For the Voltage Divider, also verify the full schematic export and parts-list copy.
+4. **LED Current.** Choose a manufacturer LED in the device list and add a second LED in series. Edit the forward-voltage variation and try a parallel resistor branch. Confirm that Copy BOM includes the selected LED part number. Download a circuit SVG and LTspice `.asc` schematic.
+5. **Optocoupler.** Switch between PC817 and exposed-base OLS449. Try the base shunt and edit the two supply tolerances independently. Confirm that the driven and dark output ranges update and the rated resistor limits are available. Download a circuit SVG and LTspice `.cir` netlist.
+6. Try the direct editors, Memory recall, and Circuit Characteristics on desktop and at phone width. Reload and recall a saved circuit. Check the Markdown report and circuit image for the title, values, units, and attribution. Voltage Divider and Ohm’s Law also offer framed raster formats and export LTspice `.asc` schematics. For Voltage Divider, verify the full schematic export and parts-list copy as well.
 
-For browser regression checks, keep [calculators/tests/](tests/) in the development tree and serve it over HTTP. Start with the [divider mode checks](tests/mode_interactions.html), [Ohm’s Law checks](tests/ohms_law.html), [build stamp checks](tests/calculator_stamp.html), [framed export checks](tests/frame_export.html), and [Memory drawer checks](tests/memory_drawer.html). The Ohm’s Law test prints a list of passed checks or a failure. The divider mode and stamp tests report a JSON status.
+For browser regression checks, keep [calculators/tests/](tests/) in the development tree and serve it over HTTP. Start with the [Voltage Divider](tests/mode_interactions.html), [Ohm’s Law](tests/ohms_law.html), [LED Current](tests/led_current.html), and [Optocoupler](tests/optocoupler.html) checks. The [build stamp](tests/calculator_stamp.html), [framed export](tests/frame_export.html), and [Memory drawer](tests/memory_drawer.html) checks cover shared workflows.
 
 Some integration checks expect the original site navigation, page markup, or GitHub attribution. The [broader divider suite](tests/voltage_divider.html) fetches [tools.html](../tools.html) and still expects the retired `.live-tag` heading. The [catalog integration test](tests/resistor_parts.html) loads [Part Number Radar](../part_number_radar.html). Copy the fixtures or adapt the assertions for the destination. The test pages can stay out of production.
 

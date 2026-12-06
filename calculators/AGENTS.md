@@ -1,322 +1,383 @@
 # Calculator notes for AI agents
 
-These are established miniPCB calculator conventions. Preserve them when making
-changes to calculator pages, shared JavaScript, schematics and exports. They do
-not add a permission or confirmation step to an authorized task.
+Use the [shared conventions](#shared-conventions) across the calculators. Then
+read the [section for the calculator](#calculator-specific-conventions) you are
+changing. The calculator-specific sections define its topology, solve modes,
+catalog behavior and exceptions to the shared defaults. The
+[migration guide](README.md) lists the files needed to publish each tool.
+Apply these conventions to calculator pages, shared JavaScript, schematics
+and exports within the task's existing authorization.
 
-## Using an existing calculator as a reference
+## Shared conventions
 
-- Use [Ohm's Law](ohms_law.html) as the default reference for basic schematic
-  editing and construction menus. Follow the user's named reference where one
-  is specified.
-- A request to make a calculator like an existing one includes the reference's
-  standard controls and interactions. Check the title, schematic editors,
-  component menus, readouts, Memory and exports against the reference before
-  implementing. Verify the applicable workflows on desktop and phones.
-- Inspect the reference calculator's HTML, CSS, and JavaScript for the relevant
-  controls before implementing them. Match where the controls appear, how they
-  open, and how users apply changes. Use the reference implementation as the
-  baseline for layout, styling, and behavior.
-- Place resistor values and tolerance dropdowns on the schematic. Use the
-  reference calculator's percentage choices and custom-entry behavior. Match
-  field sizes, unit selectors, and known and calculated states.
-- Open construction actions in a compact menu anchored to the selected symbol
-  or part control. Match the reference's click, tap, context menu, and keyboard
-  entry points. Apply supported series, parallel, and removal actions directly
-  from the menu. Protect the last required part, keep the menu in the viewport,
-  and return focus to the appropriate schematic control.
-- Default to the lowest available reference designator for each inserted component,
-  within its prefix and the calculator's numbering scheme. With R1 and R3 in use,
-  assign R2 to the next resistor. Use the current circuit, including after Memory
-  recall, and preserve the designators of existing components.
-- Port the relevant implementation into the new calculator's own files when
-  the calculator is standalone. Verify the affected workflows in both pages
-  at desktop and phone widths, including layout, activation, dismissal, focus,
-  and result updates. Use the new circuit's own components and supported topology.
+### Workflow and reference implementations
 
-## Schematic drawing
+- Use [Ohm's Law](ohms_law.html) as the reference for basic schematic editing,
+  the inline title and construction menus. Use [Voltage Divider](voltage_divider.html)
+  for full-size resistor cards and [LED Current](led_current.html) for compact
+  resistor cards, supply controls and the ratings dialog. Follow the user's
+  named reference where one is specified.
+- When asked to make one calculator like another, compare the title, schematic
+  editors, component menus, readouts, Memory and exports before implementing.
+  Inspect the reference HTML, CSS and JavaScript. Match placement, styling,
+  dimensions, how controls open and apply changes, focus handling and the
+  exported representation. Match unit selectors, known and calculated states,
+  tolerance presets and custom entry where applicable. Use the target
+  calculator's own components and topology. Keep a standalone calculator's
+  implementation in its own files and use shared modules for common services
+  such as Memory.
+- Where the circuit supports construction, anchor a compact menu to the
+  selected symbol or part control. Support the reference's click, tap, context
+  menu and keyboard entry points. Apply supported series, parallel and removal
+  actions directly from the menu. Protect the last required part, keep the menu
+  within the viewport and return focus to the appropriate schematic control.
+- Assign the lowest available reference designator within each prefix and the
+  calculator's numbering scheme. With R1 and R3 in use, assign R2 next. Use the
+  current topology after recall as well as after editing, and preserve the
+  designators of existing parts.
 
-- Use blue `#54d2ff` for ordinary nets, including internal connections and ground.
-  Never use grey for electrical wiring. Neutral text and UI borders may stay grey.
-- When a supply is represented by a named net, draw its arrow along the incoming
-  wire, pointing into the circuit. Place its label beside the arrow and its
-  editable voltage card beside the port. Use horizontal arrows on horizontal
-  feed lines and vertical arrows on vertical rails.
-- A calculated voltage net uses red: VMID in Find VMID, VTOP in Find VTOP.
-  Keep an entire net, its branches, junction dots and terminal outlines consistent.
-  Put the VMID net label beside the output terminal in desktop/mobile drawings
-  and exports; the separate voltage information box does not replace that label.
-- Component symbols retain their role colors: green for known, red for calculated,
-  yellow for missing data. Do not extend symbol color along arbitrary wire runs.
-  For an optocoupler, use the symbol color for its internal electrical strokes
-  and the first grid step (10 px) of each terminal lead outside the outline.
-  Change to the net's blue or calculated red at the end of that lead. Keep
-  external branches, junction dots, and ports beyond the symbol-colored leads.
-- Draw LED emission as two short, parallel arrows beside the diode, angled
-  downward about 45° away from it with open arrowheads, as in LED Current.
-  In optocouplers, aim toward the detector and leave a clear gap between the
-  arrowheads and the detector symbol. Keep terminal numbering in the device
-  data for circuit modeling. Use the device reference on the overview.
-- Use European (IEC rectangular) resistor symbols for miniPCB calculator drawings,
-  including divider parts and the load. Keep an open load visible as a faint,
-  unfilled resistor with its Open label; it remains electrically absent.
-- Use 20 px symbol leads before changing to net color in full and compact mobile
-  schematics. Compact equivalent-resistor bodies remain 14 × 38 px; grow the
-  overview vertically to keep all leads, net segments and labels separate.
-  Position the mobile RL/IL reference beside its load body, centered vertically,
-  clear of its wire and within the frame. This is the calculator's
-  drawing convention, not a physical lead-length specification. Full-view resistor
-  bodies are 52 px tall; keep both leads equal and the rectangle at its normal size.
-- Center full-view resistor symbols within their allocated rows. Use vertical
-  symbols on vertical rails and horizontal symbols on horizontal feed lines.
-  Center a horizontal resistor's information card above its body. For vertical
-  resistors, align the adjacent card to the body. Grow the drawing for series,
-  parallel and mixed networks and leave clearance around reference designators.
-- Draw connection dots at real three-way and four-way junctions. Do not add dots
-  at ordinary bends or at unconnected crossings.
-- Check supply, ground, load resistor and current-source boundaries as well as
-  divider resistors. Check both a single part and nested series/parallel networks.
+### Schematic drawing
 
-## Interaction and information
+- Use blue `#54d2ff` for ordinary nets, including internal connections and
+  ground. Use red `#ff8e8e` for calculated voltage nets. Keep each net's runs,
+  branches, junction dots and terminal outlines consistent. Reserve neutral
+  gray for text and UI borders.
+- Draw named supply arrows along the incoming wires, pointing into the circuit.
+  Use horizontal arrows on horizontal feeds and vertical arrows on vertical
+  rails. Place the net label beside the arrow and the editable voltage card
+  beside its port.
+- Use green `#6ee7ac` for known symbols, red `#ff8e8e` for calculated
+  symbols and yellow `#ffcf73` for missing data. Transition to the net color
+  at the end of the symbol lead.
+- Use IEC rectangular resistors. The full-size body is 20 × 52 px and the
+  compact equivalent body is 14 × 38 px. Draw 20 px leads of equal length in
+  the symbol color at both ends, in full and compact schematics. These are
+  drawing dimensions. Reserve space for leads, labels and reference designators.
+- Align each resistor to its wire and center full-size symbols in their rows.
+  Center the card above a horizontal resistor and align it beside a vertical
+  resistor. Grow series, parallel and mixed circuit layouts as needed to keep
+  cards, wiring and labels clear.
+- Draw dots at connected three- and four-way junctions. Leave ordinary bends
+  and unconnected crossings without dots.
+- Draw LED emission as two short parallel arrows with open heads angled
+  downward about 45° away from the diode.
 
-- Every calculator has an editable circuit title in its schematic frame. Follow
-  Ohm's Law's centered title and inline editor. Support pointer and keyboard
-  activation, Enter or Apply to commit, and Escape or leaving the field to cancel.
-  Return focus to the title on apply or Escape. Keep the title readable on phones
-  and clear of the logo, build stamp and wiring. Carry the committed title into
-  Memory and circuit exports, with the calculator name as the default for blank
-  titles and older saves.
-- Keep Value, Tolerance and Package directly editable on the diagram, populated
-  and easy to use. Do not restore the whole-circuit Options dialog. Keep unique
-  search limits and automatic-value controls in compact, collapsed sections;
-  show search and automatic controls only when applicable. The experimental
-  Data & comparisons interface is excluded, not an optional disclosure.
-  Retain the backing source fields required by direct editors and the solver,
-  with their container hidden and inert; do not expose it during validation.
-  A part's focused Options editor may still expose its catalog-specific settings.
-- Use Voltage Divider's full-size resistor card and LED Current's compact card
-  as the formatting references. Measure offsets from the upper left of the card.
+### Schematic editors and readouts
+
+- Center the editable title in the circuit frame and edit it inline. Support
+  pointer and keyboard activation, Enter or Apply to commit, and Escape or
+  leaving the field to cancel. Return focus to the title on apply or Escape.
+  Keep the title readable and clear of the logo, build stamp and wiring on
+  phones and desktops. Use the calculator name for blank titles and older
+  saves, and carry the title into Memory and exports.
+- Keep active values, tolerances and package controls populated and editable
+  directly on the schematic where the solve mode marks them as known. Preserve
+  the selected mode and other physical parts when editing one resistor. When
+  reorganizing SVG editors, preserve the active source controls and their
+  labels because they carry input state and metadata. Keep required backing
+  fields hidden and inert, including during validation. Remove obsolete dialog
+  handlers and styles when removing their entry point. A focused part editor
+  may expose catalog-specific settings.
+- Accept typed unit suffixes in quantity editors. Synchronize the multiplier
+  and convert to base units once before computing values or catalog matches.
+  Keep the calculator's own unit and tolerance choices.
+- For catalog-enabled resistor editors, open Nearest catalog values in each
+  solve mode. Offer up to six distinct values from the chosen footprint and
+  eligible grades, sorted by distance in ohms, with the percentage difference
+  at right. Refresh the list while typing and support keyboard and touch.
+  Apply a known value within the current mode. When a choice replaces the
+  calculated resistance, ask which quantity to solve and preserve other parts.
+- Use these dimensions for detailed resistor cards, measured from the card's
+  upper left.
 
   | Element | Full-size card | Compact card |
   | --- | --- | --- |
-  | Card | 252 × 156 px where space permits, 12 px field inset | 198 px tall before any extra control rows, 8 px field inset |
+  | Card | 252 × 156 px where space permits, 12 px field inset | 198 px tall before extra control rows, 8 px field inset |
   | Reference | Bare ref des, 18 px monospace, 12 px from the left and baseline at 24 px | Same |
   | Value and unit | Top at 34 px, 36 px high, 24 px value, 3 px gap to a separate unit selector when present | Top at 44 px, 44 px high, 16 px native editor text |
   | Tolerance and package | Top at 82 px, 36 px high, two equal columns and a 12 px gap, 20 px text | Top at 96 px, 44 px high, 5 px gap, 16 px native editor text |
   | Stress divider | 8 px below the controls, 1 px high | Same |
   | Pstress and Vstress | 10.5 px muted labels left-aligned, 16 px percentages right-aligned, 12 px between cells | Same typography, stack cells at a 23 px pitch when the inner width is below 180 px |
 
-  Use a borderless `#142535` card with 10 px corners. Use `#1e3547` fill,
-  `#6a8ca5` 1 px borders, and 6 px corners for editable controls. Use `#c6d7e5`
+  Use a borderless `#142535` card with 10 px corners. Editable controls use
+  `#1e3547` fill, a 1 px `#6a8ca5` border and 6 px corners. Use `#c6d7e5`
   for tolerance, `#6ee7ac` for known values and package, and `#2b4152` for
-  the stress divider. Over-limit stresses use red `#ff8e8e` and a compact
-  FAIL badge beside the ref des. Keep each label and percentage on one line.
-  Stack tolerance above package where the labels and dropdown arrows cannot
-  fit in two columns, and grow the card by the added row and gap. Give each
-  mobile control a 44 px touch target, including entry to the ratings dialog.
-  Keep card edges clear of wiring and labels. Carry the same hierarchy,
-  insets, alignment, and colors into the exported schematic.
-- Use LED Current's voltage editor convention for each independently editable
-  supply. Put the net name above the value and unit, then add a full-width
-  tolerance dropdown with the same presets and Custom option. Use a 232 ×
-  124 px desktop card where space permits, 34 px controls at y offsets 40 and
-  82, and respectively 24 px value text and 20 px tolerance text. Use 44 px
-  controls on phones. Save each tolerance with its source in Memory and
-  include it in exported schematic readouts.
-- Use LED Current's ratings dialog for Pstress and Vstress. Show the selected
-  part or footprint reference, the two shared percentage selectors, and a live
+  the stress divider. Over-limit stress uses red `#ff8e8e` and a compact FAIL
+  badge beside the ref des. Keep each label and percentage on one line. Stack
+  tolerance above package when the labels and arrows need more room, and grow
+  the card by the added row and gap. Give each mobile control a 44 px touch
+  target, including entry to the ratings dialog. Preserve the hierarchy,
+  insets, alignment and colors in the schematic export. Show nominal Pstress
+  and Vstress below tolerance and package, and open the ratings and design
+  limits from the stress readouts.
+- Follow LED Current's independently editable voltage card. Place the net
+  name above the voltage and unit and put a full-width tolerance dropdown
+  below it, with the same presets and Custom option. Use a 232 × 124 px
+  desktop card where space permits, 34 px controls at y offsets 40 and 82,
+  and 24 px value text and 20 px tolerance text, respectively. Use 44 px
+  controls on phones. Carry the source tolerances into Memory and exports.
+- Follow LED Current's Pstress and Vstress ratings dialog. Show the selected
+  part or footprint reference, two shared percentage selectors and a live
   Part rating and Design limit table for power and working voltage. Include a
   collapsed Ratings by footprint table with the current footprint highlighted
-  and the manufacturer datasheet link. Apply limits only on Apply. Focus the
-  relevant limit when opening and return focus to the stress readout on close.
-- Put the green Known and red Calculated keys in that order inside the circuit
-  frame so circuit-image exports retain them. Keep the four nominal operating-point
-  blocks inside the frame, beneath the circuit and above the keys, without a
-  section heading. Reflow them on phones and include them in framed image exports.
-  Match Ohm's Law and LED Current's readout palette in reading order: blue
-  `#75d5ff` on `#12354b`, green `#81e6b8` on `#143d35`, amber `#ffd083` on
-  `#44331c`, and violet `#d0acff` on `#2c2348`. Use each accent for its left
-  stripe, caption, and value, with the monospaced value right-aligned. Use
-  the calculator's own quantities, typically voltage, current, resistance,
-  and power. The blue RTOP : RBOT tile uses the nominal equivalent arm
-  resistances, excludes the load, and normalizes RBOT to 1. Keep its information
-  color distinct from the red Calculated role. For Optocoupler, use blue for
-  VDRIVER, amber for LED current, green for collector current, and violet for
-  VOUT. Show minimum and maximum values for each, including separate Driven
-  and Dark ranges in the VOUT tile. Carry both supply tolerances, the active
-  resistor tolerances, and the relevant device variation through the DC
-  calculation. Identify estimated device bounds and model temperature. Spell
-  out current transfer ratio in controls and circuit reports.
-- Offer Find Design Solutions only in Find real resistor combinations.
-  Find VMID, including multi-part networks, and calculated inverse quantities
-  update directly from their known inputs without an unrelated search action.
-- Preserve the active source controls and their labels when reorganizing direct
-  SVG editors; these supply input state and metadata. Remove obsolete dialog
-  handlers and styling when removing their entry point.
-- On phones, default to a fitted compact circuit overview and readable settings
-  cards. Equivalent-arm symbols may be smaller; retain every physical part's
-  editable value, tolerance and package. Collapse secondary analysis and BOM data.
-  Use at least 44 px touch targets and 16 px native input text; ordinary input
-  configuration must not require sideways scrolling or a right click.
-- Offer Desktop view on phones to restore the complete schematic and information.
-  Layout/disclosure changes preserve circuit state, selected solutions, build
-  identity and memory. Keep touch construction menus accessible.
-- Calculation memory belongs outside the SVG in a fixed left-edge pullout drawer,
-  matching Circuit Characteristics on the right. Start collapsed unless the browser
-  remembers an open drawer; keep an attached edge tab with the memory count, a Close
-  button and Escape/focus handling. Opening or resizing it must not move or redraw
-  the circuit. Extend the drawer from the pinned navigation to the screen bottom;
-  scroll the list within it, including on phones. Provide a draggable,
-  keyboard-accessible desktop width separator (220–520 px, default 300 px), clamp
-  the drawer to narrow screens and persist its width as a browser preference.
-  Keep layout changes out of circuit snapshots. Allow both side drawers when they
-  fit; otherwise opening one closes the other.
-  Group memories by a shared custom circuit title, otherwise by same-day sessions
-  with at most five minutes between entries. Custom memory names label nearby
-  revisions and distinct names can start new sessions. Keep groups collapsible,
-  ordered by most recent member, with accurate counts. Grouping never merges or
-  rewrites snapshots. Reveal a recalled entry's group and preserve pointer targets
-  and keyboard focus when renaming updates group membership or headings.
-  Put the collapsed Memory tab at the bottom-left edge on phones. Each entry starts with
-  only its name and a separate accessible chevron to show all changes from the
-  original; clicking the name recalls the circuit. Keep disclosure state separate
-  from circuit/storage state, and preserve it during list redraws within a visit.
-  Put save/autosave/delete/clear in a context menu
-  available by right-click, Shift+F10/Context Menu key and touch long press.
-  Offer whole-group deletion from the group's heading menu and confirm the
-  group name and member count before removing its snapshots.
-  Keep timestamps in tooltips/menu details and routine status screen-reader-only;
-  show actual storage or recall failures. Preserve menu focus and scrolling.
-  Group completed valid edits after a one-second pause; skip drafts, invalid
-  inputs and layout-only changes. Keep Save now and autosave on/off. Use the
-  shared calculator memory module with an independent storage key per calculator.
-  Retain all snapshots that fit in browser-local storage. When a write runs out
-  of space, preserve previously persisted snapshots and visibly identify recent
-  changes as available for the current visit.
-  Keep a fixed Original state as the comparison reference (the oldest available
-  entry when migrating existing history). Show concise bullet changes to inputs,
-  topology and actual part numbers; exclude derived output changes. Keep the
-  full list available behind each entry's disclosure. Default names use each
-  snapshot's saved date/time in the browser's local timezone, with Original marked
-  on the baseline. Preserve custom names. Offer one-click pencil renaming as well
-  as Rename in the context menu or F2; names are metadata, not circuit inputs.
-  In the rename editor, offer an unchecked option to delete the other members
-  of the group shown before renaming. Show the count and require explicit save
-  to apply deletion.
-  Preserve full independent snapshots: editing a recalled named state saves a
-  new state and never overwrites its prior version. Keep the original entry
-  unless explicitly deleted; deleting its row must not rebase
-  descriptions. Clear memory resets the reference. Read old storage envelopes;
-  the version-2 envelope adds names/reference metadata without changing the
-  version-1 circuit snapshot schema or local-storage key.
-  Serialize input values, physical IDs/topology, catalog/rating provenance,
-  automatic assignments and environmental/load tolerances; recalculate on recall.
-  A search snapshot retains its selected assignment, not the full solution pool;
-  allow a fresh full search and do not claim those results were all recalled.
-  Keep history out of exports. The Voltage Divider uses memory to retain
-  calculations and allows the browser to navigate freely. Report blocked
-  storage as visit-only memory rather than implying it survived reload.
-- Resistance value editors use a multiplier dropdown (µΩ, mΩ, Ω, kΩ, MΩ, GΩ).
-  Continue accepting typed unit suffixes, synchronize the selected multiplier,
-  and compute nearest suggestions in ohms without applying a multiplier twice.
-- Let known/calculated roles determine editability in every mode. Preserve the
-  selected mode and other physical parts when editing one resistor.
-- Use the Voltage Divider resistor card as the reference across calculators. Put the
-  resistance value above side-by-side Tolerance and Footprint controls, with nominal
-  Pstress and Vstress below. Open ratings and design limits from the stress readouts.
-  Retain each calculator's supported families and electrical settings.
-- Open the inline Nearest catalog values list from each resistor value in every solve
-  mode. Use up to six distinct values from the selected footprint and eligible grades,
-  ordered by distance in ohms, with the percentage difference at the right. Update the
-  list while the user types and support keyboard and touch selection. Adopt a known
-  value within the current mode. For a calculated value, ask which quantity to solve
-  after adoption and preserve the other physical resistor values.
-- Do not restore Find RL/IL as a calculator mode. Resistor and current loads,
-  including their tolerances, remain known inputs in the other modes.
-- Keep the parts list below the circuit frame at every viewport width, including
-  wide or zoomed-out desktop views. Keep the page full width and the schematic
-  at its existing scale; do not move the table beside the circuit to use space.
-  Cap the parts list at 1280 px and center it within the available viewport;
-  smaller screens still use a fitted width. This cap must not constrain the page,
-  circuit frame, characteristics or design-solution charts.
-  Keep each parts-list reference and its entire selection target within its row.
-  Reference activation selects, focuses and reveals that physical resistor block;
-  it does not open the package dropdown. Keep selection separate from circuit
-  inputs, search validity and exported diagrams, including on compact phones.
-  Use a soft rounded gradient locator that fades after about four seconds;
-  do not leave a persistent outline. Repeated activation restarts the effect,
-  redraws preserve its deadline, and reduced-motion mode omits gradient movement.
-  Use explicit row-local rectangles rather than text decoration that can extend
-  beyond the row. Size part-number columns to their contents, reserve a single
-  line for Description in the column layout, and distribute spare width equally
-  between columns rather than assigning it to one column.
-  Keep the list a report: no Use/Preview buttons or nearby-value recommendations;
-  select parts with the circuit editors above. Unmatched catalog codes show a dash.
-  Keep parts-list text at a stable 16 px across viewport sizes; reflow columns
-  into stacked rows when needed rather than scaling text to fit the screen.
-  Preserve ordinary browser zoom and complete part numbers on phones.
-  Resistor descriptions include the physical part's TCR in ppm/C (assigned catalog TCR takes
-  precedence over the manual operating-condition default). LED parts-list descriptions list LED,
-  color, peak wavelength, and package in that order, with unavailable fields omitted.
-  Label the schematic terminal voltage as Drop when the LEDs are off. Preserve full BOM/export data.
-- Copy BOM writes plain tab-separated text with a header and one row per physical
-  component in the current report. Use uppercase column headings and label the
-  reference designator column `REF DES`. Honor report filters and column settings.
-  Place any manual-copy fallback next to the button and use the same TSV.
-- In the copied Footprint column, keep size codes as text by adding `R` for resistors
-  (for example `R0402`) and `LED` for LEDs (for example `LED0402`). For numbered LED
-  packages, drop the `SMD` suffix. For named or through-hole LED packages, use `LED`
-  followed by a space and the full package label. Keep the full size code, including
-  leading zeros, and preserve the missing-data marker. Apply this convention to
-  every BOM copy path, including comparison tables. Use the catalog package label
-  in schematic controls and parts-list descriptions.
-- Keep Pstress and Vstress compact and tied to each actual part's ratings. Label
-  nominal versus worst-case results accurately. Format stress as nonnegative
-  percentages with two decimals; missing ratings are unassessed, not zero.
-- A footprint alone does not identify a manufacturer or power mode. Unassigned
-  parts, including fresh/reset 0805 defaults and inserted siblings, use the lowest
-  documented package references across supported families. A package-only edit
-  must not assign an MPN. Preserve an explicitly assigned family/mode when its
-  footprint changes, and honor explicit manual power/voltage overrides.
-  Route assignments through `storeCatalogAssignment` to replace the package
-  reference flag and stored power allowance together, including search Apply
-  and automatic values; a stale reference flag can overwrite a real rating.
-- Compute each physical part's P = I²R = V²/R. Pstress and Vstress divide that
-  part's power and absolute voltage by independent design limits; never replace
-  continuous working voltage with sqrt(Pallowed*R) or the insulation-test rating.
-  Keep raw P70/base ratings separate from ambient derating, apply shared design
-  percentages once, and verify fresh -> other package -> original package gives
-  identical stresses when the part specification is unchanged. Interior
-  matched-load power maxima and conservative network bounds are documented by
-  the stress functions; zero load at zero allowance must not produce NaN.
-- Carry configured initial, thermal, radiation/aging and load uncertainty through
-  every mode. Distinguish inverse trip-voltage ranges from allowable source
-  tolerance budgets; avoid counting derived uncertainty twice.
-- Use the real repository `logo.png`; do not invent or redraw miniPCB branding.
-- Export the currently displayed circuit or selected preview. Preserve the title
-  and real logo, embed assets for offline use, and remove editing/action controls.
-  Keep framed-circuit downloads distinct from full-workspace downloads.
-- Accept embedded data images in self-contained SVGs; verify their original asset
-  bytes when testing branding.
-- Verify visual changes on desktop and phone, in series/parallel/mixed circuits,
-  and in exported images. Check text fit, symbol size, lead boundaries, node dots
-  and live updates after a value, tolerance or package change.
+  and a manufacturer datasheet link. Treat edited limits as a preview until
+  Apply. Focus the relevant limit on open and return focus to the stress
+  readout on close.
+- Keep four nominal operating-point tiles inside the frame under the circuit
+  and above the keys, with the green Known key first and the red Calculated
+  key second. Use no section heading. The default palette in reading order
+  is blue `#75d5ff` on `#12354b`, green `#81e6b8`
+  on `#143d35`, amber `#ffd083` on `#44331c`, and violet `#d0acff` on
+  `#2c2348`. Apply each accent to the left stripe, caption and right-aligned
+  monospaced value. Use the quantities and order specified for the calculator.
+  Reflow tiles on phones and preserve the tiles and keys in framed exports.
+- Default to a fitted circuit and readable controls on phones. Retain the
+  physical part editors when the overview uses equivalent symbols. Collapse
+  secondary analysis and BOM data. Use at least 44 px touch targets and 16 px
+  native input text. Support ordinary editing without sideways scrolling or a
+  right click. Offer Desktop view on phones to restore the full schematic and
+  information. Preserve circuit state, selected solutions, build identity and
+  Memory across layout and disclosure changes. Keep touch construction menus
+  accessible in either view.
 
-## Analysis traceability
+### Memory and Circuit Characteristics
 
-- Put the published UTC build date/time and short Git commit ID directly beneath
-  the miniPCB logo on calculator diagrams. Link the stamp to the exact public
-  GitHub commit so an exported analysis can be traced to its calculator source.
-- Use the shared `calculators/build.json` metadata generated by GitHub Pages from
-  `site.time` and `site.github.build_revision`. Keep this build identity fixed
-  while inputs, selected solutions, filters or viewport size change. Do not use
-  the current clock or the repository's latest commit as the published revision.
-- Keep the analysis date/time separate from the build date/time. Local previews
-  or unavailable build metadata must be labeled as unpublished; never invent a
-  commit ID or present an analysis timestamp as a published build timestamp.
-- Preserve the stamp and full commit metadata in full-workspace and framed SVG
-  downloads, and keep the date/time and short commit visible in PNG, JPEG and BMP
-  exports. Leave enough header space for the logo, stamp and editable circuit
-  title without overlap, including long titles and large resistor networks.
-- Verify metadata loading, unchanged build identity after edits, local fallback,
-  desktop/phone fit and exported stamp content when changing this feature.
+- Keep Memory outside the SVG in a fixed left-edge pullout drawer and Circuit
+  Characteristics on the right. Start Memory collapsed unless the stored
+  layout has it open.
+  Keep its edge tab attached, show the count, and support Close, Escape and
+  focus restoration. Opening or resizing Memory leaves the circuit in place
+  and preserves its rendered schematic.
+  Extend the drawer from pinned navigation to the screen bottom.
+- Scroll the list inside the drawer. Use a draggable, keyboard-accessible resizer
+  (220–520 px, default 300 px), clamp the drawer on narrow screens and store
+  its width as a browser preference. Use a bottom-left Memory tab on phones.
+  Allow both drawers together where they fit and close the other drawer where
+  they overlap. Keep layout and disclosure state outside circuit snapshots.
+- Group entries by custom circuit title, otherwise by same-day sessions with
+  at most five minutes between entries. Custom memory names label nearby
+  revisions and distinct names can start a new session. Order groups by their
+  most recent member, newest first. Keep groups collapsible, show accurate
+  counts and reveal the recalled entry's group. Grouping only changes
+  presentation, preserving every snapshot independently. Preserve pointer
+  targets and keyboard focus when renaming changes the groups or headings.
+- Initially show only the entry name and a separate accessible chevron for the
+  full list of changes from Original. Clicking the name recalls the state.
+  Preserve each disclosure through list redraws within the visit and keep it
+  separate from circuit and storage state. Keep timestamps in tooltips or menu
+  details and routine status screen-reader-only. Show actual storage or recall
+  errors. Preserve menu focus and scroll positions when redrawing.
+- Provide Save now, an autosave toggle, Delete calculation and Clear memory in
+  the context menu. Support right-click, Shift+F10 or Context Menu and touch
+  long press. Offer whole-group deletion on the group heading with its name
+  and count in the confirmation.
+  Support the pencil, Rename and F2. In the rename editor, offer an unchecked
+  option to delete the other members of the original group, show the number
+  of affected entries and apply it only on save.
+- Use the shared memory module and a separate storage key per calculator.
+  Save completed valid edits after a one-second pause. Skip drafts, invalid
+  inputs and layout-only changes. Store all snapshots that fit. If a write
+  fails, preserve persisted snapshots and identify recent in-memory changes
+  as available for the current visit. Report blocked storage as visit-only
+  Memory.
+- Keep the fixed Original reference, using the oldest available entry when
+  migrating history. Mark the baseline Original and keep its entry until the
+  user deletes it. Default names use browser-local saved date and time. Preserve
+  custom names as metadata. Show concise bullet changes to inputs, topology
+  and actual part numbers, with derived outputs excluded. Editing a recalled
+  state creates an independent snapshot. Deleting the Original row preserves
+  the comparison reference. Clear memory resets it.
+- Read older envelopes and circuit snapshots. Keep the version-2 envelope's
+  names and reference metadata compatible with the version-1 circuit schema
+  and storage key. Serialize inputs, physical IDs and topology, catalog and
+  rating provenance and, where applicable, automatic assignments and
+  environmental and load tolerances. Recalculate on recall and keep history
+  out of exports.
+
+### Parts lists, catalog ratings and BOM
+
+- Put the parts list below the circuit frame at all widths, including wide or
+  zoomed-out desktops. Center it up to 1280 px. Preserve the full page width,
+  existing schematic scale and separate widths of characteristics and charts.
+  Keep stable 16 px text, reflow into stacked rows as necessary and preserve
+  normal zoom and complete ordering codes. Size part-number columns to their
+  contents, reserve one line for Description in the column layout and spread
+  spare width equally between columns.
+- Keep the list a report. Select parts using schematic editors. Keep
+  Use/Preview actions and nearby-value recommendations in the part-selection
+  workflows outside the parts list.
+  Show a dash for unmatched codes. Delimit descriptions with comma and space,
+  and preserve decimal points in values. Include the resistor's physical TCR
+  in ppm/C when available, with assigned catalog data taking precedence over
+  a manual operating-condition default.
+- Copy BOM as plain TSV with an uppercase header, including `REF DES`, and
+  one row per included physical part. Honor report filters and columns, and
+  keep a manual-copy fallback next to the button with identical TSV.
+- Keep numerical footprint codes as text in every BOM copy path, including
+  comparison tables. Prefix resistor codes with `R` (for example `R0402`)
+  and numbered LED package codes with `LED` (for example `LED0402`). Drop the
+  numbered LED package's SMD suffix. Use `LED` and a space before the full
+  named or through-hole package. Preserve the full size code, leading zeros
+  and the missing-data marker.
+  Use the catalog package label in schematic controls and descriptions.
+- Keep concise Pstress and Vstress readouts tied to each actual part's ratings.
+  Compute P = I²R = V²/R. Divide power and absolute voltage by their respective
+  design limits for Pstress and Vstress. Use the continuous working-voltage
+  rating itself as the voltage basis, independent of √(Pallowed × R) and the
+  insulation-test rating. Format stresses as nonnegative percentages with two
+  decimals, identify nominal or worst-case results and mark missing ratings as
+  unassessed. Keep raw P70 or base ratings separate from ambient derating,
+  apply design percentages once, and handle zero load at zero allowance
+  without NaN.
+- A footprint alone identifies neither a manufacturer nor a power mode. Use
+  the lowest documented package references across the calculator's supported
+  families for unassigned parts, including fresh and reset 0805 defaults and
+  inserted siblings. Keep package-only edits free of assigned MPNs. Preserve
+  explicit family and mode selections when the footprint changes and honor
+  explicit manual power and voltage overrides. Verify the original stress is
+  restored after changing away from and back to a package with the same
+  specification.
+
+### Exports, traceability and verification
+
+- Use the repository's `logo.png`. Export the displayed circuit or selected
+  preview with its committed title, real logo and build attribution. Embed
+  assets for offline use and remove editing and action controls. Keep framed
+  circuit downloads distinct from full-workspace downloads where both exist.
+  Accept embedded data images in self-contained SVGs and verify the original
+  logo bytes when testing branding.
+- Put the published UTC time and short Git commit directly below the logo and
+  link to the exact public source commit on GitHub for miniPCB. Use
+  `calculators/build.json` generated from `site.time` and
+  `site.github.build_revision` on GitHub Pages. Keep it fixed while inputs,
+  selected solutions, filters or viewport size change. Use only the published
+  timestamp and revision for the build stamp. Label local previews and
+  unavailable metadata as unpublished, with analysis time shown separately
+  from build time.
+- Retain the stamp and full commit metadata in both full-workspace and framed
+  SVGs, and the visible timestamp and short commit in PNG, JPEG and BMP where
+  supported. Reserve header space for the logo, stamp and editable title,
+  including long titles and large resistor networks.
+- Verify affected workflows in the reference and edited tool on desktop and
+  phones. Check focus, activation, dismissal, result updates and export
+  content. For schematic work check text fit, symbol size, net boundaries at
+  supplies, grounds, load resistors, current sources and other components,
+  and junction dots. Include single parts and nested series/parallel or mixed
+  networks where supported. Verify live updates after editing value,
+  tolerance or package.
+  For build changes check loaded metadata, unchanged build identity after
+  edits, local fallback and visible/exported content.
+
+## Calculator-specific conventions
+
+### Voltage Divider
+
+- [Voltage Divider](voltage_divider.html) keeps its main app and styles inline
+  and uses the shared resistor catalog, environmental calculations and
+  current-load module. Keep the hidden backing controls for the schematic
+  editors and solver. Keep the whole-circuit Options dialog and experimental
+  Data & comparisons interface retired, including as an optional disclosure.
+  Put search limits and automatic-value controls in compact, collapsed
+  disclosures and show them only when applicable.
+- Use VTOP for the source and VMID for the midpoint. Keep the VMID label by
+  the output terminal on desktop, phones and exports, beside any separate
+  information card. Color VMID red in Find VMID and VTOP red in Find VTOP.
+  Keep the resistor and load resistance multipliers from µΩ through GΩ.
+- Offer Find Design Solutions only in Find real resistor combinations. Find VMID
+  with single or multi-part networks and the inverse modes update directly
+  from known inputs. Keep RL and signed IL as known loads with tolerances,
+  without a separate Find RL/IL mode. Draw an open RL as a faint unfilled IEC
+  resistor marked Open and omit it from the electrical model. Center the
+  compact RL/IL reference vertically beside the load, clear of its wire and
+  within the frame. Keep Desktop view available on phones.
+- Keep the divider tile order as blue RTOP : RBOT, violet power, green input
+  current and amber Rth. The ratio uses the nominal equivalent arm resistances,
+  excludes the load and normalizes RBOT to 1. Keep the ratio color distinct
+  from the calculated red net. Carry configured initial, thermal,
+  radiation/aging and load uncertainty through every mode. Keep inverse
+  trip-voltage ranges separate from available source tolerance budgets and
+  count derived uncertainty only once.
+  Preserve the stress model's interior matched-load power maximum and
+  conservative network bounds.
+- Preserve TNPW and M55342 / D55342 compatibility. Use
+  `storeCatalogAssignment` so search Apply and automatic assignment replace
+  the package reference flag and stored power allowance with the selected
+  rating. This prevents a stale package reference from overriding the actual
+  rating. Keep explicitly assigned catalog settings with the part. In Memory,
+  retain only the selected assignment and its inputs. Offer a fresh search
+  for the full solution pool and report recall as restoring the selection.
+  Use Memory to retain calculations and allow browser navigation freely.
+- A resistor reference in the parts list selects, focuses and reveals its
+  schematic resistor card without opening the package dropdown. Keep the
+  selection out of inputs, search validity and exports. Keep the whole hit
+  target inside its row at desktop and compact widths using explicit row-local
+  rectangles. Use a soft rounded gradient locator that fades and disappears
+  after about four seconds. Restart on reactivation, preserve the deadline
+  during redraws and omit gradient movement in reduced-motion mode.
+
+### Ohm's Law
+
+- [Ohm's Law](ohms_law.html) supports voltage and current sources with series
+  and parallel resistor networks. Keep Find Current and Find Resistance tied
+  to the voltage source and Find Voltage tied to the current source. Find
+  Resistance scales the network values proportionally.
+- Default the voltage and current dropdowns to femto through kilo and the
+  resistance dropdown to micro through giga. Retain an active engineering
+  unit outside those defaults when needed to fit the value. Use significant
+  figures at a readable text size. Keep clockwise as the positive current
+  reference when displaying signed current. Retain the electron-flow estimate
+  and the standard EIA inch-based package note inside the frame.
+- Keep its compact overview and Desktop view, and the framed image format
+  chooser separate from the LTspice schematic and Markdown buttons.
+  Use the default tile order for voltage, current, resistance and total power.
+
+### LED Current
+
+- [LED Current](led_current.html) is standalone. Keep Find Current, Find
+  Voltage and Find Resistance, series LEDs and series/parallel limiting
+  resistor networks. Keep one selected resistor information card, a clear
+  schematic selection and the means to switch the selected ref des.
+- Use the `parts/LEDs/` catalog for device and package choices. Preserve each
+  LED's current-dependent forward-voltage model and variation control and
+  evaluate the limits of each LED in the series chain. Use 1 mA and 10 mA as
+  the low and high indicator-current guidelines, and use part ratings for
+  over-current. Label the schematic terminal voltage Drop when the LEDs are
+  off.
+- Offer mV and V, µA through A, and Ω and kΩ in the respective input
+  dropdowns. Keep resistor tolerance between 0.1% and 5%. Use the TNPW
+  catalog for nearby resistor selections and show the manufacturer part
+  number for catalog LEDs in the same PN column.
+- Use the LED color as the BOM value, or the peak wavelength for a catalog
+  infrared LED. Describe LEDs as LED, color, peak wavelength and package,
+  omitting unavailable fields. Preserve full BOM and export data when the
+  schematic shows abbreviated display values.
+- Use the default tile order for supply voltage, LED current, limiting
+  resistance and total power.
+
+### Optocoupler
+
+- [Optocoupler](optocoupler.html) is standalone and loads the PC817 and OLS449
+  from `parts/optocouplers/`. Keep the choices for with and without exposed
+  base, with an optional base-emitter shunt for the exposed-base model.
+  The driver resistor is horizontal with its card above. The pull-up resistor
+  is vertical with its card alongside. Resistors have ratings and catalog
+  controls, with construction menus reserved for circuits that support
+  insertion.
+- Spell out VDRIVER and VPULLUP. Draw the driver port horizontally and the
+  pull-up port vertically, each with its own voltage and tolerance card.
+  Leave pin numbers in the device data and label the overview with its
+  device reference. Aim the two downward light arrows toward the detector
+  with a clear gap to its symbol.
+- Use the symbol color for its internal electrical strokes and for one 10 px
+  grid step of each terminal lead beyond the outline. Transition to the
+  net's blue or calculated red at the end of that lead. Keep external
+  branches, junctions and ports beyond the symbol-colored leads.
+- Use blue for VDRIVER, amber for LED current, green for collector current
+  and violet for VOUT. Include min/max for each, with separate Driven and
+  Dark ranges in the violet tile. Propagate both source tolerances, active
+  resistor tolerances, exponential LED forward-voltage curves, current
+  transfer ratio variation and leakage through the DC model. Identify
+  estimated bounds and the model temperature. Spell out current transfer
+  ratio in controls and reports.
+- Export the nominal LTspice netlist as `.cir` and keep the tolerance ranges
+  in the schematic and Markdown reports.
