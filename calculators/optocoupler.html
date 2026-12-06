@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Calculate LED input current and phototransistor output voltage for an optocoupler with an isolated pull-up.">
+  <title>Optocoupler Calculator | miniPCB</title>
+  <link rel="icon" href="../favicon.png" type="image/png">
+  <link rel="stylesheet" href="optocoupler.css">
+  <link rel="stylesheet" href="calculator-memory.css">
+  <script src="../js/calculator-memory.js?v=20261204-size-units" defer></script>
+  <script src="../js/resistor-parts.js" defer></script>
+  <script src="../js/optocoupler.js?v=20261205-initial" defer></script>
+</head>
+<body>
+  <nav id="toolNav" class="tool-nav" aria-label="Tool navigation">
+    <a href="../tools.html">Tools</a><span aria-hidden="true">/</span><span aria-current="page">Optocoupler</span>
+    <div class="exports">
+      <button id="ltspiceDownload" type="button" aria-label="Download LTspice netlist" disabled>LTspice ↓</button>
+      <button id="markdownDownload" type="button" aria-label="Download Markdown report" disabled>Markdown ↓</button>
+      <button id="downloadCircuit" type="button" aria-label="Download circuit SVG" disabled>SVG ↓</button>
+    </div>
+  </nav>
+
+  <main id="calculatorWorkspace" class="workspace">
+    <div class="mode-rail">
+      <nav class="mode-picker" aria-label="Phototransistor pin configuration">
+        <button class="mode-choice" type="button" data-exposed="false" aria-pressed="true" aria-controls="schematic" disabled><strong>Without Exposed Base</strong><span>PC817</span></button>
+        <button class="mode-choice" type="button" data-exposed="true" aria-pressed="false" aria-controls="schematic" disabled><strong>With Exposed Base</strong><span>OLS449</span></button>
+      </nav>
+      <aside id="designPrompt" class="design-prompt" role="status" hidden>
+        <h2 id="designPromptTitle"></h2>
+        <p id="designPromptText"></p>
+      </aside>
+    </div>
+
+    <section class="diagram" aria-label="Optocoupler circuit workspace">
+      <div class="schematic-viewport">
+        <svg id="schematic" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Isolated optocoupler circuit"></svg>
+        <form id="titleEditor" class="schematic-title-editor" aria-label="Edit circuit title" hidden>
+          <input id="titleInput" type="text" aria-label="Circuit title" maxlength="72" autocomplete="off">
+          <button type="submit" aria-label="Apply title">✓</button>
+        </form>
+        <div id="resistorOptions" class="resistor-options" hidden>
+          <div>Nearest catalog values</div>
+          <div id="resistorSuggestions" role="listbox" aria-label="Nearest catalog resistances"></div>
+        </div>
+      </div>
+      <p id="calculationStatus" class="notice" role="status">Loading optocoupler catalog…</p>
+      <details id="partsList" class="parts-list" open>
+        <summary id="partsListTitle">Parts list</summary>
+        <table aria-labelledby="partsListTitle">
+          <thead><tr><th scope="col">Ref Des</th><th scope="col">PN</th><th scope="col">Description</th><th scope="col">Pstress</th><th scope="col">Vstress</th></tr></thead>
+          <tbody id="partsListRows"></tbody>
+        </table>
+        <button id="copyPartsList" type="button" disabled>Copy BOM</button>
+        <p id="partsListStatus" class="hint" role="status" hidden></p>
+        <textarea id="partsListCopyFallback" rows="5" readonly spellcheck="false" aria-label="Parts list text to copy" hidden></textarea>
+      </details>
+    </section>
+
+    <details id="calculatorMemory" class="calculator-memory" hidden>
+      <summary class="edge-tab" aria-controls="memoryBody" aria-haspopup="menu" title="Memory actions: right-click, Shift+F10 or long press">
+        <svg class="memory-chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <span>Memory</span><span id="memoryCount">0</span>
+      </summary>
+      <div id="memoryBody" class="memory-body" role="region" aria-labelledby="memoryHeading">
+        <header class="drawer-header"><h2 id="memoryHeading">Memory</h2><button id="memoryClose" class="close" type="button" aria-label="Close calculation memory">×</button></header>
+        <p id="memoryStatus" class="memory-status" role="status"></p>
+        <ol id="memoryList" class="memory-list" aria-label="Saved calculations"></ol>
+      </div>
+      <div id="memoryResize" role="separator" tabindex="0" aria-label="Memory pane width" aria-orientation="vertical" aria-controls="calculatorMemory" aria-valuemin="220" aria-valuemax="520" aria-valuenow="300"></div>
+    </details>
+  </main>
+
+  <button id="characteristicsToggle" class="edge-tab characteristics-tab" type="button" aria-expanded="false" aria-controls="characteristicsDrawer">
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    <span>Circuit characteristics</span>
+  </button>
+  <aside id="characteristicsDrawer" class="characteristics-drawer" aria-labelledby="characteristicsHeading" aria-hidden="true" inert>
+    <header class="drawer-header">
+      <h2 id="characteristicsHeading">Circuit characteristics</h2>
+      <button id="characteristicsClose" class="close" type="button" aria-label="Close circuit characteristics">×</button>
+    </header>
+    <div class="characteristics-scroll" tabindex="0" aria-label="Circuit measurements">
+      <table id="characteristicsTable" aria-label="Circuit measurements"><tbody></tbody></table>
+      <p id="deviceSource"></p>
+      <details>
+        <summary>DC model</summary>
+        <p>The LED model uses the Shockley equation with series resistance. A current-dependent optical source drives an Ebers–Moll phototransistor. The collector load line determines the output voltage.</p>
+        <p>LED ideality, series resistance, transistor gain, and the CTR curve shape are model estimates. Ranges use the catalog CTR bounds and resistor tolerances at 25 °C. They are DC estimates and require validation for a specific part and operating temperature.</p>
+      </details>
+    </div>
+  </aside>
+
+  <div id="memoryMenu" class="memory-menu" role="menu" aria-label="Memory actions" hidden>
+    <p id="memoryMenuInfo" hidden></p>
+    <button type="button" role="menuitem" data-memory-action="restore">Restore calculation</button>
+    <button type="button" role="menuitem" data-memory-action="rename">Rename</button>
+    <button id="memorySave" type="button" role="menuitem" data-memory-action="save">Save now</button>
+    <button id="memoryAuto" type="button" role="menuitemcheckbox" aria-checked="true" data-memory-action="auto">Autosave</button>
+    <button type="button" role="menuitem" data-memory-action="delete">Delete calculation</button>
+    <button id="memoryClear" type="button" role="menuitem" data-memory-action="clear">Clear memory</button>
+  </div>
+
+  <dialog id="resistorRatings" aria-labelledby="resistorRatingsTitle">
+    <form id="resistorRatingsForm">
+      <h2 id="resistorRatingsTitle">Resistor ratings</h2>
+      <p id="resistorRatingsBasis"></p>
+      <label>Power design limit <select id="resistorPowerLimit"></select></label>
+      <label>Voltage design limit <select id="resistorVoltageLimit"></select></label>
+      <p class="hint">The percentages apply to all circuit resistors.</p>
+      <div class="dialog-actions"><button id="resistorRatingsCancel" type="button">Cancel</button><button type="submit">Apply</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

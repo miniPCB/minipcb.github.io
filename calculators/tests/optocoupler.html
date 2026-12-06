@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Optocoupler calculator checks</title>
+<style>body{font:16px system-ui}iframe{display:block;width:1280px;height:1024px;border:0}pre{white-space:pre-wrap}</style>
+<h1>Optocoupler calculator checks</h1>
+<pre id="results">RUNNING</pre>
+<script>
+(async () => {
+  const key = "minipcb-optocoupler-memory-v1", previous = localStorage.getItem(key);
+  const checks = [], failures = [], wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const check = (condition, label) => { checks.push(label); if (!condition) throw new Error(label); };
+  const frame = document.createElement("iframe");
+  try {
+    localStorage.removeItem(key);
+    frame.title = "Optocoupler calculator under test";
+    frame.src = "../optocoupler.html";
+    const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+    document.body.append(frame);
+    await loaded;
+    const win = frame.contentWindow, doc = win.document;
+    await win.optocouplerReady;
+    const get = id => doc.getElementById(id), q = selector => doc.querySelector(selector);
+    const change = (id, value) => {
+      const input = get(id);
+      if (input.type === "checkbox") input.checked = value;
+      else input.value = value;
+      input.dispatchEvent(new win.Event("change", { bubbles: true }));
+    };
+    const press = node => node.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    const number = value => {
+      const [amount, unit] = value.split(" ");
+      return Number(amount) * ({ m: 1e-3, "µ": 1e-6, n: 1e-9, k: 1e3 }[unit?.[0]] ?? 1);
+    };
+    const reading = name => number(q(`[data-operating-value="${name}"]`).textContent);
+    const rows = () => [...get("partsListRows").rows].map(row => row.cells[0].textContent);
+    const on = () => reading("on");
+
+    check(!get("ltspiceDownload").disabled && get("optocouplerPart").options.length === 2, "both datasheet models load");
+    check(q('[data-optocoupler="pc817"]') && !q("[data-base-pin]")
+      && q('[data-terminal="cathode"]').textContent === "K2" && q('[data-terminal="collector"]').textContent === "C4",
+      "the PC817 has the four-terminal pinout");
+    check(["drive", "pullup", "resistance-1", "resistance-2"].every(id => {
+      const input = get(id), host = input.closest("foreignObject");
+      return host && host.closest("#schematic") && input.getBoundingClientRect().height >= 44;
+    }), "both supplies and resistors have active information cards inside the schematic");
+    check(reading("forward") > 0.0048 && reading("forward") < 0.0053
+      && on() > 0.03 && on() < 0.22 && reading("off") > 4.999,
+      "the default LED and nonlinear saturated transistor give the expected DC levels");
+    check(Math.abs((5 - on()) / 4700 - reading("collector")) < 1e-7, "the pull-up and collector currents agree");
+    const before = on();
+    change("ctrAssumption", "minPct");
+    check(on() > before && on() < 0.35, "a lower CTR moves the operating point without an ideal switch discontinuity");
+    change("resistance-2", "330 Ω");
+    check(on() > 1 && reading("collector") < 0.004, "a stronger pull-up can keep the transistor out of saturation");
+    change("pullup", "3300 mV");
+    check(on() < 3.3 && reading("off") <= 3.3 && reading("off") > 3.299, "the pull-up voltage updates independently of the input");
+    change("drive", "0 V");
+    check(reading("forward") === 0 && on() === reading("off") && !get("designPrompt").hidden, "zero drive solves the dark-current load line");
+    change("drive", "-1 V");
+    check(get("drive").getAttribute("aria-invalid") === "true" && get("ltspiceDownload").disabled, "invalid voltage blocks export");
+    change("drive", "3.3 V");
+    change("pullup", "5 V");
+    change("resistance-2", "4.7 kΩ");
+    change("ctrAssumption", "estimatePct");
+
+    q('[data-exposed="true"]').click();
+    check(q('[data-optocoupler="ols449"]') && q('[data-base-pin="4"]') && q('[data-terminal="cathode"]').textContent === "K6",
+      "the exposed-base option loads the OLS449 and shows its actual base pin");
+    check(rows().join() === "R1,R2,U1" && get("resistance-3").getBoundingClientRect().height === 0, "the open base requires no BOM resistor");
+    const openBase = on();
+    change("baseShunt", true);
+    change("resistance-3", "1 kΩ");
+    check(on() > openBase + 1 && rows().join() === "R1,R2,R3,U1", "a base-emitter shunt reduces optical drive and appears in the BOM");
+    change("resistance-3", "47 kΩ");
+    check(on() < 0.3, "a light base load allows the phototransistor to pull down again");
+    check(get("characteristicsTable").textContent.includes("1500% to 4000%") && get("deviceSource").querySelector("a").href.startsWith("https://www.skyworksinc.com/"),
+      "the characteristics identify the calibrated CTR bounds and manufacturer source");
+
+    let clipboard = "";
+    Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: { writeText: async text => { clipboard = text; } } });
+    get("copyPartsList").click(); await wait(20);
+    check(clipboard.startsWith("REF DES\tQTY\tVALUE\tTOLERANCE\tFOOTPRINT\tPN\tDESCRIPTION")
+      && clipboard.includes("R0805") && clipboard.includes("U1\t1\tOLS449"), "Copy BOM returns a tab-separated report for all physical parts");
+
+    get("resistance-1").focus();
+    check(!get("resistorOptions").hidden && get("resistorSuggestions").children.length === 6,
+      "resistor values show six distinct catalog suggestions");
+    get("resistorSuggestions").firstElementChild.click();
+    check(get("partsListRows").rows[0].cells[1].textContent.startsWith("TNPW"), "selecting a suggestion applies a catalog part and updates the BOM");
+    press(get("schematicTitle"));
+    get("titleInput").value = "Isolated interface";
+    get("titleEditor").requestSubmit();
+    get("memorySave").click();
+    const saved = JSON.parse(localStorage.getItem(key)).entries.find(entry => entry.state.title === "Isolated interface");
+    check(saved?.state.device === "ols449" && saved.state.baseConnected, "Memory captures the title, model and exposed-base connection");
+    q('[data-exposed="false"]').click();
+    check(!q("[data-base-pin]") && rows().join() === "R1,R2,U1", "switching to an internal base removes its shunt from the circuit");
+    if (!get("calculatorMemory").open) q("#calculatorMemory summary").click();
+    q(`[data-memory-restore="${saved.id}"]`).click();
+    await wait(50);
+    check(q('[data-base-pin="4"]') && get("schematicTitle").textContent === "Isolated interface", "recall restores the circuit and recalculates");
+    get("memoryClose").click();
+
+    const files = new Map();
+    let payload;
+    win.URL.createObjectURL = blob => { const url = `blob:fixture/${files.size}`; files.set(url, blob); return url; };
+    win.URL.revokeObjectURL = () => {};
+    doc.addEventListener("click", event => {
+      if (!event.target.download || !files.has(event.target.href)) return;
+      event.preventDefault();
+      payload = [event.target.download, files.get(event.target.href)];
+    });
+    get("ltspiceDownload").click();
+    const cir = await payload[1].text();
+    check(payload[0] === "isolated_interface.cir" && cir.includes("QPHOTO C_INTERNAL BASE 0 PHOTO_NPN")
+      && cir.includes("R3 BASE 0 47000") && cir.includes("BPHOTO") && cir.includes("RREF IN_GND 0 1e12"), "the netlist carries the diode, transistor, optical source, and actual shunt");
+    get("markdownDownload").click();
+    check((await payload[1].text()).includes("## Parts list") && (await payload[1].text()).includes("## Circuit characteristics"), "Markdown reports the actual circuit and components");
+    payload = null;
+    get("downloadCircuit").click();
+    for (let attempt = 0; !payload && attempt < 20; attempt++) await wait(25);
+    const svg = new DOMParser().parseFromString(await payload[1].text(), "image/svg+xml");
+    check(svg.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,")
+      && !svg.querySelector("foreignObject, [tabindex]") && svg.documentElement.textContent.includes("Isolated interface"), "the standalone SVG embeds branding and the circuit readouts");
+    frame.style.width = "320px";
+    await wait(200);
+    check(get("schematic").hasAttribute("data-compact") && doc.documentElement.scrollWidth <= 320
+      && ["drive", "pullup", "resistance-1", "resistance-2", "resistance-3", "optocouplerPart"].every(id => {
+        const box = get(id).getBoundingClientRect();
+        return box.width >= 40 && box.height >= 44 && box.right <= 320;
+      }), "the exposed-base controls fit at phone width and keep touch-sized targets");
+    get("characteristicsToggle").click();
+    check(!get("characteristicsDrawer").inert && !get("calculatorMemory").open, "the characteristics drawer works at phone width");
+  } catch (error) { failures.push(error.stack || String(error)); }
+  finally {
+    frame.remove();
+    if (previous === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, previous);
+    const status = failures.length ? "FAIL" : "PASS";
+    document.getElementById("results").textContent = JSON.stringify({ status, count: checks.length, failures, checks }, null, 2);
+    document.body.dataset.status = status;
+  }
+})();
+</script>

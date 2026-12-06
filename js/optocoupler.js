@@ -1,0 +1,954 @@
+(() => {
+  "use strict";
+
+  const titleDefault = "Optocoupler Calculator";
+  const starts = {
+    version: 1, title: "", device: "pc817", drive: 3.3, pullup: 5, ctr: "estimatePct", baseConnected: false,
+    powerLimit: 100, voltageLimit: 100,
+    resistors: [
+      { value: 430, tolerance: 1, footprint: "0805" },
+      { value: 4700, tolerance: 1, footprint: "0805" },
+      { value: 47000, tolerance: 1, footprint: "0805" }
+    ]
+  };
+  const toleranceChoices = [0.1, 0.25, 0.5, 1, 2, 5];
+  const ratingPercentages = [100, 90, 80, 75, 60, 50, 40, 25, 20, 10, 5, 1];
+  const tnpwId = "vishay-tnpw-e3";
+  const net = "#54d2ff", known = "#6ee7ac", calculated = "#ff8e8e", muted = "#a8bece";
+  const lead = 20, photoKneeV = 0.001;
+  const thermalVoltage = temperature => 8.617333262e-5 * (temperature + 273.15);
+  const positive = value => Number.isFinite(value) && value > 0;
+  const nonnegative = value => Number.isFinite(value) && value >= 0;
+  const catalog = new Map();
+  let state = structuredClone(starts), result, resistorCatalog, memory, logo, build;
+
+  function diodeParameters(device) {
+    const { referenceMa, referenceV, ideality, seriesOhms } = device.led;
+    const current = referenceMa / 1000, slope = thermalVoltage(device.temperatureC) * ideality;
+    return { slope, saturation: current / Math.expm1((referenceV - current * seriesOhms) / slope), seriesOhms };
+  }
+
+  function root(low, high, above) {
+    for (let i = 0; i < 68; i++) {
+      const middle = low + (high - low) / 2;
+      if (above(middle)) high = middle;
+      else low = middle;
+    }
+    return low + (high - low) / 2;
+  }
+
+  function ledCurrent(supply, resistance, diode) {
+    if (!supply) return 0;
+    const voltageAt = current => diode.slope * Math.log1p(current / diode.saturation) + current * (resistance + diode.seriesOhms);
+    // Logarithmic bracketing also resolves the sub-microampere part of the load line.
+    return Math.exp(root(Math.log(Number.MIN_VALUE), Math.log(supply / (resistance + diode.seriesOhms)),
+      x => voltageAt(Math.exp(x)) > supply));
+  }
+
+  function relativeCtr(current, { referenceMa, lowKneeMa, highKneeMa }) {
+    const response = ma => ma / (ma + lowKneeMa) / (1 + ma / highKneeMa);
+    return response(current * 1000) / response(referenceMa);
+  }
+
+  function transistorPoint(device, vce, forward, ctrPct, shunt) {
+    const { forwardBeta, reverseBeta, saturationA, leakageMaxNa, leakageReferenceV } = device.transistor;
+    const vt = thermalVoltage(device.temperatureC), { referenceV } = device.ctr;
+    // A small collection knee keeps the optical source passive at zero collector voltage.
+    const photo = forward * ctrPct / (100 * (forwardBeta + 1))
+      * (vce / (vce + photoKneeV)) * (1 + photoKneeV / referenceV);
+    const baseConductance = shunt ? 1 / shunt : 0;
+    const junction = volts => saturationA * Math.expm1(volts / vt);
+    const baseHigh = vt * Math.log1p(forwardBeta * (photo + saturationA / reverseBeta) / saturationA);
+    const base = root(0, baseHigh, voltage =>
+      junction(voltage) / forwardBeta + junction(voltage - vce) / reverseBeta + voltage * baseConductance > photo);
+    // Ebers–Moll collector current includes reverse transport when the base–collector junction conducts.
+    const collector = junction(base) - (1 + 1 / reverseBeta) * junction(base - vce) + photo
+      + vce * leakageMaxNa * 1e-9 / leakageReferenceV;
+    return { base, collector };
+  }
+
+  function outputPoint(device, supply, pullup, forward, ctrPct, shunt) {
+    if (!supply) return { voltage: 0, collector: 0, base: 0 };
+    const rc = device.transistor.collectorOhms;
+    const internal = root(0, supply, vce =>
+      transistorPoint(device, vce, forward, ctrPct, shunt).collector > (supply - vce) / (pullup + rc));
+    const collector = (supply - internal) / (pullup + rc);
+    return { voltage: internal + collector * rc, collector, base: transistorPoint(device, internal, forward, ctrPct, shunt).base };
+  }
+
+  function solve(snapshot, device) {
+    const [series, pull, base] = snapshot.resistors;
+    const shunt = device.pins.base && snapshot.baseConnected ? base.value : 0;
+    const diode = diodeParameters(device);
+    const forward = ledCurrent(snapshot.drive, series.value, diode);
+    const vf = diode.slope * Math.log1p(forward / diode.saturation) + forward * diode.seriesOhms;
+    const ctr = device.ctr[snapshot.ctr] * relativeCtr(forward, device.ctr);
+    const on = outputPoint(device, snapshot.pullup, pull.value, forward, ctr, shunt);
+    const off = outputPoint(device, snapshot.pullup, pull.value, 0, 0, shunt);
+    const bounds = resistor => [-1, 1].map(sign => resistor.value * (1 + sign * resistor.tolerance / 100));
+    const outputs = [];
+    for (const seriesOhms of bounds(series)) {
+      const current = ledCurrent(snapshot.drive, seriesOhms, diode);
+      for (const pullOhms of bounds(pull)) for (const baseOhms of shunt ? bounds(base) : [0]) {
+        for (const pct of [device.ctr.minPct, device.ctr.maxPct]) {
+          outputs.push(outputPoint(device, snapshot.pullup, pullOhms, current, pct * relativeCtr(current, device.ctr), baseOhms).voltage);
+        }
+      }
+    }
+    return { forward, vf, ctr, on, off, shunt, diode, onRange: [Math.min(...outputs), Math.max(...outputs)] };
+  }
+
+  const get = id => document.getElementById(id);
+  const schematic = get("schematic"), viewport = schematic.parentElement;
+  const modes = Array.from(document.querySelectorAll("[data-exposed]"));
+  const artwork = svg(schematic, "g"), editors = svg(schematic, "g", { "data-schematic-editors": "" });
+  const drafts = new Set();
+  const titleEditor = get("titleEditor"), titleInput = get("titleInput");
+  const title = (snapshot = state) => snapshot.title || titleDefault;
+  const activeDevice = () => catalog.get(state.device);
+  const activeResistors = () => state.resistors.slice(0, result?.shunt ? 3 : 2);
+  const format = (value, unit) => {
+    if (!Number.isFinite(value)) return "—";
+    if (!value) return `0 ${unit}`;
+    const scaled = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"], [1e-9, "n"]]
+      .find(([factor]) => Math.abs(value) >= factor);
+    return scaled ? `${Number((value / scaled[0]).toPrecision(5))} ${scaled[1]}${unit}` : `${value.toExponential(3)} ${unit}`;
+  };
+  const percent = value => Number.isFinite(value) ? `${value.toFixed(2)}%` : "—";
+  const scales = { "mV": 1e-3, "V": 1, "Ω": 1, "kΩ": 1000, "MΩ": 1000000 };
+  const ctrModes = ["estimatePct", "minPct", "maxPct"];
+  const ctrLabels = ["Estimate", "Minimum", "Maximum"];
+
+  function svg(host, name, attrs = {}, content) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (content !== undefined) node.textContent = content;
+    host.append(node);
+    return node;
+  }
+
+  function put(host, name, className, content) {
+    const node = document.createElement(name);
+    if (className) node.className = className;
+    if (content !== undefined) node.textContent = content;
+    host.append(node);
+    return node;
+  }
+
+  function options(select, values, labels = values) {
+    select.replaceChildren(...values.map((value, index) => new Option(labels[index], value)));
+  }
+
+  function card() {
+    const host = svg(editors, "foreignObject");
+    return { host, body: put(host, "div", "schematic-card") };
+  }
+
+  function position(node, x, y, width, height) {
+    for (const [key, value] of Object.entries({ x, y, width, height })) node.setAttribute(key, value);
+  }
+
+  function parseValue(text, unit) {
+    const match = text.trim().match(/^([+\-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+\-]?\d+)?)\s*(mV|V|[kM]?(?:Ω|ohms?)|[kM])?$/i);
+    if (!match) return NaN;
+    const suffix = match[2];
+    const key = suffix ? (unit.endsWith("V") ? (/^mv$/i.test(suffix) ? "mV" : /^v$/i.test(suffix) ? "V" : "")
+      : /v$/i.test(suffix) ? "" : suffix.startsWith("M") ? "MΩ" : /^k/i.test(suffix) ? "kΩ" : "Ω") : unit;
+    return Number(match[1]) * scales[key];
+  }
+
+  function quantity(body, id, label, units, read, write, resistorIndex) {
+    const row = put(body, "div", "quantity"), input = put(row, "input"), select = put(row, "select");
+    input.id = id;
+    input.type = "text";
+    input.inputMode = "decimal";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.setAttribute("aria-label", label);
+    select.setAttribute("aria-label", `${label} unit`);
+    options(select, units);
+    const valid = resistorIndex === undefined ? value => nonnegative(value) && value <= 1e6 : value => positive(value) && value >= 1e-6 && value <= 1e12;
+    const readInput = () => parseValue(input.value, select.value);
+    function update() {
+      if (drafts.has(input)) return;
+      const value = read();
+      select.value = units.findLast(unit => value >= scales[unit]) ?? (units.includes("V") ? "V" : "Ω");
+      input.value = Number((value / scales[select.value]).toPrecision(8));
+      input.removeAttribute("aria-invalid");
+    }
+    function commit() {
+      const value = readInput();
+      if (!valid(value)) {
+        drafts.add(input);
+        input.setAttribute("aria-invalid", "true");
+        get("calculationStatus").textContent = resistorIndex === undefined
+          ? "Enter a nonnegative voltage up to 1 MV." : "Enter a positive resistance from 1 µΩ through 1 TΩ.";
+        refresh(false);
+        return false;
+      }
+      drafts.delete(input);
+      write(value);
+      refresh();
+      return true;
+    }
+    input.addEventListener("input", () => {
+      drafts.add(input);
+      if (valid(readInput())) input.removeAttribute("aria-invalid");
+      else input.setAttribute("aria-invalid", "true");
+      if (resistorIndex !== undefined) showSuggestions(resistorIndex);
+    });
+    input.addEventListener("change", commit);
+    input.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        drafts.delete(input);
+        refresh(false);
+        hideSuggestions();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        if (commit()) hideSuggestions();
+      }
+    });
+    select.addEventListener("change", () => {
+      if (commit() && resistorIndex !== undefined) showSuggestions(resistorIndex);
+    });
+    if (resistorIndex !== undefined) {
+      input.setAttribute("aria-controls", "resistorSuggestions");
+      input.addEventListener("focus", () => showSuggestions(resistorIndex));
+      input.addEventListener("keydown", event => {
+        if (event.key !== "ArrowDown") return;
+        event.preventDefault();
+        showSuggestions(resistorIndex);
+        get("resistorSuggestions").firstElementChild?.focus();
+      });
+    }
+    return { input, select, update, readInput };
+  }
+
+  function supplyCard(caption, role) {
+    const field = card();
+    field.body.classList.add("supply-card");
+    const label = put(field.body, "label", "", caption);
+    label.htmlFor = role;
+    return { ...field, q: quantity(field.body, role, caption, ["mV", "V"], () => state[role], value => { state[role] = value; }) };
+  }
+
+  const driverCard = supplyCard("Driver voltage", "drive");
+  const pullupCard = supplyCard("Pull-up voltage", "pullup");
+  const resistorCards = state.resistors.map((_, index) => {
+    const field = card(), id = `R${index + 1}`;
+    const caption = [`${id} · Series`, `${id} · Pull-up`, `${id} · Base`][index];
+    put(field.body, "div", "component-header", caption);
+    const q = quantity(field.body, `resistance-${index + 1}`, `${id} resistance`, ["Ω", "kΩ", "MΩ"],
+      () => state.resistors[index].value, value => updateResistor(index, { value }), index);
+    const meta = put(field.body, "div", "resistor-meta"), tolerance = put(meta, "select"), footprint = put(meta, "select");
+    tolerance.setAttribute("aria-label", `${id} tolerance`);
+    footprint.setAttribute("aria-label", `${id} footprint`);
+    options(tolerance, toleranceChoices, toleranceChoices.map(value => `±${value}%`));
+    options(footprint, ["0805"]);
+    tolerance.addEventListener("change", () => { updateResistor(index, { tolerance: Number(tolerance.value) }); refresh(); });
+    footprint.addEventListener("change", () => { updateResistor(index, { footprint: footprint.value }); refresh(); });
+    const stress = put(field.body, "div", "part-stress");
+    const stats = ["Pstress", "Vstress"].map(label => {
+      const button = put(stress, "button");
+      button.type = "button";
+      put(button, "span", "", label);
+      const display = put(button, "strong", "", "—");
+      button.setAttribute("aria-label", `${id} ${label} ratings and design limits`);
+      button.addEventListener("click", () => openRatings(index));
+      return display;
+    });
+    return { ...field, id, caption, q, tolerance, footprint, stats };
+  });
+  const deviceCard = card(), deviceFields = put(deviceCard.body, "div", "device-fields");
+  const partLabel = put(deviceFields, "label", "", "U1 · Optocoupler"), partSelect = put(partLabel, "select");
+  partSelect.id = "optocouplerPart";
+  const ctrLabel = put(deviceFields, "label", "", "CTR"), ctrSelect = put(ctrLabel, "select");
+  ctrSelect.id = "ctrAssumption";
+  ctrSelect.setAttribute("aria-label", "CTR assumption");
+  options(ctrSelect, ctrModes, ctrLabels);
+  const baseLabel = put(deviceCard.body, "label", "base-field"), baseControl = put(baseLabel, "input");
+  baseControl.type = "checkbox";
+  baseControl.id = "baseShunt";
+  baseLabel.append("Connect base shunt");
+  partSelect.addEventListener("change", () => { state.device = partSelect.value; refresh(); });
+  ctrSelect.addEventListener("change", () => { state.ctr = ctrSelect.value; refresh(); });
+  baseControl.addEventListener("change", () => { state.baseConnected = baseControl.checked; refresh(); });
+  modes.forEach(button => button.addEventListener("click", () => {
+    const selected = [...catalog.values()].find(part => Boolean(part.pins.base) === (button.dataset.exposed === "true"));
+    if (selected && Boolean(activeDevice().pins.base) !== Boolean(selected.pins.base)) {
+      state.device = selected.id;
+      refresh();
+    }
+  }));
+
+  function updateResistor(index, changes, catalogPart) {
+    const part = state.resistors[index];
+    if (Object.entries(changes).some(([key, value]) => part[key] !== value)) {
+      delete part.mpn;
+      delete part.tcrPpm;
+    }
+    Object.assign(part, changes);
+    if (catalogPart) {
+      part.mpn = catalogPart.mpn;
+      part.tcrPpm = catalogPart.tcrPpm;
+    }
+  }
+
+  function family() {
+    return resistorCatalog?.families.find(entry => entry.id === tnpwId);
+  }
+
+  function partRating(index) {
+    const part = state.resistors[index], catalogFamily = family();
+    const pkg = catalogFamily?.packages.find(entry => entry.case === part.footprint);
+    return { power: pkg?.powerW[catalogFamily.defaults.mode], voltage: pkg?.workingVoltageV };
+  }
+
+  let suggestionFor = null, ratingIndex = 0;
+  const suggestionPanel = get("resistorOptions"), suggestionList = get("resistorSuggestions");
+
+  function hideSuggestions() {
+    suggestionPanel.hidden = true;
+    suggestionFor = null;
+  }
+
+  function showSuggestions(index) {
+    const field = resistorCards[index], part = state.resistors[index], pkg = family()?.packages.find(entry => entry.case === part.footprint);
+    const value = field.q.readInput();
+    suggestionFor = index;
+    suggestionList.replaceChildren();
+    if (!pkg || !positive(value)) { hideSuggestions(); return; }
+    const choices = ResistorParts.suggest(resistorCatalog, tnpwId, { package: pkg.code, resistanceOhms: value,
+      tolerancePct: part.tolerance, maxErrorPct: 50, limit: 48 });
+    const distinct = [...new Map(choices.reverse().map(choice => [choice.resistanceOhms, choice])).values()]
+      .sort((a, b) => Math.abs(a.errorPct) - Math.abs(b.errorPct)).slice(0, 6);
+    if (!distinct.length) { hideSuggestions(); return; }
+    for (const choice of distinct) {
+      const button = put(suggestionList, "button", "", format(choice.resistanceOhms, "Ω"));
+      button.type = "button";
+      button.setAttribute("role", "option");
+      button.title = choice.mpn;
+      put(button, "span", "", `${choice.errorPct > 0 ? "+" : ""}${choice.errorPct.toFixed(2)}%`);
+      button.addEventListener("pointerdown", event => event.preventDefault());
+      button.addEventListener("click", () => {
+        drafts.delete(field.q.input);
+        updateResistor(index, { value: choice.resistanceOhms, tolerance: choice.tolerancePct }, choice);
+        refresh();
+        field.q.input.focus({ preventScroll: true });
+        hideSuggestions();
+      });
+    }
+    const target = field.q.input.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
+    suggestionPanel.style.width = `${Math.min(Math.max(180, target.width + 44), frame.width - 16)}px`;
+    suggestionPanel.style.left = `${Math.min(target.left - frame.left, frame.width - parseFloat(suggestionPanel.style.width) - 8)}px`;
+    suggestionPanel.style.top = `${target.bottom - frame.top + 4}px`;
+    suggestionPanel.hidden = false;
+  }
+  document.addEventListener("pointerdown", event => {
+    if (suggestionFor !== null && !resistorCards[suggestionFor].host.contains(event.target) && !suggestionPanel.contains(event.target)) hideSuggestions();
+  });
+  document.addEventListener("focusin", event => {
+    if (suggestionFor !== null && !resistorCards[suggestionFor].host.contains(event.target) && !suggestionPanel.contains(event.target)) hideSuggestions();
+  });
+  suggestionList.addEventListener("keydown", event => {
+    if (suggestionFor === null) return;
+    if (event.key === "Escape") {
+      const input = resistorCards[suggestionFor].q.input;
+      input.focus();
+      hideSuggestions();
+    } else if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+      (event.key === "ArrowUp" ? event.target.previousElementSibling : event.target.nextElementSibling)?.focus();
+    } else return;
+    event.preventDefault();
+  });
+
+  function openRatings(index) {
+    hideSuggestions();
+    ratingIndex = index;
+    const field = resistorCards[index], rating = partRating(index);
+    get("resistorRatingsTitle").textContent = `${field.id} · ${state.resistors[index].footprint} ratings`;
+    get("resistorRatingsBasis").textContent = `TNPW package reference · ${format(rating.power, "W")} at 70 °C · ${format(rating.voltage, "V")} working voltage`;
+    get("resistorPowerLimit").value = state.powerLimit;
+    get("resistorVoltageLimit").value = state.voltageLimit;
+    get("resistorRatings").showModal();
+  }
+  for (const id of ["resistorPowerLimit", "resistorVoltageLimit"]) options(get(id), ratingPercentages, ratingPercentages.map(value => `${value}%`));
+  get("resistorRatingsCancel").addEventListener("click", () => get("resistorRatings").close());
+  get("resistorRatingsForm").addEventListener("submit", event => {
+    event.preventDefault();
+    state.powerLimit = Number(get("resistorPowerLimit").value);
+    state.voltageLimit = Number(get("resistorVoltageLimit").value);
+    get("resistorRatings").close();
+    refresh();
+    resistorCards[ratingIndex].stats[0].parentElement.focus();
+  });
+
+  function label(host, x, y, content, size, fill = muted, attrs = {}) {
+    return svg(host, "text", { x, y, fill, "font-size": size, "font-family": "Consolas, monospace", ...attrs }, content);
+  }
+
+  function fit(text, width) {
+    const length = text.getComputedTextLength();
+    if (length > width) text.setAttribute("font-size", Number(text.getAttribute("font-size")) * width / length);
+  }
+
+  function wire(host, x1, y1, x2, y2, stroke = net) {
+    svg(host, "line", { x1, y1, x2, y2, stroke });
+  }
+
+  function resistor(host, x, y, length, name, narrow, failed = false, lowerNet = net) {
+    const middle = y + length / 2, half = narrow ? 19 : 26, body = narrow ? 14 : 20;
+    wire(host, x, y, x, middle - half - lead);
+    wire(host, x, middle - half - lead, x, middle - half, known);
+    wire(host, x, middle + half, x, middle + half + lead, known);
+    wire(host, x, middle + half + lead, x, y + length, lowerNet);
+    svg(host, "rect", { x: x - body / 2, y: middle - half, width: body, height: half * 2, rx: 2,
+      fill: failed ? "#a32d3c" : "#13202c", stroke: known });
+    label(host, x + 14, middle + 5, name, 16, known);
+  }
+
+  function supply(host, x, top, bottom, name, narrow, side) {
+    const center = (top + bottom) / 2, radius = narrow ? 13 : 21;
+    wire(host, x, top, x, center - radius - lead);
+    wire(host, x, center - radius - lead, x, center - radius, known);
+    wire(host, x, center + radius, x, center + radius + lead, known);
+    wire(host, x, center + radius + lead, x, bottom);
+    svg(host, "circle", { cx: x, cy: center, r: radius, fill: "#13202c", stroke: known });
+    label(host, x, center - 2, "+", 15, known, { "text-anchor": "middle" });
+    label(host, x, center + 11, "−", 15, known, { "text-anchor": "middle" });
+    label(host, x + side * 12, center + radius + 22, name, 16, known, { "text-anchor": side > 0 ? "start" : "end" });
+  }
+
+  function ground(host, x, y, name, narrow) {
+    wire(host, x, y, x, y + 15);
+    [13, 8, 3].forEach((half, index) => wire(host, x - half, y + 15 + index * 5, x + half, y + 15 + index * 5));
+    label(host, x, y + 42, name, narrow ? 11 : 14, net, { "text-anchor": "middle" });
+  }
+
+  function arrow(host, x1, y1, x2, y2, color) {
+    wire(host, x1, y1, x2, y2, color);
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    svg(host, "path", { d: "M-7 -4 L0 0 L-7 4 Z", fill: color, stroke: "none",
+      transform: `translate(${x2} ${y2}) rotate(${angle * 180 / Math.PI})` });
+  }
+
+  function drawCircuit(device, width, top, narrow, stresses) {
+    const circuit = svg(artwork, "g", { "stroke-width": narrow ? 2 : 3, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    const middle = width / 2, half = Math.min(92, Math.max(35, (width - 172) / 2));
+    const input = narrow ? 22 : 72, output = width - input;
+    const a = middle - half, c = middle + half, b = c - 24;
+    const upper = top + 120, lower = upper + 102, y = upper + 51;
+    const groundY = lower + (result.shunt ? 130 : 52);
+    supply(circuit, input, top, groundY, "V1", narrow, 1);
+    supply(circuit, output, top, groundY, "V2", narrow, -1);
+    wire(circuit, input, top, a, top);
+    wire(circuit, c, top, output, top);
+    resistor(circuit, a, top, upper - top, "R1", narrow, stresses[0].failed);
+    resistor(circuit, c, top, upper - top, "R2", narrow, stresses[1].failed, calculated);
+    const coupler = svg(circuit, "g", { "data-optocoupler": device.id, role: "img", "aria-label": `${device.name} optocoupler pinout` });
+    svg(coupler, "rect", { x: a - 22, y: upper, width: c - a + 44, height: lower - upper,
+      rx: 12, fill: "#142535", stroke: "#638ba5", "stroke-width": 1.5 });
+    svg(coupler, "line", { x1: middle, y1: upper + 25, x2: middle, y2: lower - 8,
+      stroke: "#638ba5", "stroke-width": 1, "stroke-dasharray": "3 5" });
+    label(coupler, middle, upper + 16, `U1 · ${device.name}`, narrow ? 13 : 16, "#eaf6ff", { "text-anchor": "middle" });
+    const pin = (x, pinY, mark, terminal) => label(coupler, x, pinY, `${mark}${device.pins[terminal]}`, 12, muted,
+      { "data-terminal": terminal, "text-anchor": "end" });
+    wire(coupler, a, upper, a, y - 10);
+    svg(coupler, "path", { d: `M${a - 10} ${y - 10}h20l-10 20z`, fill: "#13202c", stroke: known });
+    wire(coupler, a - 10, y + 10, a + 10, y + 10, known);
+    wire(coupler, a, y + 10, a, lower);
+    pin(a - 4, upper + 33, "A", "anode");
+    pin(a - 4, lower - 8, "K", "cathode");
+    wire(coupler, b, y - 16, b, y + 16, known);
+    wire(coupler, c, upper, c, y - 22, calculated);
+    wire(coupler, c, y - 22, b, y - 9, known);
+    arrow(coupler, b, y + 8, c, y + 22, known);
+    wire(coupler, c, y + 22, c, lower);
+    pin(c - 4, upper + 33, "C", "collector");
+    pin(c - 4, lower - 8, "E", "emitter");
+    arrow(coupler, a + 14, y - 22, b - 5, y - 13, "#ffcf73");
+    arrow(coupler, a + 14, y - 11, b - 5, y - 4, "#ffcf73");
+    wire(circuit, a, lower, a, groundY);
+    wire(circuit, c, lower, c, groundY);
+    wire(circuit, input, groundY, a, groundY);
+    wire(circuit, c, groundY, output, groundY);
+    const outputY = upper - 12, terminal = c + (output - c) / 2;
+    wire(circuit, c, outputY, terminal, outputY, calculated);
+    svg(circuit, "circle", { cx: c, cy: outputY, r: 3, fill: calculated });
+    svg(circuit, "circle", { cx: terminal, cy: outputY, r: 4, fill: "#101823", stroke: calculated });
+    label(circuit, terminal, outputY - 10, "VOUT", 13, calculated, { "text-anchor": "middle" });
+    if (device.pins.base) {
+      const baseX = middle + 9, baseY = lower + 19;
+      const base = svg(circuit, "g", { "data-base-pin": device.pins.base });
+      wire(base, b, y, baseX, y);
+      wire(base, baseX, y, baseX, baseY);
+      label(base, baseX + 8, baseY - 3, `B${device.pins.base}`, 13, net);
+      if (result.shunt) {
+        resistor(base, baseX, baseY, groundY - baseY, "R3", narrow, stresses[2].failed);
+        wire(base, baseX, groundY, c, groundY);
+        svg(base, "circle", { cx: c, cy: groundY, r: 3.5, fill: net });
+      } else svg(base, "circle", { cx: baseX, cy: baseY, r: 4, fill: "#101823", stroke: net });
+    }
+    ground(circuit, a, groundY, "IN GND", narrow);
+    ground(circuit, c, groundY, "OUT GND", narrow);
+  }
+
+  function exportCard(name, value, x, y, width, height) {
+    const group = svg(artwork, "g", { "data-export-card": "" });
+    svg(group, "rect", { x, y, width, height, rx: 10, fill: "#142535", stroke: "#2b475b" });
+    fit(label(group, x + 8, y + 24, name, 15), width - 16);
+    fit(label(group, x + 8, y + 49, value, 16, known), width - 16);
+  }
+
+  function draw(stresses) {
+    const device = activeDevice();
+    if (!device) return;
+    const width = Math.max(232, viewport.clientWidth), narrow = width < 630;
+    const stacked = width < 405;
+    const margin = 12, gap = 8;
+    const columns = narrow ? 2 : 4, cardWidth = (width - 2 * margin - (columns - 1) * gap) / columns;
+    const deviceTop = 140, deviceHeight = device.pins.base ? 138 : 90;
+    const firstCards = deviceTop + deviceHeight + 10;
+    const top = firstCards + (narrow ? 106 : 204);
+    const circuitBottom = top + 222 + (result.shunt ? 130 : 52) + 48;
+    const resistorTop = narrow ? circuitBottom + 6 : firstCards;
+    const resistorWidth = stacked ? width - 2 * margin : cardWidth;
+    const resistorStep = 198;
+    const baseTop = narrow ? resistorTop + (stacked ? 2 : 1) * resistorStep : circuitBottom + 6;
+    const tilesTop = baseTop + (result.shunt ? resistorStep : 0);
+    const tileWidth = (width - 2 * margin - gap) / 2, rowHeight = 72;
+    const footer = tilesTop + 2 * rowHeight + gap + 12, height = footer + 42;
+    const focusedTitle = document.activeElement?.id === "schematicTitle";
+    artwork.replaceChildren();
+    schematic.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    schematic.setAttribute("width", width);
+    schematic.setAttribute("height", height);
+    schematic.toggleAttribute("data-compact", narrow);
+    schematic.setAttribute("aria-label", `${title()} · ${device.name} · output ${format(result.on.voltage, "V")}`);
+    svg(artwork, "rect", { x: 1, y: 1, width: width - 2, height: height - 2, rx: 12, fill: "#101823", stroke: "#39586f" });
+    svg(artwork, "image", { x: 16, y: 13, width: 112, height: 36, href: logo || "../logo.png", "data-circuit-logo": "" });
+    const stamp = build ? svg(artwork, "a", { href: `https://github.com/miniPCB/minipcb.github.io/commit/${build.commit}`,
+      target: "_blank", rel: "noopener", "data-build-commit": build.commit, "data-built-at": build.builtAt }) : artwork;
+    label(stamp, 16, 64, build ? `${build.builtAt.slice(0, 19).replace("T", " ")} UTC · ${build.commit.slice(0, 7)}` : "Unpublished source",
+      11, muted, { "data-circuit-build-label": "" });
+    const titleButton = svg(artwork, "g", { id: "schematicTitle", tabindex: 0, role: "button", "aria-label": "Edit circuit title",
+      "aria-controls": "titleEditor", "data-circuit-title": "" });
+    svg(titleButton, "rect", { x: 12, y: 80, width: width - 24, height: 48, rx: 8, fill: "transparent", "data-editor-only": "" });
+    fit(label(titleButton, width / 2, 112, title(), narrow ? 23 : 34, "#eaf6ff", { "text-anchor": "middle", "font-weight": 600 }), width - 44);
+    titleButton.addEventListener("click", openTitle);
+    titleButton.addEventListener("keydown", event => {
+      if (["Enter", " "].includes(event.key)) { event.preventDefault(); openTitle(); }
+    });
+    if (focusedTitle) titleButton.focus({ preventScroll: true });
+    const deviceWidth = Math.min(420, width - 2 * margin);
+    position(deviceCard.host, (width - deviceWidth) / 2, deviceTop, deviceWidth, deviceHeight);
+    exportCard(`U1 · ${device.name}`, `${device.partNumber} · ${ctrLabels[ctrModes.indexOf(state.ctr)]}`,
+      (width - deviceWidth) / 2, deviceTop, deviceWidth, deviceHeight);
+    position(driverCard.host, margin, firstCards, cardWidth, 90);
+    position(pullupCard.host, width - margin - cardWidth, firstCards, cardWidth, 90);
+    exportCard("V1 · Driver", format(state.drive, "V"), margin, firstCards, cardWidth, 90);
+    exportCard("V2 · Pull-up", format(state.pullup, "V"), width - margin - cardWidth, firstCards, cardWidth, 90);
+    const resistorColumns = stacked ? [0, 0] : narrow ? [0, 1] : [1, 2];
+    resistorCards.slice(0, 2).forEach((field, index) => {
+      const x = margin + resistorColumns[index] * (resistorWidth + gap), y = resistorTop + (stacked ? index * resistorStep : 0);
+      position(field.host, x, y, resistorWidth, 188);
+      exportCard(field.caption, format(state.resistors[index].value, "Ω"), x, y, resistorWidth, 188);
+    });
+    resistorCards[2].host.style.display = result.shunt ? "" : "none";
+    if (result.shunt) {
+      position(resistorCards[2].host, width - margin - resistorWidth, baseTop, resistorWidth, 188);
+      exportCard(resistorCards[2].caption, format(result.shunt, "Ω"), width - margin - resistorWidth, baseTop, resistorWidth, 188);
+    }
+    drawCircuit(device, width, top, narrow, stresses);
+    const tiles = [
+      ["forward", "LED current", result.forward, "A", "#81e6b8", "#143d35"],
+      ["collector", "Collector current", result.on.collector, "A", "#ffd083", "#44331c"],
+      ["on", "VOUT · Driven", result.on.voltage, "V", "#ffb4b4", "#462b32"],
+      ["off", "VOUT · Dark", result.off.voltage, "V", "#75d5ff", "#12354b"]
+    ];
+    tiles.forEach(([key, caption, value, unit, accent, fill], index) => {
+      const x = margin + index % 2 * (tileWidth + gap), y = tilesTop + Math.floor(index / 2) * (rowHeight + gap);
+      const tile = svg(artwork, "g", { "data-operating-point": key });
+      svg(tile, "rect", { x, y, width: tileWidth, height: rowHeight, rx: 8, fill });
+      svg(tile, "rect", { x, y: y + 8, width: 4, height: rowHeight - 16, rx: 2, fill: accent });
+      fit(label(tile, x + 10, y + 20, caption, 15, accent), tileWidth - 20);
+      fit(label(tile, x + tileWidth - 10, y + 51, format(value, unit), narrow ? 23 : 30, accent,
+        { "text-anchor": "end", "font-weight": 700, "data-operating-value": key }), tileWidth - 20);
+    });
+    for (const [x, width, text, color, fill] of [[margin, 79, "Known", known, "#173b31"], [margin + 87, 112, "Calculated", calculated, "#462b32"]]) {
+      svg(artwork, "rect", { x, y: footer, width, height: 28, rx: 8, fill });
+      label(artwork, x + 10, footer + 19, text, 14, color);
+    }
+    titleEditor.style.left = "12px";
+    titleEditor.style.top = "80px";
+    titleEditor.style.width = `${width - 24}px`;
+  }
+
+  function openTitle() {
+    hideSuggestions();
+    titleInput.value = title();
+    titleEditor.hidden = false;
+    titleInput.focus();
+    titleInput.select();
+  }
+
+  function closeTitle(refocus) {
+    titleEditor.hidden = true;
+    if (refocus) get("schematicTitle")?.focus({ preventScroll: true });
+  }
+  titleEditor.addEventListener("submit", event => {
+    event.preventDefault();
+    state.title = titleInput.value.trim();
+    closeTitle(false);
+    refresh();
+    get("schematicTitle")?.focus({ preventScroll: true });
+  });
+  titleEditor.addEventListener("keydown", event => {
+    if (event.key === "Escape") { event.preventDefault(); closeTitle(true); }
+  });
+  titleEditor.addEventListener("focusout", event => {
+    if (!titleEditor.contains(event.relatedTarget)) closeTitle(false);
+  });
+
+  function stressReadings() {
+    const voltages = [result.forward * state.resistors[0].value, result.on.collector * state.resistors[1].value, result.on.base];
+    return activeResistors().map((part, index) => {
+      const rating = partRating(index), voltage = voltages[index], power = voltage ** 2 / part.value;
+      const p = 100 * power / (rating.power * state.powerLimit / 100);
+      const v = 100 * voltage / (rating.voltage * state.voltageLimit / 100);
+      return { voltage, power, p, v, failed: p > 100 * (1 + 1e-12) || v > 100 * (1 + 1e-12) };
+    });
+  }
+
+  function operatingRows(device) {
+    const rows = [
+      ["Driver voltage", format(state.drive, "V")],
+      ["Pull-up voltage", format(state.pullup, "V")],
+      ["LED forward current", format(result.forward, "A")],
+      ["LED forward voltage", format(result.vf, "V")],
+      ["Active-region CTR estimate", percent(result.ctr)],
+      ["Datasheet CTR range", `${device.ctr.minPct}% to ${device.ctr.maxPct}% at ${device.ctr.referenceMa} mA, ${device.ctr.referenceV} V`],
+      ["Collector current", format(result.on.collector, "A")],
+      ["Driven output", format(result.on.voltage, "V")],
+      ["Driven output range", result.onRange.map(value => format(value, "V")).join(" to ")],
+      ["Dark output", format(result.off.voltage, "V")],
+      ["Output DC power", format(result.on.voltage * result.on.collector, "W")]
+    ];
+    if (device.pins.base) rows.push(["Base voltage", format(result.on.base, "V")],
+      ["Base shunt current", format(result.shunt ? result.on.base / result.shunt : 0, "A")]);
+    return rows;
+  }
+
+  const bomHeader = ["REF DES", "QTY", "VALUE", "TOLERANCE", "FOOTPRINT", "PN", "DESCRIPTION", "PSTRESS", "VSTRESS", "PART STATUS"];
+  let bom = [];
+
+  function renderReports(device, stresses) {
+    const table = get("characteristicsTable").tBodies[0], source = get("deviceSource");
+    table.replaceChildren();
+    for (const [name, value] of operatingRows(device)) {
+      const row = table.insertRow(), heading = put(row, "th", "", name);
+      heading.scope = "row";
+      row.insertCell().textContent = value;
+    }
+    source.replaceChildren();
+    const link = put(source, "a", "", `${device.manufacturer} datasheet · ${device.source.document}`);
+    link.href = device.source.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    source.append(document.createElement("br"), device.led.voltageBasis, " · ", device.ctr.basis);
+    const data = activeResistors().map((part, index) => {
+      const { p, v } = stresses[index], value = format(part.value, "Ω"), tol = `±${part.tolerance}%`;
+      return [`R${index + 1}`, "1", value, tol, `R${part.footprint}`, part.mpn ?? "—",
+        `Resistor, ${value}, ${tol}, ${part.footprint}${Number.isFinite(part.tcrPpm) ? `, ${part.tcrPpm} ppm` : ""}`,
+        percent(p), percent(v), part.mpn ? "Applied" : "Unassigned"];
+    });
+    data.push(["U1", "1", device.name, "—", device.package, device.partNumber,
+      `Optocoupler, phototransistor, ${device.package}, ${device.pins.base ? "exposed base" : "internal base"}`, "—", "—", "Applied"]);
+    const body = get("partsListRows"), headers = ["PN", "Description", "Pstress", "Vstress"];
+    body.replaceChildren();
+    for (const part of data) {
+      const row = body.insertRow(), heading = put(row, "th", "", part[0]);
+      heading.scope = "row";
+      part.slice(5, 9).forEach((value, index) => {
+        const cell = row.insertCell();
+        cell.dataset.label = headers[index];
+        cell.textContent = value;
+      });
+    }
+    const nextBom = [bomHeader, ...data];
+    if (JSON.stringify(nextBom) !== JSON.stringify(bom)) {
+      get("partsListStatus").hidden = true;
+      get("partsListCopyFallback").hidden = true;
+    }
+    bom = nextBom;
+  }
+
+  function refresh(save = true) {
+    const device = activeDevice();
+    if (!device) return;
+    result = solve(state, device);
+    if (!result.shunt) drafts.delete(resistorCards[2].q.input);
+    const stresses = stressReadings(), invalid = [...drafts].some(input => input.hasAttribute("aria-invalid"));
+    const faults = [
+      result.forward * 1000 > device.limits.forwardMa && "LED forward current",
+      result.forward * result.vf * 1000 > device.limits.inputMw && "LED dissipation",
+      result.on.collector * 1000 > device.limits.collectorMa && "collector current",
+      Math.max(result.on.voltage, result.off.voltage) > device.limits.collectorV && "collector-emitter voltage",
+      result.on.voltage * result.on.collector * 1000 > device.limits.outputMw && "phototransistor dissipation",
+      (result.forward * result.vf + result.on.voltage * result.on.collector) * 1000 > device.limits.totalMw && "combined device dissipation",
+      ...stresses.map((stress, index) => stress.failed && `R${index + 1} design stress`)
+    ].filter(Boolean);
+    get("calculationStatus").hidden = !invalid;
+    const prompt = get("designPrompt");
+    prompt.hidden = !faults.length && result.forward >= 1e-6;
+    get("designPromptTitle").textContent = faults.length ? "DC limits exceeded" : "Input LED off";
+    get("designPromptText").textContent = faults.length ? `Check ${faults.join(", ")} against the selected ratings.`
+      : "The input current is below 1 µA. Check the driver voltage and series resistance.";
+    for (const button of modes) {
+      const exposed = button.dataset.exposed === "true";
+      button.disabled = ![...catalog.values()].some(part => Boolean(part.pins.base) === exposed);
+      button.setAttribute("aria-pressed", String(Boolean(device.pins.base) === exposed));
+    }
+    partSelect.value = device.id;
+    ctrSelect.value = state.ctr;
+    baseLabel.hidden = !device.pins.base;
+    baseControl.checked = state.baseConnected;
+    driverCard.q.update();
+    pullupCard.q.update();
+    resistorCards.forEach((field, index) => {
+      const part = state.resistors[index], stress = stresses[index];
+      field.q.update();
+      field.tolerance.value = part.tolerance;
+      field.footprint.value = part.footprint;
+      [stress?.p, stress?.v].forEach((value, at) => {
+        field.stats[at].textContent = percent(value);
+        field.stats[at].toggleAttribute("data-overload", value > 100 * (1 + 1e-12));
+      });
+    });
+    draw(stresses);
+    renderReports(device, stresses);
+    for (const id of ["ltspiceDownload", "markdownDownload", "downloadCircuit", "copyPartsList"]) get(id).disabled = invalid;
+    if (save) memory?.schedule();
+  }
+
+  get("copyPartsList").addEventListener("click", async () => {
+    const snapshot = bom;
+    const content = snapshot.map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n";
+    const status = get("partsListStatus"), fallback = get("partsListCopyFallback");
+    try {
+      await navigator.clipboard.writeText(content);
+      if (JSON.stringify(snapshot) !== JSON.stringify(bom)) return;
+      status.textContent = "BOM copied.";
+      fallback.hidden = true;
+    } catch (_) {
+      if (JSON.stringify(snapshot) !== JSON.stringify(bom)) return;
+      fallback.value = content;
+      fallback.hidden = false;
+      fallback.select();
+      status.textContent = "Copy the selected BOM text.";
+    }
+    status.hidden = false;
+  });
+
+  const drawer = get("characteristicsDrawer"), drawerToggle = get("characteristicsToggle"), memoryPanel = get("calculatorMemory");
+  function showCharacteristics(open, focus = false) {
+    if (open && window.innerWidth < 1000 && memoryPanel.open) memoryPanel.open = false;
+    drawer.classList.toggle("is-open", open);
+    drawer.inert = !open;
+    drawer.setAttribute("aria-hidden", String(!open));
+    drawerToggle.setAttribute("aria-expanded", String(open));
+    if (focus) (open ? get("characteristicsClose") : drawerToggle).focus({ preventScroll: true });
+  }
+  drawerToggle.addEventListener("click", () => showCharacteristics(drawer.inert, true));
+  get("characteristicsClose").addEventListener("click", () => showCharacteristics(false, true));
+  drawer.addEventListener("keydown", event => {
+    if (event.key === "Escape") { event.preventDefault(); showCharacteristics(false, true); }
+  });
+  memoryPanel.addEventListener("toggle", () => {
+    if (memoryPanel.open && window.innerWidth < 1000) showCharacteristics(false);
+  });
+  function viewportChanged() {
+    document.documentElement.style.setProperty("--nav-height", `${get("toolNav").offsetHeight}px`);
+    if (!result) return;
+    if (suggestionFor !== null) hideSuggestions();
+    draw(stressReadings());
+  }
+  new ResizeObserver(() => {
+    if (Math.max(232, viewport.clientWidth) !== Number(schematic.getAttribute("width"))
+      || get("toolNav").offsetHeight !== parseFloat(document.documentElement.style.getPropertyValue("--nav-height"))) viewportChanged();
+  }).observe(viewport);
+
+  function spiceNetlist(device) {
+    const { diode } = result, { forwardBeta, reverseBeta, saturationA, collectorOhms, leakageReferenceV, leakageMaxNa } = device.transistor;
+    const { lowKneeMa, highKneeMa, referenceMa, referenceV } = device.ctr;
+    const normalized = (referenceMa / (referenceMa + lowKneeMa)) / (1 + referenceMa / highKneeMa);
+    const factor = device.ctr[state.ctr] / (100 * (forwardBeta + 1) * normalized) * (1 + photoKneeV / referenceV);
+    const led = "max(I(VSENSE),0)", vc = "max(V(C_INTERNAL),0)";
+    const drive = `${factor}*${led}*(${led}/(${led}+${lowKneeMa / 1000}))/(1+${led}/${highKneeMa / 1000})*${vc}/(${vc}+${photoKneeV})`;
+    return [
+      `* ${title().replace(/[^\x20-\x7e]/g, "")} | ${device.partNumber}`,
+      "* DC estimation model; RREF provides a numerical reference for the isolated input.",
+      `VDRV DRV IN_GND DC ${state.drive}`, `R1 DRV SENSE ${state.resistors[0].value}`, "VSENSE SENSE ANODE 0",
+      "DLED ANODE IN_GND INPUT_LED", "RREF IN_GND 0 1e12",
+      `VPULL VPU 0 DC ${state.pullup}`, `R2 VPU OUT ${state.resistors[1].value}`, `RC OUT C_INTERNAL ${collectorOhms}`,
+      "QPHOTO C_INTERNAL BASE 0 PHOTO_NPN", `BPHOTO C_INTERNAL BASE I={${drive}}`,
+      `RDARK C_INTERNAL 0 ${leakageReferenceV / (leakageMaxNa * 1e-9)}`,
+      ...(result.shunt ? [`R3 BASE 0 ${result.shunt}`] : []),
+      `.model INPUT_LED D(IS=${diode.saturation} N=${device.led.ideality} RS=${diode.seriesOhms} TNOM=${device.temperatureC})`,
+      `.model PHOTO_NPN NPN(IS=${saturationA} BF=${forwardBeta} BR=${reverseBeta} TNOM=${device.temperatureC})`,
+      `.temp ${device.temperatureC}`, ".options gmin=1e-15 abstol=1e-15 reltol=1e-6",
+      ".op", ".meas op LED_current_A PARAM I(VSENSE)", ".meas op Collector_current_A PARAM -I(VPULL)",
+      ".meas op Output_V PARAM V(OUT)", ".end", ""
+    ].join("\n");
+  }
+
+  const mdEscape = value => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replaceAll("|", "\\|");
+  function markdownTable(headers, rows) {
+    return [headers, headers.map(() => "---"), ...rows].map(row => `| ${row.map(mdEscape).join(" | ")} |`).join("\n");
+  }
+
+  function markdownReport(device) {
+    const stamp = build ? `Calculator build ${build.builtAt} · [${build.commit}](https://github.com/miniPCB/minipcb.github.io/commit/${build.commit})`
+      : "Calculator build unpublished";
+    return [`# ${mdEscape(title())}`, stamp, `Device · ${device.manufacturer} ${device.partNumber}`,
+      `[${device.source.document} datasheet](${device.source.url})`, "## Circuit characteristics",
+      markdownTable(["Measurement", "Value"], operatingRows(device)), "## Parts list", markdownTable(bomHeader, bom.slice(1)),
+      "## DC model", "The LED uses the Shockley equation with series resistance. Current-dependent optical injection drives an Ebers–Moll BJT. The output is found at the pull-up load-line intersection. CTR bounds and resistor tolerances are estimated at 25 °C.",
+      "## LTspice netlist", `\`\`\`spice\n${spiceNetlist(device)}\`\`\``, ""].join("\n\n");
+  }
+
+  function download(content, extension, type) {
+    const stem = title().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "optocoupler";
+    const url = URL.createObjectURL(new Blob([content], { type })), anchor = put(document.body, "a");
+    anchor.href = url;
+    anchor.download = `${stem}.${extension}`;
+    anchor.hidden = true;
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  get("ltspiceDownload").addEventListener("click", () => download(spiceNetlist(activeDevice()), "cir", "text/plain;charset=utf-8"));
+  get("markdownDownload").addEventListener("click", () => download(markdownReport(activeDevice()), "md", "text/markdown;charset=utf-8"));
+  const logoReady = fetch("../logo.png").then(response => {
+    if (!response.ok) return null;
+    return response.blob().then(blob => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    }));
+  }).then(data => {
+    logo = data;
+    if (result) draw(stressReadings());
+  }).catch(() => {});
+  get("downloadCircuit").addEventListener("click", async () => {
+    const copy = schematic.cloneNode(true);
+    await logoReady;
+    if (!logo) {
+      get("calculationStatus").textContent = "The miniPCB logo could not be embedded in the export.";
+      get("calculationStatus").hidden = false;
+      return;
+    }
+    copy.removeAttribute("id");
+    copy.setAttribute("role", "img");
+    copy.querySelectorAll("[data-schematic-editors], [data-editor-only]").forEach(node => node.remove());
+    copy.querySelectorAll("[data-export-card]").forEach(node => node.removeAttribute("data-export-card"));
+    const heading = copy.querySelector("#schematicTitle");
+    for (const attribute of ["id", "role", "tabindex", "aria-controls", "aria-label", "data-circuit-title"]) heading.removeAttribute(attribute);
+    copy.querySelector("[data-circuit-logo]").setAttribute("href", logo);
+    download(new XMLSerializer().serializeToString(copy), "svg", "image/svg+xml;charset=utf-8");
+  });
+
+  function describe(snapshot) {
+    const device = catalog.get(snapshot.device);
+    const fields = [
+      { id: "title", label: "Circuit title", value: title(snapshot) },
+      { id: "drive", label: "Driver voltage", value: format(snapshot.drive, "V") },
+      { id: "pullup", label: "Pull-up voltage", value: format(snapshot.pullup, "V") },
+      { id: "ctr", label: "CTR assumption", value: ctrLabels[ctrModes.indexOf(snapshot.ctr)] },
+      { id: "powerLimit", label: "Resistor power limit", value: `${snapshot.powerLimit}%` },
+      { id: "voltageLimit", label: "Resistor voltage limit", value: `${snapshot.voltageLimit}%` }
+    ];
+    const parts = snapshot.resistors.slice(0, snapshot.baseConnected && device?.pins.base ? 3 : 2).map((part, index) => ({
+      name: `R${index + 1}`, summary: `${format(part.value, "Ω")}, ±${part.tolerance}%, ${part.footprint}`,
+      values: { resistance: { label: "resistance", value: format(part.value, "Ω") }, tolerance: { label: "tolerance", value: `±${part.tolerance}%` },
+        footprint: { label: "footprint", value: part.footprint }, pn: { label: "part number", value: part.mpn ?? "—" } }
+    }));
+    parts.push({ name: "U1", summary: device?.partNumber ?? snapshot.device,
+      values: { pn: { label: "part number", value: device?.partNumber ?? snapshot.device } } });
+    return { fields, parts };
+  }
+
+  function restore(snapshot) {
+    if (snapshot?.version !== 1 || !catalog.has(snapshot.device) || typeof snapshot.title !== "string"
+      || ![snapshot.drive, snapshot.pullup].every(value => nonnegative(value) && value <= 1e6)
+      || !ctrModes.includes(snapshot.ctr) || typeof snapshot.baseConnected !== "boolean"
+      || ![snapshot.powerLimit, snapshot.voltageLimit].every(value => ratingPercentages.includes(value))
+      || !Array.isArray(snapshot.resistors) || snapshot.resistors.length !== 3
+      || !snapshot.resistors.every(part => part && part.value >= 1e-6 && part.value <= 1e12
+        && toleranceChoices.includes(part.tolerance) && /^\d{4}$/.test(part.footprint))) throw new Error("The saved optocoupler circuit is invalid.");
+    state = snapshot;
+    drafts.clear();
+    closeTitle(false);
+    hideSuggestions();
+    setFootprints();
+    refresh(false);
+  }
+
+  function setFootprints() {
+    const cases = family()?.packages.map(pkg => pkg.case) ?? ["0805"];
+    resistorCards.forEach((field, index) => options(field.footprint, [...new Set([...cases, state.resistors[index].footprint])]));
+  }
+
+  async function loadDevices() {
+    async function read(file) {
+      const response = await fetch(`../parts/optocouplers/${file}`);
+      if (!response.ok) throw new Error("Catalog file unavailable.");
+      return response.json();
+    }
+    const index = await read("index.json");
+    if (index.schemaVersion !== 1 || !Array.isArray(index.files) || !index.files.every(file => /^[a-z0-9-]+\.json$/.test(file))) {
+      throw new Error("Invalid catalog index.");
+    }
+    const parts = await Promise.all(index.files.map(read));
+    for (const part of parts) {
+      const { pins, led, ctr, transistor, limits } = part;
+      if (!/^[a-z0-9-]+$/.test(part.id) || catalog.has(part.id)
+        || ![part.name, part.partNumber, part.manufacturer, part.package, part.source?.document].every(value => typeof value === "string" && value.trim())
+        || !/^https:\/\//.test(part.source?.url) || !Number.isFinite(part.temperatureC)
+        || !["anode", "cathode", "collector", "emitter"].every(key => Number.isSafeInteger(pins?.[key]) && pins[key] > 0)
+        || (pins.base !== undefined && (!Number.isSafeInteger(pins.base) || pins.base < 1))
+        || ![led?.referenceMa, led?.referenceV, led?.ideality, led?.seriesOhms, ctr?.referenceMa, ctr?.referenceV, ctr?.minPct, ctr?.estimatePct,
+          ctr?.maxPct, ctr?.lowKneeMa, ctr?.highKneeMa, transistor?.forwardBeta, transistor?.reverseBeta, transistor?.collectorOhms,
+          transistor?.saturationA, transistor?.leakageMaxNa, transistor?.leakageReferenceV, limits?.forwardMa, limits?.inputMw,
+          limits?.collectorMa, limits?.collectorV, limits?.outputMw].every(positive)
+        || !positive(diodeParameters(part).saturation) || ctr.minPct > ctr.estimatePct || ctr.estimatePct > ctr.maxPct) throw new Error("Invalid optocoupler entry.");
+      catalog.set(part.id, part);
+    }
+    if (!catalog.has(state.device)) throw new Error("Default device missing.");
+    options(partSelect, parts.map(part => part.id), parts.map(part => part.name));
+    resistorCatalog = await ResistorParts.load().catch(() => null);
+    setFootprints();
+    viewportChanged();
+    refresh(false);
+    memory = CalculatorMemory.create({
+      storageKey: "minipcb-optocoupler-memory-v1", defaultTitle: titleDefault, circuitTitle: title, describe, restore,
+      capture: () => result && !drafts.size ? { title: title(), summary: `${activeDevice().name} · ${format(result.forward, "A")} · ${format(result.on.voltage, "V")}`, state } : null
+    });
+    const compact = matchMedia("(max-width: 650px)");
+    get("partsList").open = !compact.matches;
+    compact.addEventListener("change", () => { get("partsList").open = !compact.matches; });
+  }
+
+  window.optocouplerReady = loadDevices().catch(() => {
+    get("calculationStatus").textContent = "The optocoupler catalog could not be loaded. Reload the calculator to try again.";
+    get("calculationStatus").hidden = false;
+  });
+  fetch("build.json", { cache: "no-cache" }).then(response => response.ok ? response.json() : null).then(metadata => {
+    if (metadata && /^[a-f0-9]{40}$/i.test(metadata.commit) && Number.isFinite(Date.parse(metadata.builtAt))) {
+      build = { commit: metadata.commit.toLowerCase(), builtAt: new Date(metadata.builtAt).toISOString() };
+      if (result) draw(stressReadings());
+    }
+  }).catch(() => {});
+})();
