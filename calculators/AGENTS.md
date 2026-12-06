@@ -42,10 +42,29 @@ and exports within the task's existing authorization.
   ground. Use red `#ff8e8e` for calculated voltage nets. Keep each net's runs,
   branches, junction dots and terminal outlines consistent. Reserve neutral
   gray for text and UI borders.
-- Draw named supply arrows along the incoming wires, pointing into the circuit.
-  Use horizontal arrows on horizontal feeds and vertical arrows on vertical
-  rails. Place the net label beside the arrow and the editable voltage card
-  beside its port.
+- Use [Voltage Divider's VTOP](voltage_divider.html) as the shared reference
+  for named voltage source symbols. Place an open chevron at the free end of
+  the feed, pointing away from the circuit. Rotate the symbol to follow the
+  horizontal feed or vertical rail. Draw the shaft on the wire axis from the
+  tip to the open end of the chevron, followed by a 20 px symbol-colored lead.
+  Leave at least 6 px of net-colored wire between the lead and the next symbol.
+
+  | Element | Full-size schematic | Compact schematic |
+  | --- | --- | --- |
+  | Chevron width across the wire × depth along it | 20 × 14 px | 16 × 10 px |
+  | Stroke width, with rounded caps and joins | 3 px | 2.5 px |
+  | Net label font size | 20 px | 15 px |
+  | Net label baseline above the arrow tip | 18 px | 14 px |
+
+  Use `#6ee7ac` for the known source arrow and its lead, and `#ff8e8e` for
+  a calculated source. Color the word label and the wire after the lead blue
+  `#54d2ff` for a known net and red `#ff8e8e` for a calculated net. Set the
+  label in regular-weight `Consolas, 'Courier New', monospace`. Keep text
+  upright. Center it on the axis of a vertical rail, or align its near edge
+  with the tip on a horizontal feed so the text extends along the feed toward
+  the circuit. Put the corresponding voltage card beside the port, or below
+  a compact overview, with clearance for the label and wiring. Use the same
+  symbol, label, colors and placement in the circuit export.
 - Use green `#6ee7ac` for known symbols, red `#ff8e8e` for calculated
   symbols and yellow `#ffcf73` for missing data. Transition to the net color
   at the end of the symbol lead.

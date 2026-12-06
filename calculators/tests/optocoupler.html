@@ -79,6 +79,25 @@
     const desktopStress = resistorCard.querySelector(".part-stress");
     const box = node => node.getBoundingClientRect();
     const near = (actual, expected) => Math.abs(actual - expected) < .15;
+    const matchesSourceStyle = (name, compact) => {
+      const [fontSize, labelGap, span, depth, strokeWidth] = compact ? [15, 14, 16, 10, 2.5] : [20, 18, 20, 14, 3];
+      const group = q(`[data-net-arrow="${name}"]`);
+      const symbol = group.querySelector("[data-supply-symbol]");
+      const [shaft, head, lead] = symbol.children;
+      const line = group.querySelector(":scope > line"), label = group.querySelector("[data-net-label]");
+      const vertical = shaft.x1.baseVal.value === shaft.x2.baseVal.value, bounds = head.getBBox();
+      const length = item => Math.hypot(item.x2.baseVal.value - item.x1.baseVal.value, item.y2.baseVal.value - item.y1.baseVal.value);
+      const anchor = vertical ? "middle" : shaft.x2.baseVal.value > shaft.x1.baseVal.value ? "end" : "start";
+      return symbol.getAttribute("stroke") === "#6ee7ac" && symbol.getAttribute("fill") === "none"
+        && Number(group.getAttribute("stroke-width")) === strokeWidth && length(shaft) === depth
+        && bounds.width === (vertical ? span : depth) && bounds.height === (vertical ? depth : span)
+        && length(lead) === 20 && line.getAttribute("stroke") === "#54d2ff" && length(line) >= 6 - 1e-6
+        && lead.x2.baseVal.value === line.x1.baseVal.value && lead.y2.baseVal.value === line.y1.baseVal.value
+        && label.textContent === name && label.getAttribute("fill") === "#54d2ff"
+        && label.getAttribute("font-family") === "Consolas, 'Courier New', monospace"
+        && label.getAttribute("text-anchor") === anchor && Number(label.getAttribute("font-size")) === fontSize
+        && Number(label.getAttribute("y")) === shaft.y2.baseVal.value - labelGap;
+    };
     check(near(box(resistorCard).width, 252) && near(box(resistorCard).height, 156)
       && near(box(desktopControl).top - box(resistorCard).top, 34) && near(box(desktopControl).left - box(resistorCard).left, 12)
       && near(box(desktopControl).height, 36) && win.getComputedStyle(desktopControl).fontSize === "24px"
@@ -95,11 +114,13 @@
     const driver = port("VDRIVER"), pullup = port("VPULLUP");
     const driverBounds = driver.getBoundingClientRect(), pullupBounds = pullup.getBoundingClientRect();
     const driverCard = cardBox("drive"), pullupCard = cardBox("pullup");
-    check(driver.y1.baseVal.value === driver.y2.baseVal.value && driver.x1.baseVal.value < driver.x2.baseVal.value
+    check(driver.y1.baseVal.value === driver.y2.baseVal.value && driver.x1.baseVal.value > driver.x2.baseVal.value
       && driverCard.right < driverBounds.left && driverCard.top < driverBounds.top && driverCard.bottom > driverBounds.bottom
-      && pullup.x1.baseVal.value === pullup.x2.baseVal.value && pullup.y1.baseVal.value < pullup.y2.baseVal.value
+      && pullup.x1.baseVal.value === pullup.x2.baseVal.value && pullup.y1.baseVal.value > pullup.y2.baseVal.value
       && pullupCard.left > pullupBounds.right && pullupCard.top < pullupBounds.top && pullupCard.bottom > pullupBounds.bottom,
-      "the horizontal driver and vertical pull-up arrows point into their rails beside their editable voltage cards");
+      "horizontal driver and vertical pull-up ports point toward the free end of each feed beside their voltage cards");
+    check(["VDRIVER", "VPULLUP"].every(name => matchesSourceStyle(name, false)),
+      "desktop source symbols match the divider's open arrow, lead, lettering and colors");
     const r1 = partBox("R1"), r1Card = cardBox("resistance-1"), r2 = partBox("R2"), r2Card = cardBox("resistance-2");
     check(r1.width > r1.height && r1Card.bottom < r1.top && Math.abs(r1.left + r1.right - r1Card.left - r1Card.right) < 2
       && r2.height > r2.width && r2Card.left > r2.right && r2Card.top < r2.top && r2Card.bottom > r2.bottom,
@@ -280,6 +301,10 @@
       && svg.querySelector('[data-supply-card="VDRIVER"]').textContent.includes("±2%")
       && svg.querySelector('[data-operating-max="off"]').textContent === "Max 5.25 V",
       "the exported schematic keeps both supply tolerances, net arrows, and output bounds");
+    check([...svg.querySelectorAll("[data-net-arrow]")].every(port =>
+      port.querySelector("[data-supply-symbol]").getAttribute("stroke") === "#6ee7ac"
+      && port.querySelector("[data-net-label]").getAttribute("font-size") === "20"),
+      "the exported supply symbols keep their stroke color and net label typography");
     frame.style.width = "320px";
     await wait(200);
     check(get("schematic").hasAttribute("data-compact") && doc.documentElement.scrollWidth <= 320
@@ -297,9 +322,11 @@
     const compactSeries = partBox("R1"), compactSeriesCard = cardBox("resistance-1"), compactDriver = port("VDRIVER");
     check(compactSeriesCard.bottom < compactSeries.top && compactSeriesCard.left < compactSeries.left
       && compactSeriesCard.right > compactSeries.right && compactDriver.y1.baseVal.value === compactDriver.y2.baseVal.value
-      && compactDriver.x1.baseVal.value > compactDriver.x2.baseVal.value
+      && compactDriver.x1.baseVal.value < compactDriver.x2.baseVal.value
       && cardBox("resistance-2").left > partBox("R2").right && cardBox("resistance-3").left > partBox("R3").right,
-      "the compact schematic still pairs each resistor with its nearby card and points the driver arrow into the series resistor");
+      "the compact schematic pairs the resistors with their cards and keeps the driver arrow at the free end of the feed");
+    check(["VDRIVER", "VPULLUP"].every(name => matchesSourceStyle(name, true)),
+      "compact source symbols use the divider's smaller heads and labels while retaining the 20 px leads");
     get("characteristicsToggle").click();
     check(!get("characteristicsDrawer").inert && !get("calculatorMemory").open, "the characteristics drawer works at phone width");
   } catch (error) { failures.push(error.stack || String(error)); }

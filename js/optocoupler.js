@@ -525,11 +525,24 @@
       { "text-anchor": horizontal ? "middle" : base ? "end" : "start" });
   }
 
-  function supplyNet(host, x1, y1, x2, y2, name) {
-    const vertical = x1 === x2, port = svg(host, "g", { "data-net-arrow": name });
-    arrow(port, x1, y1, x2, y2, net);
-    label(port, x1, y1 - 10, name, 15, net,
-      { "text-anchor": vertical ? "middle" : x2 < x1 ? "end" : "start", "data-net-label": name });
+  const supplyHeadDepth = narrow => narrow ? 10 : 14;
+
+  function supplyNet(host, tipX, tipY, endX, endY, name, narrow) {
+    const dx = Math.sign(endX - tipX), dy = Math.sign(endY - tipY);
+    const depth = supplyHeadDepth(narrow), halfWidth = narrow ? 8 : 10;
+    const baseX = tipX + dx * depth, baseY = tipY + dy * depth;
+    const leadX = baseX + dx * lead, leadY = baseY + dy * lead;
+    const wingX = dy * halfWidth, wingY = dx * halfWidth;
+    const port = svg(host, "g", { "data-net-arrow": name, "stroke-width": narrow ? 2.5 : 3 });
+    const symbol = svg(port, "g", { "data-supply-symbol": "", stroke: known, fill: "none" });
+    svg(symbol, "line", { x1: baseX, y1: baseY, x2: tipX, y2: tipY });
+    svg(symbol, "path", { d: `M${baseX - wingX} ${baseY - wingY}L${tipX} ${tipY}L${baseX + wingX} ${baseY + wingY}` });
+    svg(symbol, "line", { x1: baseX, y1: baseY, x2: leadX, y2: leadY, "data-symbol-lead": "supply" });
+    wire(port, leadX, leadY, endX, endY);
+    label(port, tipX, tipY - (narrow ? 14 : 18), name, narrow ? 15 : 20, net, {
+      "text-anchor": dy ? "middle" : dx < 0 ? "end" : "start",
+      "font-family": "Consolas, 'Courier New', monospace", "data-net-label": name
+    });
   }
 
   function ground(host, x, y, name, narrow) {
@@ -560,25 +573,30 @@
   function circuitLayout(width, narrow, hasBase, shunt) {
     const drawingWidth = Math.min(width, 920), margin = 12 + (width - drawingWidth) / 2;
     const top = 140, supplyHeight = narrow ? 148 : 124, symbolReach = lead + resistorHalfLength(narrow);
+    const supplyReach = lead + supplyHeadDepth(narrow);
     const driverWidth = narrow ? Math.min(186, Math.max(106, width * .28)) : Math.min(232, Math.max(150, drawingWidth - 660));
     const narrowSeriesWidth = Math.min(252, width - driverWidth - 2 * margin - 8);
-    const railWidth = Math.min(252, drawingWidth * .28, drawingWidth - 490), railGap = narrow ? 34 : 44;
+    const railGap = narrow ? 34 : 44, driverCardGap = 10;
     const pinSpacing = narrow ? Math.min(136, Math.max(64, width * .25)) : 136;
+    // Leave room for both symbols and 6 px of net at each end of the resistor.
+    const driverRun = supplyReach + 2 * symbolReach + 12;
+    const railWidth = Math.min(252, drawingWidth * .28, width - 2 * margin - railGap - pinSpacing - driverWidth - driverCardGap - driverRun);
     const a = narrow ? Math.max(24, margin + narrowSeriesWidth / 2 - symbolReach) : width - margin - railWidth - railGap - pinSpacing;
     const c = a + pinSpacing;
     const deviceWidth = narrow ? Math.min(420, width - 2 * margin) : Math.min(276, a - margin - 38);
     const deviceHeight = (hasBase ? 142 : 94) + (deviceWidth < 260 ? 18 : 0);
     const driverX = narrow ? width - margin - driverWidth : margin;
-    const driverStart = narrow ? width - margin - 9 : driverX + driverWidth + 10;
-    const seriesX = narrow ? a + symbolReach : (a + driverStart + 28) / 2;
+    const driverStart = narrow ? width - margin - 9 : driverX + driverWidth + driverCardGap;
+    const seriesX = narrow ? a + symbolReach : (a + driverStart + supplyReach) / 2;
     const seriesWidth = narrow ? narrowSeriesWidth : Math.min(252, 2 * (seriesX - driverX - driverWidth - 8));
     const seriesCard = resistorCardLayout(seriesWidth, narrow);
     const seriesTop = narrow ? top + deviceHeight + 12 : top;
-    const driverY = seriesTop + seriesCard.height + 29;
+    const driverLabelSpace = narrow ? 34 : 38;
+    const driverY = seriesTop + seriesCard.height + driverLabelSpace;
     const driverEnd = narrow ? seriesX + symbolReach : seriesX - symbolReach;
     const right = c + railGap, rightWidth = Math.min(252, width - margin - right);
     const pullupTop = narrow ? driverY + 43 : top;
-    const pullupStart = pullupTop + (supplyHeight - 44) / 2, pullupEnd = pullupStart + 44;
+    const pullupStart = pullupTop + (supplyHeight - supplyReach) / 2;
     const pullupResistorTop = pullupTop + supplyHeight + 8;
     const railCard = resistorCardLayout(rightWidth, narrow);
     const pullupResistorHeight = railCard.height;
@@ -589,10 +607,10 @@
     const groundY = shunt ? r3Y + symbolReach + 20 : lower + 55;
     const bottom = Math.max(groundY + 48, shunt ? baseTop + pullupResistorHeight : 0);
     return {
-      a, c, driverStart, driverEnd, driverY, seriesX, pullupStart, pullupEnd, r2Y, r3Y, upper, lower, groundY, bottom,
+      a, c, driverStart, driverEnd, driverY, seriesX, pullupStart, r2Y, r3Y, upper, lower, groundY, bottom,
       deviceBox: { x: narrow ? (width - deviceWidth) / 2 : a - 38 - deviceWidth,
         y: narrow ? top : upper - 10, width: deviceWidth, height: deviceHeight },
-      driverBox: { x: driverX, y: narrow ? driverY - 29 - supplyHeight : driverY - supplyHeight / 2, width: driverWidth, height: supplyHeight },
+      driverBox: { x: driverX, y: narrow ? driverY - driverLabelSpace - supplyHeight : driverY - supplyHeight / 2, width: driverWidth, height: supplyHeight },
       seriesBox: { x: seriesX - seriesWidth / 2, y: seriesTop, width: seriesWidth, ...seriesCard },
       pullupBox: { x: right, y: pullupTop, width: Math.min(232, rightWidth), height: supplyHeight },
       pullupResistorBox: { x: right, y: pullupResistorTop, width: rightWidth, ...railCard },
@@ -602,17 +620,14 @@
 
   function drawCircuit(device, layout, narrow, stresses) {
     const circuit = svg(artwork, "g", { "stroke-width": narrow ? 2 : 3, "stroke-linecap": "round", "stroke-linejoin": "round" });
-    const { a, c, driverStart, driverEnd, driverY, seriesX, pullupStart, pullupEnd, r2Y, r3Y, upper, lower, groundY } = layout;
+    const { a, c, driverStart, driverEnd, driverY, seriesX, pullupStart, r2Y, r3Y, upper, lower, groundY } = layout;
     const middle = (a + c) / 2, b = c - 24, y = upper + 51;
     const reach = lead + resistorHalfLength(narrow);
-    const driverArrowEnd = narrow ? Math.max(driverEnd, driverStart - 46) : Math.min(driverEnd, driverStart + 46);
-    supplyNet(circuit, driverStart, driverY, driverArrowEnd, driverY, driverCard.name);
-    wire(circuit, driverArrowEnd, driverY, driverEnd, driverY);
+    supplyNet(circuit, driverStart, driverY, driverEnd, driverY, driverCard.name, narrow);
     resistor(circuit, seriesX, driverY, "R1", narrow, stresses[0].failed, true);
     if (!narrow) wire(circuit, seriesX + reach, driverY, a, driverY);
     wire(circuit, a, driverY, a, upper - optocouplerLead);
-    supplyNet(circuit, c, pullupStart, c, pullupEnd, pullupCard.name);
-    wire(circuit, c, pullupEnd, c, r2Y - reach);
+    supplyNet(circuit, c, pullupStart, c, r2Y - reach, pullupCard.name, narrow);
     resistor(circuit, c, r2Y, "R2", narrow, stresses[1].failed);
     wire(circuit, c, r2Y + reach, c, upper - optocouplerLead, calculated);
     const coupler = svg(circuit, "g", { "data-optocoupler": device.id, role: "img", "aria-label": `${device.name} optocoupler` });
