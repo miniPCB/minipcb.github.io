@@ -11,7 +11,7 @@ Paths are relative to the repository root. Copy the shared files once, then add 
 | Voltage Divider | [calculators/voltage_divider.html](voltage_divider.html) | [js/resistor-environment.js](../js/resistor-environment.js), [js/divider-current-load.js](../js/divider-current-load.js), [js/circuit-image-export.js](../js/circuit-image-export.js), and [images/voltage_divider.svg](../images/voltage_divider.svg). Keep the full HTML, which contains the application, styles, and hidden schematic inputs. |
 | Ohm’s Law | [calculators/ohms_law.html](ohms_law.html) | [calculators/ohms_law.css](ohms_law.css), [js/ohms-law.js](../js/ohms-law.js), and [js/circuit-image-export.js](../js/circuit-image-export.js). |
 | LED Current | [calculators/led_current.html](led_current.html) | [calculators/led_current.css](led_current.css), [js/led-current.js](../js/led-current.js), and [parts/LEDs/index.json](../parts/LEDs/index.json) with every file in its `files` list. Retain the uppercase `LEDs` directory name. |
-| Optocoupler | [calculators/optocoupler.html](optocoupler.html) | [calculators/optocoupler.css](optocoupler.css), [js/optocoupler.js](../js/optocoupler.js), and [parts/optocouplers/index.json](../parts/optocouplers/index.json) with every file in its `files` list. The manifest currently loads PC817 and OLS449. |
+| Optocoupler | [calculators/optocoupler.html](optocoupler.html) | [calculators/optocoupler.css](optocoupler.css), [js/optocoupler.js](../js/optocoupler.js), and [parts/optocouplers/index.json](../parts/optocouplers/index.json) with every file in its `files` list. Each device file defines its package, pinout, electrical limits, model parameters, and datasheet source. |
 
 | Shared file | Purpose |
 | --- | --- |

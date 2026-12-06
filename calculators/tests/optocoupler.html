@@ -13,7 +13,7 @@
   const frame = document.createElement("iframe");
   try {
     const legacy = { version: 1, title: "Legacy interface", device: "pc817", drive: 3.3, pullup: 5,
-      ctr: "estimatePct", baseConnected: false, powerLimit: 100, voltageLimit: 100,
+      ctr: "minPct", baseConnected: false, powerLimit: 100, voltageLimit: 100,
       resistors: [430, 4700, 47000].map(value => ({ value, tolerance: 1, footprint: "0805" })) };
     localStorage.setItem(key, JSON.stringify({ version: 2, auto: false, entries: [
       { id: "legacy", title: legacy.title, summary: "Saved before supply tolerances", savedAt: new Date().toISOString(), state: legacy }
@@ -60,10 +60,22 @@
       });
     };
 
-    check(!get("ltspiceDownload").disabled && get("optocouplerPart").options.length === 2, "both datasheet models load");
-    check(get("ctrAssumption").labels[0].textContent.startsWith("Current transfer ratio")
+    const devices = [
+      ["pc817", "PC817 (DIP-4)", "PC817XNNSZ1B"],
+      ["ols449", "OLS449 (Hermetic LCC-6)", "OLS449"],
+      ["cny17-3", "CNY17-3 (DIP-6)", "CNY17-3"],
+      ["fod817d", "FOD817D (DIP-4)", "FOD817D"],
+      ["vom617a-3", "VOM617A-3 (SOP-4)", "VOM617A-3X001T"],
+      ["voma618a-3", "VOMA618A-3 (SOP-4)", "VOMA618A-3X001T"]
+    ];
+    const deviceOptions = [...get("optocouplerPart").options];
+    check(!get("ltspiceDownload").disabled && deviceOptions.length === devices.length
+      && devices.every(([id, name], index) => deviceOptions[index].value === id && deviceOptions[index].text === name),
+      "the device picker lists all catalog entries and their packages");
+    check(get("optocouplerPart").closest(".schematic-card").querySelectorAll("select").length === 1
+      && get("characteristicsTable").textContent.includes("Nominal current transfer ratio at datasheet conditions")
       && get("characteristicsTable").textContent.includes("Datasheet current transfer ratio range"),
-      "the device editor and report spell out current transfer ratio");
+      "U1 offers the device selection and the report identifies the transfer ratio basis");
     check(q('[data-optocoupler="pc817"]') && !q("[data-base-pin], [data-terminal]")
       && !/\b(?:A1|K2|C4|E3)\b/.test(q('[data-optocoupler="pc817"]').textContent),
       "the PC817 overview shows the device and its internal-base topology without terminal labels");
@@ -185,13 +197,51 @@
     q("#calculatorMemory summary").click();
     q('[data-memory-restore="legacy"]').click(); await wait(50);
     check(get("driveTolerance").value === "0" && get("pullupTolerance").value === "0"
-      && min("drive") === 3.3 && get("schematicTitle").textContent === "Legacy interface", "older saves restore with zero supply tolerance");
+      && min("drive") === 3.3 && get("schematicTitle").textContent === "Legacy interface",
+      "older saves restore with zero supply tolerance");
     get("memoryClose").click();
-    const before = on();
-    change("ctrAssumption", "minPct");
-    check(on() > before && on() < 0.35, "a lower CTR moves the operating point without an ideal switch discontinuity");
+    change("resistance-1", "10 kΩ");
+    change("resistance-2", "10 Ω");
+    change("drive", `${cornerSupply(.005, 1.2, 10000)} V`);
+    const closeTo = (actual, expected, fraction) => Math.abs(actual / expected - 1) < fraction;
+    const checkTransfer = (name, forward, collector) => {
+      check(closeTo(reading("forward"), forward, .001)
+        && closeTo(reading("collector"), collector[1], .005)
+        && closeTo(min("collector"), collector[0], .035) && closeTo(max("collector"), collector[2], .035)
+        && min("on") < on() && on() < max("on") && min("on") < 5 - 10 * collector[1] && max("on") < min("off"),
+        `${name} predicts the nominal collector current and both driven endpoints near the datasheet test voltage`);
+    };
+    checkTransfer("PC817 after recalling a minimum-ratio save", .005, [.0025, .0075, .030]);
+    change("optocouplerPart", "fod817d");
+    checkTransfer("FOD817D at 5 mA", .005, [.015, .0225, .030]);
+    change("optocouplerPart", "vom617a-3"); change("drive", "51.1 V");
+    checkTransfer("VOM617A-3 at 5 mA", .005, [.005, .0075, .010]);
+    change("optocouplerPart", "voma618a-3"); change("drive", "11.27 V");
+    checkTransfer("VOMA618A-3 at 1 mA", .001, [.001, .0015, .002]);
+    change("optocouplerPart", "cny17-3"); change("drive", "101.192 V");
+    checkTransfer("CNY17-3 at 10 mA", .01, [.01, .015, .02]);
+    const darkBounds = range("off");
+    change("drive", "11.06 V");
+    check(closeTo(reading("forward"), .001, .001) && closeTo(reading("collector"), .0007, .005)
+      && closeTo(min("collector"), .00034, .07),
+      "the CNY17-3 uses its separate published typical and minimum transfer ratios at 1 mA");
+    check(range("off").join() === darkBounds.join(), "the dark output is independent of the illuminated transfer ratio");
+    for (const [id, name, partNumber] of devices.slice(2)) {
+      change("optocouplerPart", id);
+      const hasBase = id === "cny17-3";
+      check(q(`[data-optocoupler="${id}"]`) && Boolean(q('[data-base-pin="6"]')) === hasBase
+        && Boolean(get("baseShunt").offsetHeight) === hasBase
+        && q(`[data-exposed="${hasBase}"]`).getAttribute("aria-pressed") === "true"
+        && get("partsListRows").lastElementChild.cells[1].textContent === partNumber
+        && get("deviceSource").querySelector("a").href.endsWith(".pdf"),
+        `${name} updates the schematic topology, BOM, and datasheet link`);
+    }
+    change("optocouplerPart", "pc817");
+    change("drive", "3.3 V");
+    change("resistance-1", "430 Ω");
     change("resistance-2", "330 Ω");
-    check(on() > 1 && reading("collector") < 0.004, "a stronger pull-up can keep the transistor out of saturation");
+    check(on() > 1 && min("collector") < 0.004 && max("on") > on(),
+      "a stronger pull-up and low transfer ratio can keep the output out of saturation");
     const pullupResistorTolerance = get("resistance-2").closest(".resistor-card").querySelector(".resistor-meta select");
     const collectorHigh = max("collector");
     change(pullupResistorTolerance, "5");
@@ -206,7 +256,6 @@
     change("drive", "3.3 V");
     change("pullup", "5 V");
     change("resistance-2", "4.7 kΩ");
-    change("ctrAssumption", "estimatePct");
     change("drive", "9.8 V"); change("pullup", "4.8 V");
     check(Math.abs(reading("forward") - 0.02) < 1e-7 && Math.abs(on() - 0.1) < 0.01,
       "the PC817 meets the nominal forward and saturation diode anchors");
@@ -280,7 +329,8 @@
     get("titleEditor").requestSubmit();
     get("memorySave").click();
     const saved = JSON.parse(localStorage.getItem(key)).entries.find(entry => entry.state.title === "Isolated interface");
-    check(saved?.state.device === "ols449" && saved.state.baseConnected && saved.state.driveTolerance === 2 && saved.state.pullupTolerance === 5,
+    check(saved?.state.device === "ols449" && saved.state.baseConnected && saved.state.driveTolerance === 2 && saved.state.pullupTolerance === 5
+      && !Object.hasOwn(saved.state, "ctr"),
       "Memory captures the title, model, exposed-base connection, and both supply tolerances");
     q('[data-exposed="false"]').click();
     check(!q("[data-base-pin]") && rows().join() === "R1,R2,U1", "switching to an internal base removes its shunt from the circuit");
@@ -308,9 +358,13 @@
       && cir.includes("R3 BASE 0 47000") && cir.includes("BPHOTO") && cir.includes("RREF IN_GND 0 1e6")
       && cir.includes(".param RIN=") && cir.includes("R1 VDRIVER SENSE {RIN}") && cir.includes("VPULLUP VPULLUP 0 DC 5"),
       "the netlist carries the diode, transistor, optical source, input resistance, and actual shunt");
+    const opticalGain = Number(cir.match(/^BPHOTO C_INTERNAL BASE I=\{([^*]+)/m)?.[1]);
+    check(closeTo(opticalGain, (27.5 / 751) * 1.08 * (1 + 1 / 12) * 1.0002, 1e-9),
+      "the nominal LTspice optical source uses the same catalog transfer ratio and test conditions");
     get("markdownDownload").click();
     const markdown = await payload[1].text();
-    check(markdown.includes("## Parts list") && markdown.includes("Collector current range") && markdown.includes("Dark output range"),
+    check(markdown.includes("## Parts list") && markdown.includes("Collector current range") && markdown.includes("Dark output range")
+      && markdown.includes("2750%") && markdown.includes("1500% to 4000% at 1 mA LED current, 5 V collector-emitter, 25 °C"),
       "Markdown reports the actual circuit, components, and operating ranges");
     payload = null;
     get("downloadCircuit").click();
@@ -332,7 +386,7 @@
     frame.style.width = "320px";
     await wait(200);
     check(get("schematic").hasAttribute("data-compact") && doc.documentElement.scrollWidth <= 320
-      && ["drive", "pullup", "driveTolerance", "pullupTolerance", "resistance-1", "resistance-2", "resistance-3", "optocouplerPart", "ctrAssumption"].every(id => {
+      && ["drive", "pullup", "driveTolerance", "pullupTolerance", "resistance-1", "resistance-2", "resistance-3", "optocouplerPart"].every(id => {
         const input = get(id), box = input.getBoundingClientRect(), host = input.closest("foreignObject").getBoundingClientRect();
         return box.width >= 40 && box.height >= 44 && box.right <= 320 && box.bottom <= host.bottom;
       }) && [...doc.querySelectorAll(".resistor-card select, .part-stress")].every(control =>

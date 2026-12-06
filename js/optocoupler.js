@@ -3,7 +3,7 @@
 
   const titleDefault = "Optocoupler Calculator";
   const starts = {
-    version: 1, title: "", device: "pc817", drive: 3.3, pullup: 5, ctr: "estimatePct", baseConnected: false,
+    version: 1, title: "", device: "pc817", drive: 3.3, pullup: 5, baseConnected: false,
     driveTolerance: 0, pullupTolerance: 0, powerLimit: 100, voltageLimit: 100,
     resistors: [
       { value: 430, tolerance: 1, footprint: "0805" },
@@ -50,8 +50,8 @@
       x => voltageAt(Math.exp(x)) > supply));
   }
 
-  function relativeCtr(current, { referenceMa, lowKneeMa, highKneeMa }) {
-    const response = ma => ma / (ma + lowKneeMa) / (1 + ma / highKneeMa);
+  function relativeCtr(current, { referenceMa, lowKneeMa, highKneeMa }, kneeMa = lowKneeMa) {
+    const response = ma => ma / (ma + kneeMa) / (1 + ma / highKneeMa);
     return response(current * 1000) / response(referenceMa);
   }
 
@@ -83,12 +83,13 @@
 
   function solve(snapshot, device) {
     const [series, pull, base] = snapshot.resistors;
+    const { ctr } = device;
     const shunt = device.pins.base && snapshot.baseConnected ? base.value : 0;
     const diode = diodeParameters(device);
     const forward = ledCurrent(snapshot.drive, series.value, diode);
     const vf = diode.slope * Math.log1p(forward / diode.saturation) + forward * diode.seriesOhms;
-    const ctr = device.ctr[snapshot.ctr] * relativeCtr(forward, device.ctr);
-    const on = outputPoint(device, snapshot.pullup, pull.value, forward, ctr, shunt);
+    const nominalCtr = ctr.estimatePct * relativeCtr(forward, ctr);
+    const on = outputPoint(device, snapshot.pullup, pull.value, forward, nominalCtr, shunt);
     const off = outputPoint(device, snapshot.pullup, pull.value, 0, 0, shunt);
     const resistorRange = part => toleranceRange(part.value, part.tolerance);
     const driveRange = toleranceRange(snapshot.drive, snapshot.driveTolerance);
@@ -97,18 +98,21 @@
     // Every I-V curve is monotone. The low-current corner uses the high Vf curve and the high series resistance.
     const forwardRange = [ledCurrent(driveRange[0], seriesHigh, diodeParameters(device, device.led.maxV)),
       ledCurrent(driveRange[1], seriesLow, diodeParameters(device, device.led.minV))];
-    const ctrRange = [device.ctr.minPct, device.ctr.maxPct];
+    // Optical injection increases with LED current on both curves even when the ratio rolls off.
+    const drivenInputs = [...new Set(forwardRange)].flatMap(current => [
+      [current, ctr.minPct * relativeCtr(current, ctr, ctr.minLowKneeMa)],
+      [current, ctr.maxPct * relativeCtr(current, ctr)]
+    ]);
     const driven = [on], dark = [off];
     for (const supply of new Set(pullupRange)) for (const pullOhms of resistorRange(pull)) {
       for (const baseOhms of shunt ? resistorRange(base) : [0]) for (const leakage of [0, 1]) {
         dark.push(outputPoint(device, supply, pullOhms, 0, 0, baseOhms, leakage));
-        // The modeled optical injection increases over the LED-current interval, even when CTR rolls off.
-        for (const current of new Set(forwardRange)) for (const pct of ctrRange) {
-          driven.push(outputPoint(device, supply, pullOhms, current, pct * relativeCtr(current, device.ctr), baseOhms, leakage));
+        for (const [current, transferPct] of drivenInputs) {
+          driven.push(outputPoint(device, supply, pullOhms, current, transferPct, baseOhms, leakage));
         }
       }
     }
-    return { forward, vf, ctr, on, off, shunt, diode, driveRange, pullupRange, forwardRange,
+    return { forward, vf, nominalCtr, on, off, shunt, diode, driveRange, pullupRange, forwardRange,
       collectorRange: extrema(driven.map(point => point.collector)), onRange: extrema(driven.map(point => point.voltage)),
       offRange: extrema(dark.map(point => point.voltage)) };
   }
@@ -133,8 +137,6 @@
     ? `${format(bounds[0], unit)} to ${format(bounds[1], unit)}` : "—";
   const percent = value => Number.isFinite(value) ? `${value.toFixed(2)}%` : "—";
   const scales = { "mV": 1e-3, "V": 1, "Ω": 1, "kΩ": 1000, "MΩ": 1000000 };
-  const ctrModes = ["estimatePct", "minPct", "maxPct"];
-  const ctrLabels = ["Nominal", "Minimum", "Maximum"];
 
   function svg(host, name, attrs = {}, content) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", name);
@@ -328,20 +330,16 @@
     });
     return { ...field, id, q, tolerance, footprint, stats, failure, ratingButton };
   });
-  const deviceCard = card(), deviceFields = put(deviceCard.body, "div", "device-fields");
-  const partLabel = put(deviceFields, "label"), partHeading = put(partLabel, "span", "component-header", "U1 ");
+  const deviceCard = card(), partLabel = put(deviceCard.body, "label", "device-field");
+  const partHeading = put(partLabel, "span", "component-header", "U1 ");
   put(partHeading, "span", "component-role", "Device");
   const partSelect = put(partLabel, "select");
   partSelect.id = "optocouplerPart";
-  const ctrLabel = put(deviceFields, "label", "", "Current transfer ratio"), ctrSelect = put(ctrLabel, "select");
-  ctrSelect.id = "ctrAssumption";
-  options(ctrSelect, ctrModes, ctrLabels);
   const baseLabel = put(deviceCard.body, "label", "base-field"), baseControl = put(baseLabel, "input");
   baseControl.type = "checkbox";
   baseControl.id = "baseShunt";
   baseLabel.append("Connect base shunt");
   partSelect.addEventListener("change", () => { state.device = partSelect.value; refresh(); });
-  ctrSelect.addEventListener("change", () => { state.ctr = ctrSelect.value; refresh(); });
   baseControl.addEventListener("change", () => { state.baseConnected = baseControl.checked; refresh(); });
   modes.forEach(button => button.addEventListener("click", () => {
     const selected = [...catalog.values()].find(part => Boolean(part.pins.base) === (button.dataset.exposed === "true"));
@@ -586,7 +584,7 @@
     const a = narrow ? Math.max(24, margin + narrowSeriesWidth / 2 - symbolReach) : width - margin - railWidth - railGap - pinSpacing;
     const c = a + pinSpacing;
     const deviceWidth = narrow ? Math.min(420, width - 2 * margin) : Math.min(276, a - margin - 38);
-    const deviceHeight = (hasBase ? 142 : 94) + (deviceWidth < 260 ? 18 : 0);
+    const deviceHeight = hasBase ? 142 : 94;
     const driverX = narrow ? width - margin - driverWidth : margin;
     const driverStart = narrow ? width - margin - 9 : driverX + driverWidth + driverCardGap;
     const seriesX = narrow ? a + symbolReach : (a + driverStart + supplyReach) / 2;
@@ -785,8 +783,7 @@
       field.body.toggleAttribute("data-slim", box.width < 152);
     }
     place(deviceCard, deviceBox);
-    exportCard(`U1 · ${device.name}`, `${device.partNumber} · ${ctrLabels[ctrModes.indexOf(state.ctr)]}`,
-      deviceBox);
+    exportCard(`U1 · ${device.name}`, device.partNumber, deviceBox);
     place(driverCard, driverBox);
     place(pullupCard, pullupBox);
     exportSupplyCard(driverCard.name, state.drive, state.driveTolerance, driverBox, narrow);
@@ -881,7 +878,7 @@
   }
 
   function operatingRows(device) {
-    const { led } = device;
+    const { led, ctr, temperatureC } = device;
     const rows = [
       [driverCard.name, `${format(state.drive, "V")} (±${state.driveTolerance}%)`],
       [`${driverCard.name} range`, formatRange(result.driveRange, "V")],
@@ -891,8 +888,9 @@
       ["LED forward current range", formatRange(result.forwardRange, "A")],
       ["LED forward voltage", format(result.vf, "V")],
       [`LED Vf model anchors at ${led.referenceMa} mA`, formatRange([led.minV, led.maxV], "V")],
-      ["Active-region current transfer ratio", percent(result.ctr)],
-      ["Datasheet current transfer ratio range", `${device.ctr.minPct}% to ${device.ctr.maxPct}% at ${device.ctr.referenceMa} mA, ${device.ctr.referenceV} V`],
+      ["Nominal active-region current transfer ratio at operating LED current", percent(result.nominalCtr)],
+      ["Nominal current transfer ratio at datasheet conditions", `${ctr.estimatePct}%`],
+      ["Datasheet current transfer ratio range", `${ctr.minPct}% to ${ctr.maxPct}% at ${ctr.referenceMa} mA LED current, ${ctr.referenceV} V collector-emitter, ${temperatureC} °C`],
       ["Collector current", format(result.on.collector, "A")],
       ["Collector current range", formatRange(result.collectorRange, "A")],
       ["Driven output", format(result.on.voltage, "V")],
@@ -922,7 +920,8 @@
     link.href = device.source.url;
     link.target = "_blank";
     link.rel = "noopener";
-    source.append(document.createElement("br"), device.led.voltageBasis, " · ", device.ctr.basis);
+    source.append(document.createElement("br"), device.led.voltageBasis, " · ", device.ctr.basis,
+      document.createElement("br"), `Operating ranges are modeled at ${device.temperatureC} °C.`);
     const data = activeResistors().map((part, index) => {
       const { p, v } = stresses[index], value = format(part.value, "Ω"), tol = `±${part.tolerance}%`;
       return [`R${index + 1}`, "1", value, tol, `R${part.footprint}`, part.mpn ?? "—",
@@ -977,7 +976,6 @@
       button.setAttribute("aria-pressed", String(Boolean(device.pins.base) === exposed));
     }
     partSelect.value = device.id;
-    ctrSelect.value = state.ctr;
     baseLabel.hidden = !device.pins.base;
     baseControl.checked = state.baseConnected;
     driverCard.update();
@@ -1049,9 +1047,9 @@
 
   function spiceNetlist(device) {
     const { diode } = result, { forwardBeta, reverseBeta, saturationA, collectorOhms, leakageReferenceV, leakageMaxNa } = device.transistor;
-    const { lowKneeMa, highKneeMa, referenceMa, referenceV } = device.ctr;
+    const { lowKneeMa, highKneeMa, referenceMa, referenceV, estimatePct } = device.ctr;
     const normalized = (referenceMa / (referenceMa + lowKneeMa)) / (1 + referenceMa / highKneeMa);
-    const factor = device.ctr[state.ctr] / (100 * (forwardBeta + 1) * normalized) * (1 + photoKneeV / referenceV);
+    const factor = estimatePct / (100 * (forwardBeta + 1) * normalized) * (1 + photoKneeV / referenceV);
     const led = "max(V(VDRIVER,ANODE)/RIN,0)", vc = "max(V(C_INTERNAL),0)";
     const drive = `${factor}*${led}*(${led}/(${led}+${lowKneeMa / 1000}))/(1+${led}/${highKneeMa / 1000})*${vc}/(${vc}+${photoKneeV})`;
     return [
@@ -1083,8 +1081,8 @@
     return [`# ${mdEscape(title())}`, stamp, `Device · ${device.manufacturer} ${device.partNumber}`,
       `[${device.source.document} datasheet](${device.source.url})`, "## Circuit characteristics",
       markdownTable(["Measurement", "Value"], operatingRows(device)), "## Parts list", markdownTable(bomHeader, bom.slice(1)),
-      "## DC model", "The LED uses the Shockley equation with series resistance. Current-dependent optical injection drives an Ebers–Moll BJT. The output is found at the pull-up load-line intersection. Ranges combine supply and resistor tolerances, LED forward-voltage curves, current transfer ratio bounds, and leakage at 25 °C.",
-      mdEscape(device.led.voltageBasis),
+      "## DC model", `The LED uses the Shockley equation with series resistance. Current-dependent optical injection drives an Ebers–Moll BJT. The output is found at the pull-up load-line intersection. Modeled ranges combine supply and resistor tolerances, LED forward-voltage curves, current transfer ratio bounds, and leakage at ${device.temperatureC} °C.`,
+      mdEscape(device.led.voltageBasis), mdEscape(device.ctr.basis),
       "## LTspice netlist", `\`\`\`spice\n${spiceNetlist(device)}\`\`\``, ""].join("\n\n");
   }
 
@@ -1138,7 +1136,6 @@
       { id: "driveTolerance", label: "Driver tolerance", value: `±${snapshot.driveTolerance ?? starts.driveTolerance}%` },
       { id: "pullup", label: "Pull-up voltage", value: format(snapshot.pullup, "V") },
       { id: "pullupTolerance", label: "Pull-up tolerance", value: `±${snapshot.pullupTolerance ?? starts.pullupTolerance}%` },
-      { id: "ctr", label: "Current transfer ratio assumption", value: ctrLabels[ctrModes.indexOf(snapshot.ctr)] },
       { id: "powerLimit", label: "Resistor power limit", value: `${snapshot.powerLimit}%` },
       { id: "voltageLimit", label: "Resistor voltage limit", value: `${snapshot.voltageLimit}%` }
     ];
@@ -1158,12 +1155,13 @@
     if (snapshot?.version !== 1 || !catalog.has(snapshot.device) || typeof snapshot.title !== "string"
       || ![snapshot.drive, snapshot.pullup].every(value => nonnegative(value) && value <= 1e6)
       || ![driveTolerance, pullupTolerance].every(validSupplyTolerance)
-      || !ctrModes.includes(snapshot.ctr) || typeof snapshot.baseConnected !== "boolean"
+      || typeof snapshot.baseConnected !== "boolean"
       || ![snapshot.powerLimit, snapshot.voltageLimit].every(value => ratingPercentages.includes(value))
       || !Array.isArray(snapshot.resistors) || snapshot.resistors.length !== 3
       || !snapshot.resistors.every(part => part && part.value >= 1e-6 && part.value <= 1e12
         && toleranceChoices.includes(part.tolerance) && /^\d{4}$/.test(part.footprint))) throw new Error("The saved optocoupler circuit is invalid.");
     state = { ...snapshot, driveTolerance, pullupTolerance };
+    delete state.ctr;
     drafts.clear();
     closeTitle(false);
     hideSuggestions();
@@ -1200,11 +1198,12 @@
           limits?.collectorMa, limits?.collectorV, limits?.outputMw].every(positive)
         || led.minV > led.referenceV || led.referenceV > led.maxV
         || ![led.minV, led.referenceV, led.maxV].every(voltage => positive(diodeParameters(part, voltage).saturation))
-        || ctr.minPct > ctr.estimatePct || ctr.estimatePct > ctr.maxPct) throw new Error("Invalid optocoupler entry.");
+        || ctr.minPct > ctr.estimatePct || ctr.estimatePct > ctr.maxPct
+        || (ctr.minLowKneeMa !== undefined && !positive(ctr.minLowKneeMa))) throw new Error("Invalid optocoupler entry.");
       catalog.set(part.id, part);
     }
     if (!catalog.has(state.device)) throw new Error("Default device missing.");
-    options(partSelect, parts.map(part => part.id), parts.map(part => part.name));
+    options(partSelect, parts.map(part => part.id), parts.map(part => `${part.name} (${part.package})`));
     resistorCatalog = await ResistorParts.load().catch(() => null);
     setFootprints();
     viewportChanged();

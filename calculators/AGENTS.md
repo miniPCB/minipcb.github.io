@@ -397,9 +397,10 @@ and exports within the task's existing authorization.
 
 ### Optocoupler
 
-- [Optocoupler](optocoupler.html) is standalone and loads the PC817 and OLS449
-  from `parts/optocouplers/`. Keep the choices for with and without exposed
-  base, with an optional base-emitter shunt for the exposed-base model.
+- [Optocoupler](optocoupler.html) is standalone and loads its device catalog
+  from `parts/optocouplers/`. Keep PC817 and OLS449 as the default choices
+  for an internal or exposed base. Show the device and package in the U1
+  selector and offer a base-emitter shunt for devices with an exposed base.
   The driver resistor is horizontal with its card above. The pull-up resistor
   is vertical with its card alongside. Resistors have ratings and catalog
   controls, with construction menus reserved for circuits that support
@@ -414,11 +415,13 @@ and exports within the task's existing authorization.
   net's blue or calculated red at the end of that lead. Keep external
   branches, junctions and ports beyond the symbol-colored leads.
 - Use blue for VDRIVER, amber for LED current, green for collector current
-  and violet for VOUT. Show the range for each, with separate Driven and
-  Dark ranges in the violet tile. Propagate both source tolerances, active
+  and violet for VOUT. Show a nominal value and range for each, with separate
+  Driven and Dark ranges in the violet tile. Propagate both source tolerances, active
   resistor tolerances, exponential LED forward-voltage curves, current
-  transfer ratio variation and leakage through the DC model. Identify
-  estimated bounds and the model temperature. Spell out current transfer
-  ratio in controls and reports.
+  transfer ratio variation and leakage through the DC model. Use the
+  device's nominal transfer ratio automatically and use its minimum and
+  maximum for the driven tolerance sweep. Identify modeled bounds, the
+  nominal basis, the datasheet conditions and the model temperature in the
+  report. Spell out current transfer ratio in reports.
 - Export the nominal LTspice netlist as `.cir` and keep the tolerance ranges
   in the schematic and Markdown reports.
