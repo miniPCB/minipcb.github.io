@@ -338,8 +338,8 @@
     check(on() < 3.3 && reading("off") <= 3.3 && reading("off") > 3.299, "the pull-up voltage updates independently of the input");
     change("drive", "0 V");
     check(reading("forward") === 0 && on() === reading("off") && hasAlert("designPrompt", "Input LED off")
-      && hasAlert("driverLowCurrentPrompt", "Low driver current") && hasAlert("outputLowCurrentPrompt", "Low output current"),
-      "zero drive solves the dark-current load line and shows the input-off and low-current alerts");
+      && hasAlert("driverLowCurrentPrompt", "Low driver current") && !q("#outputLowCurrentPrompt:not([hidden])"),
+      "zero drive solves the dark-current load line and shows the input-off and low driver-current alerts");
     change("drive", "-1 V");
     check(get("drive").getAttribute("aria-invalid") === "true" && get("ltspiceDownload").disabled, "invalid voltage blocks export");
     change("drive", "3.3 V");
@@ -586,8 +586,8 @@
     check(on() > .4 && hasAlert("baseDrivePrompt", "Base shunt limits drive", "100 kΩ", "raises VCE")
       && get("outputDrivePrompt").hidden, "the shunt alert explains its own loss of voltage margin without a duplicate message");
     mode("non-inverting").click();
-    check(hasAlert("baseDrivePrompt", "Base shunt limits drive", "100 kΩ") && hasAlert("outputLowCurrentPrompt", "Low output current"),
-      "the alerts follow R2 current and transistor drop in the emitter-output topology");
+    check(hasAlert("baseDrivePrompt", "Base shunt limits drive", "100 kΩ") && get("darkOutputPrompt").hidden,
+      "the emitter-output topology reports shunt-induced drive loss with acceptable dark voltage");
     change("resistance-3", "220 kΩ");
     check(on() > 4.6 && hasAlert("baseDrivePrompt", "Possible base shunt loading", "R3 (217.8 kΩ)"),
       "a shunt above 100 kΩ can still cause a loss of margin at a tolerance corner");
@@ -603,11 +603,48 @@
       "driver margin and the on-state voltage alert identify their respective thresholds and conditions");
     change("drive", "1.2 V");
     check(hasAlert("driverLowCurrentPrompt", "Low driver current", "below the 1 mA guideline")
-      && hasAlert("outputLowCurrentPrompt", "Low output current", "R2"), "nominal low currents show as design advisories");
-    change("drive", "3.3 V"); change("resistance-2", "4.8 kΩ"); change("pullupTolerance", "5");
-    check(get("driverLowCurrentPrompt").hidden && hasAlert("outputLowCurrentPrompt", "Possible low output current", "4.75 V VPULLUP", "R2"),
-      "low output current checks the supply and load corners independently of the driver");
-    change("pullupTolerance", "0"); change("resistance-2", "475 Ω");
+      && !q("#outputLowCurrentPrompt:not([hidden])"), "the low-current design advisory applies to the driver");
+
+    change("drive", "3.3 V");
+    mode("inverting").click();
+    for (const load of ["100 kΩ", "200 kΩ"]) {
+      change("resistance-2", load);
+      check(reading("collector") < .001 && get("outputRiseTimePrompt").hidden && !q("#outputLowCurrentPrompt:not([hidden])"),
+        `a nominal ${load} pull-up clears the output advisory even at low collector current`);
+    }
+    change("resistance-2", "220 kΩ");
+    check(hasAlert("outputRiseTimePrompt", "Slow output rise possible", "220 kΩ", "200 kΩ", "output capacitance")
+      && get("darkOutputPrompt").hidden, "a large inverting pull-up shows the rise-time guideline");
+    mode("non-inverting").click();
+    check(get("outputRiseTimePrompt").hidden && get("darkOutputPrompt").hidden,
+      "a large pull-down with acceptable dark output clears the rise-time advisory on topology change");
+
+    change("resistance-2", "100 kΩ"); change("pullup", "49 V");
+    check(max("off") < .01 && get("darkOutputPrompt").hidden, "dark VOUT below the target throughout the modeled range clears the alert");
+    change("pullupTolerance", "5");
+    check(reading("off") < .01 && max("off") > .01
+      && hasAlert("darkOutputPrompt", "Possible high dark output voltage", range("off")[1], "VPULLUP and resistor tolerances", "below 10 mV"),
+      "a tolerance-only dark voltage alert reports the modeled upper bound");
+    change("pullupTolerance", "0"); change("pullup", "50 V");
+    check(reading("off") < .01 && max("off") > .01
+      && hasAlert("darkOutputPrompt", "Possible high dark output voltage", range("off")[1]),
+      "R2 tolerance alone can put the modeled dark output above the target");
+    change("pullup", "50.01 V");
+    check(reading("off") === .01 && hasAlert("darkOutputPrompt", "High dark output voltage", "10 mV at nominal settings", "PC817 datasheet leakage"),
+      "dark VOUT at the target triggers the nominal advisory");
+    change("pullup", "5 V"); change("resistance-2", "470 kΩ");
+    check(get("darkOutputPrompt").hidden, "the PC817 meets the dark target with this pull-down and rail");
+    change("optocouplerPart", "fod817d");
+    check(reading("off") > .01 && hasAlert("darkOutputPrompt", "High dark output voltage", "FOD817D datasheet leakage", "smaller R2"),
+      "changing to a device with higher modeled leakage triggers the dark voltage alert");
+    mode("inverting").click();
+    check(get("darkOutputPrompt").hidden && !get("outputRiseTimePrompt").hidden,
+      "switching to inverting clears the dark voltage alert and restores the pull-up advisory");
+    mode("non-inverting").click();
+    change("resistance-2", "330 kΩ");
+    check(max("off") < .01 && get("darkOutputPrompt").hidden, "a smaller pull-down clears the dark voltage alert");
+
+    change("optocouplerPart", "pc817"); change("resistance-2", "475 Ω");
     check(hasAlert("outputHighCurrentPrompt", "Possible high output current", "meets the 10 mA guideline", "R2"),
       "the high-output guideline includes potential current from transfer and load tolerances");
     change("drive", "9.8 V"); change("resistance-2", "330 Ω");

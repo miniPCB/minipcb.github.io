@@ -20,6 +20,7 @@
   const net = "#54d2ff", known = "#6ee7ac", calculated = "#ff8e8e", muted = "#a8bece";
   const lead = 20, optocouplerLead = 10, photoKneeV = 0.001;
   const negligibleCurrent = 1e-6, lowCurrentGuideline = 1e-3, highOutputGuideline = 0.01;
+  const pullupResistanceGuideline = 200e3, darkOutputTarget = 0.01;
   const thermalVoltage = temperature => 8.617333262e-5 * (temperature + 273.15);
   const positive = value => Number.isFinite(value) && value > 0;
   const nonnegative = value => Number.isFinite(value) && value >= 0;
@@ -139,7 +140,7 @@
     const highOutput = driven.reduce((high, point) => point.collector > high.collector ? point : high);
     const highDrivenVce = driven.reduce((high, point) => point.vce > high.vce ? point : high);
     return { forward, vf, nominalCtr, on, off, openBase, shunt, nonInverting, diode, driveRange, pullupRange, forwardRange,
-      driven, lowOutput, highOutput, highDrivenVce,
+      driven, highOutput, highDrivenVce,
       collectorRange: [lowOutput.collector, highOutput.collector], onRange: extrema(driven.map(point => point.voltage)),
       vceRange: [Math.min(...driven.map(point => point.vce)), highDrivenVce.vce],
       offRange: extrema(dark.map(point => point.voltage)) };
@@ -1133,6 +1134,23 @@
       `${when}, driven VOUT ${nominalHigh ? "is" : "could be"} ${reading} from ${rail}. Compare with the required logic level. The datasheet test limit is ${format(reference, "V")} at ${test.forwardMa} mA LED and ${test.collectorMa} mA collector.`);
   }
 
+  function updateOutputLoadPrompts(device) {
+    const load = state.resistors[1].value;
+    setPrompt("outputRiseTimePrompt", "Slow output rise possible", !result.nonInverting && above(load, pullupResistanceGuideline)
+      ? `R2 is ${format(load, "Ω")}, above the ${format(pullupResistanceGuideline, "Ω")} guideline. A larger pull-up takes longer to charge the output capacitance. Consider a smaller R2 if the rising edge is too slow.` : "");
+
+    const worstDark = result.offRange[1];
+    if (!result.nonInverting || below(worstDark, darkOutputTarget)) {
+      setPrompt("darkOutputPrompt");
+      return;
+    }
+    const nominalDark = result.off.voltage;
+    const nominalHigh = !below(nominalDark, darkOutputTarget);
+    const corner = nominalHigh ? "" : ` and can reach ${format(worstDark, "V")} with VPULLUP and resistor tolerances`;
+    setPrompt("darkOutputPrompt", nominalHigh ? "High dark output voltage" : "Possible high dark output voltage",
+      `With the LED off, modeled VOUT is ${format(nominalDark, "V")} at nominal settings${corner}. The ${device.temperatureC} °C model uses the ${device.name} datasheet leakage limit. Use a smaller R2 to keep dark VOUT below ${format(darkOutputTarget, "V")}.`);
+  }
+
   function updateRatingsPrompt({ limits }, stresses, pullupTooHigh) {
     const inputPower = result.forward * result.vf, outputPower = result.on.dissipation;
     const inputLimit = limits.inputMw / 1000, outputLimit = limits.outputMw / 1000, totalLimit = limits.totalMw / 1000;
@@ -1222,10 +1240,7 @@
     });
     if (outputOver) setPrompt("outputHighCurrentPrompt");
     else currentPrompt("outputHighCurrentPrompt", { ...highOutput, title: "High output current", limit: highOutputGuideline });
-    currentPrompt("outputLowCurrentPrompt", {
-      title: "Low output current", nominal: result.on.collector, limit: lowCurrentGuideline, extreme: result.lowOutput.collector,
-      corner: outputCorner(result.lowOutput), advice: "Check R2, VPULLUP, and available optical drive."
-    });
+    updateOutputLoadPrompts(device);
     setPrompt("designPrompt", "Input LED off", below(result.forward, negligibleCurrent)
       ? "Driver current is below 1 µA. Check VDRIVER and R1." : "");
     updateOutputDrivePrompts(device);
