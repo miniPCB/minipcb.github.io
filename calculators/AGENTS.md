@@ -553,9 +553,11 @@ editing controls, drawers and parts reports outside the image. Use the shared
   component's calculated load, applicable limit, and corrective action.
   Prioritize lowering VPULLUP when it exceeds the blocking rating and
   output-side stress is also over limit. Evaluate R3 by
-  comparing the same operating point with its shunt open. Flag when R3
-  causes the driven current to fall below the 1 mA comparison reference or
-  VCE to exceed the selected device's saturation-test reference. Present
-  that voltage as a design reference tied to its test conditions.
+  comparing the same nominal or tolerance-corner operating point with its
+  shunt open. Flag when R3 lowers driven output current by at least 10% from
+  an open-base current of at least 1 µA, crosses the 1 mA current comparison
+  reference or raises VCE past the selected device's saturation-test reference.
+  In Non-inverting, show the driven VOUT with R3 open and connected. Present
+  the saturation voltage as a design reference tied to its test conditions.
 - Export the nominal LTspice netlist as `.cir` and keep the tolerance ranges
   in the schematic and Markdown reports.

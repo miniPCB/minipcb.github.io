@@ -21,6 +21,7 @@
   const lead = 20, optocouplerLead = 10, photoKneeV = 0.001;
   const negligibleCurrent = 1e-6, lowCurrentGuideline = 1e-3, highOutputGuideline = 0.01;
   const pullupResistanceGuideline = 200e3, darkOutputTarget = 0.01;
+  const shuntLossGuideline = 0.10;
   const thermalVoltage = temperature => 8.617333262e-5 * (temperature + 273.15);
   const positive = value => Number.isFinite(value) && value > 0;
   const nonnegative = value => Number.isFinite(value) && value >= 0;
@@ -1090,17 +1091,24 @@
 
   function baseDriveIssue(device, reference) {
     if (!result.shunt) return null;
+    const openByCorner = new Map();
     for (const [index, point] of result.driven.entries()) {
       if (!point.supply || below(point.forward, negligibleCurrent)) continue;
+      // Both R3 tolerance extremes share the same open-base operating point.
+      const { supply, loadOhms, forward, transferPct, leakage } = point;
+      const key = `${supply}/${loadOhms}/${forward}/${transferPct}/${leakage}`;
+      let open = index === 0 ? result.openBase : openByCorner.get(key);
+      if (!open) {
+        open = outputPoint(device, supply, loadOhms, forward, transferPct, 0, result.nonInverting, leakage);
+        openByCorner.set(key, open);
+      }
       const highVce = point.supply > reference && above(point.vce, reference);
-      const lowOutput = below(point.collector, lowCurrentGuideline) && !below(point.supply / point.loadOhms, lowCurrentGuideline);
-      if (!highVce && !lowOutput) continue;
-      // Compare the same load and optical drive with just the shunt removed.
-      const open = index === 0 ? result.openBase
-        : outputPoint(device, point.supply, point.loadOhms, point.forward, point.transferPct, 0, result.nonInverting, point.leakage);
       const losesVoltageMargin = highVce && !above(open.vce, reference);
-      if (losesVoltageMargin || (lowOutput && !below(open.collector, lowCurrentGuideline))) {
-        return { point, open, nominal: index === 0, losesVoltageMargin };
+      const crossesCurrentReference = below(point.collector, lowCurrentGuideline) && !below(open.collector, lowCurrentGuideline);
+      const loss = open.collector > 0 ? (open.collector - point.collector) / open.collector : 0;
+      const substantialLoss = !below(open.collector, negligibleCurrent) && !below(loss, shuntLossGuideline);
+      if (losesVoltageMargin || crossesCurrentReference || substantialLoss) {
+        return { point, open, nominal: index === 0, losesVoltageMargin, loss };
       }
     }
     return null;
@@ -1111,13 +1119,14 @@
     const reference = test?.maxV;
     const issue = baseDriveIssue(device, reference);
     if (issue) {
-      const { point, open, nominal, losesVoltageMargin } = issue;
+      const { point, open, nominal, losesVoltageMargin, loss } = issue;
       const when = nominal ? "At nominal settings" : `At ${outputCorner(point)}`;
-      const effect = losesVoltageMargin
-        ? `raises VCE from ${format(open.vce, "V")} to ${format(point.vce, "V")}`
-        : `reduces output current from ${format(open.collector, "A")} to ${format(point.collector, "A")}`;
+      let effect = `reduces output current from ${format(open.collector, "A")} to ${format(point.collector, "A")}`;
+      if (result.nonInverting) effect = `lowers driven VOUT from ${format(open.voltage, "V")} to ${format(point.voltage, "V")}`;
+      else if (losesVoltageMargin) effect = `raises VCE from ${format(open.vce, "V")} to ${format(point.vce, "V")}`;
+      const reduction = !below(loss, shuntLossGuideline) ? ` (${percent(loss * 100)} less output current)` : "";
       setPrompt("baseDrivePrompt", nominal ? "Base shunt limits drive" : "Possible base shunt loading",
-        `${when}, R3 (${format(point.baseOhms, "Ω")}) draws ${format(point.shuntCurrent, "A")} and ${effect}. Try a larger R3 or leave it open.`);
+        `${when}, R3 (${format(point.baseOhms, "Ω")}) draws ${format(point.shuntCurrent, "A")} and ${effect}${reduction}. Try a larger R3 or leave it open.`);
     } else setPrompt("baseDrivePrompt");
 
     const worst = result.highDrivenVce;

@@ -593,6 +593,25 @@
       "a shunt above 100 kΩ can still cause a loss of margin at a tolerance corner");
     change("drive", "5.492 V"); change("resistance-2", "2.2 kΩ"); change("resistance-3", "47 kΩ");
     check(get("baseDrivePrompt").hidden, "a smaller shunt clears the alert when sufficient drive remains");
+
+    change("drive", "3.3 V"); change("resistance-2", "220 Ω"); change("baseShunt", false);
+    const unshunted = q('[data-operating-value="on"]').textContent;
+    check(on() > 1.5 && number(characteristic("Driven collector-emitter voltage")) > .4 && get("baseDrivePrompt").hidden,
+      "a heavier emitter load is already outside the saturation reference with the base open");
+    change("baseShunt", true); change("resistance-3", "27 kΩ");
+    const shunted = q('[data-operating-value="on"]').textContent;
+    check(on() < 1 && reading("collector") > .001 && hasAlert("baseDrivePrompt", "Base shunt limits drive",
+      `lowers driven VOUT from ${unshunted} to ${shunted}`, "37.08% less output current"),
+      "a large loss in emitter output is attributed to R3 even when neither fixed reference is crossed");
+    check(Math.abs(on() + number(characteristic("Driven collector-emitter voltage")) - 5) < .0001
+      && Math.abs(on() - reading("collector") * 220) < .0001,
+      "the shunted output obeys the series voltage and load-current equations");
+
+    change("optocouplerPart", "ols449"); change("resistance-2", "100 Ω"); change("resistance-3", "6.8 kΩ");
+    check(on() > 4 && hasAlert("baseDrivePrompt", "Possible base shunt loading", "lowers driven VOUT", "less output current"),
+      "a shunt that retains nominal drive still shows a material loss at a tolerance corner");
+    change("drive", "2.4 V"); change("resistance-3", "47 kΩ");
+    check(get("baseDrivePrompt").hidden, "the shunt advisory clears when the modeled loss stays below the guideline");
     get("characteristicsToggle").click();
     check(!get("characteristicsDrawer").inert && !get("calculatorMemory").open, "the characteristics drawer works at phone width");
 
