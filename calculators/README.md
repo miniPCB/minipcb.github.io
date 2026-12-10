@@ -8,8 +8,8 @@ Paths are relative to the repository root. Copy the shared files once, then add 
 
 | Calculator | Entry point | Additional files |
 | --- | --- | --- |
-| Voltage Divider | [calculators/voltage_divider.html](voltage_divider.html) | [js/resistor-environment.js](../js/resistor-environment.js), [js/divider-current-load.js](../js/divider-current-load.js), [js/circuit-image-export.js](../js/circuit-image-export.js), and [images/voltage_divider.svg](../images/voltage_divider.svg). Keep the full HTML, which contains the application, styles, and hidden schematic inputs. |
-| Ohm’s Law | [calculators/ohms_law.html](ohms_law.html) | [calculators/ohms_law.css](ohms_law.css), [js/ohms-law.js](../js/ohms-law.js), and [js/circuit-image-export.js](../js/circuit-image-export.js). |
+| Voltage Divider | [calculators/voltage_divider.html](voltage_divider.html) | [js/resistor-environment.js](../js/resistor-environment.js), [js/divider-current-load.js](../js/divider-current-load.js), and [images/voltage_divider.svg](../images/voltage_divider.svg). Keep the full HTML, which contains the application, styles, and hidden schematic inputs. |
+| Ohm’s Law | [calculators/ohms_law.html](ohms_law.html) | [calculators/ohms_law.css](ohms_law.css) and [js/ohms-law.js](../js/ohms-law.js). |
 | LED Current | [calculators/led_current.html](led_current.html) | [calculators/led_current.css](led_current.css), [js/led-current.js](../js/led-current.js), and [parts/LEDs/index.json](../parts/LEDs/index.json) with every file in its `files` list. Retain the uppercase `LEDs` directory name. |
 | Optocoupler | [calculators/optocoupler.html](optocoupler.html) | [calculators/optocoupler.css](optocoupler.css), [js/optocoupler.js](../js/optocoupler.js), and [parts/optocouplers/index.json](../parts/optocouplers/index.json) with every file in its `files` list. Each device file defines its package, pinout, electrical limits, model parameters, and datasheet source. |
 
@@ -17,6 +17,8 @@ Paths are relative to the repository root. Copy the shared files once, then add 
 | --- | --- |
 | [js/calculator-memory.js](../js/calculator-memory.js) | Memory drawer, autosave, and saved calculation recall. Use the version from the same checkout as the pages. |
 | [calculators/calculator-memory.css](calculator-memory.css) | Shared Memory drawer layout, menu, and resize controls. |
+| [js/circuit-image-export.js](../js/circuit-image-export.js) | Framed image exports for all four calculators. |
+| [calculators/circuit-image-export.css](circuit-image-export.css) | Framed download button and format chooser styling for LED Current and Optocoupler. |
 | [js/resistor-parts.js](../js/resistor-parts.js) | Local resistor catalog loader for part selection, footprint ratings, or both, depending on the calculator. |
 | [parts/index.json](../parts/index.json) | Catalog manifest and preferred-value series. Copy every family file listed in `families[].file`, relative to `parts/`. |
 | [parts/resistors/vishay-tnpw-e3.json](../parts/resistors/vishay-tnpw-e3.json) and [parts/resistors/vishay-eh-m55342.json](../parts/resistors/vishay-eh-m55342.json) | The two families in the current manifest. Retain their source and revision fields. |
@@ -111,12 +113,11 @@ deploy-calculators:
       tools = {
           "voltage_divider": (
               "Voltage Divider Calculator",
-              ["js/resistor-environment.js", "js/divider-current-load.js",
-               "js/circuit-image-export.js", "images/voltage_divider.svg"],
+              ["js/resistor-environment.js", "js/divider-current-load.js", "images/voltage_divider.svg"],
           ),
           "ohms_law": (
               "Ohm’s Law Calculator",
-              ["calculators/ohms_law.css", "js/ohms-law.js", "js/circuit-image-export.js"],
+              ["calculators/ohms_law.css", "js/ohms-law.js"],
           ),
           "led_current": (
               "LED Current Calculator",
@@ -146,6 +147,7 @@ deploy-calculators:
       catalog = json.loads(manifest.read_text(encoding="utf-8"))
       files = [
           "logo.png", "favicon.png", "calculators/calculator-memory.css",
+          "calculators/circuit-image-export.css", "js/circuit-image-export.js",
           "js/calculator-memory.js", "js/resistor-parts.js", manifest,
           *(manifest.parent / family["file"] for family in catalog["families"]),
       ]
@@ -228,9 +230,9 @@ Serve the prepared output itself with `python -m http.server 8000 --directory pu
 3. **Ohm’s Law.** Confirm that 12 V across 1 kΩ produces 12 mA. Add series and parallel resistors, edit their values, tolerances, and footprints, and check dissipation and stress. Switch to a current source and verify the calculated load voltage and tolerance range.
 4. **LED Current.** Choose a manufacturer LED in the device list and add a second LED in series. Edit the forward-voltage variation and try a parallel resistor branch. Confirm that Copy BOM includes the selected LED part number. Download a circuit SVG and LTspice `.asc` schematic.
 5. **Optocoupler.** Select OLS449, enable the base-emitter shunt in U1, and switch between Inverting and Non-inverting. Confirm that the driven and dark output ranges update, and that R3 follows the emitter. Edit both supply tolerances and check the resistor ratings. Download a circuit SVG and LTspice `.cir` netlist.
-6. Try the direct editors, Memory recall, and Circuit Characteristics on desktop and at phone width. Reload and recall a saved circuit. Check the Markdown report and circuit image for the title, values, units, and attribution. Voltage Divider and Ohm’s Law also offer framed raster formats and export LTspice `.asc` schematics. For Voltage Divider, verify the full schematic export and parts-list copy as well.
+6. Try the direct editors, Memory recall, and Circuit Characteristics on desktop and at phone width. Reload and recall a saved circuit. Check the Markdown report and use the in-frame Download circuit button to check SVG, PNG, JPEG and BMP output for the title, values, units, and attribution. Verify the direct toolbar SVG on Voltage Divider, LED Current, and Optocoupler and the parts-list copy where available.
 
-For browser regression checks, keep [calculators/tests/](tests/) in the development tree and serve it over HTTP. Start with the [Voltage Divider](tests/mode_interactions.html), [Ohm’s Law](tests/ohms_law.html), [LED Current](tests/led_current.html), and [Optocoupler](tests/optocoupler.html) checks. The [build stamp](tests/calculator_stamp.html), [framed export](tests/frame_export.html), and [Memory drawer](tests/memory_drawer.html) checks cover shared workflows.
+For browser regression checks, keep [calculators/tests/](tests/) in the development tree and serve it over HTTP. Start with the [Voltage Divider](tests/mode_interactions.html), [Ohm’s Law](tests/ohms_law.html), [LED Current](tests/led_current.html), and [Optocoupler](tests/optocoupler.html) checks. The [build stamp](tests/calculator_stamp.html), framed export ([Voltage Divider](tests/frame_export.html), [LED Current and Optocoupler](tests/standalone_frame_export.html)), and [Memory drawer](tests/memory_drawer.html) checks cover shared workflows.
 
 Some integration checks expect the original site navigation, page markup, or GitHub attribution. The [broader divider suite](tests/voltage_divider.html) fetches [tools.html](../tools.html) and still expects the retired `.live-tag` heading. The [catalog integration test](tests/resistor_parts.html) loads [Part Number Radar](../part_number_radar.html). Copy the fixtures or adapt the assertions for the destination. The test pages can stay out of production.
 

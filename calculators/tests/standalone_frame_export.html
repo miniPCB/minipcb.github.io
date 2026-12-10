@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>LED Current and Optocoupler frame export checks</title>
+<style>iframe { display: block; width: 1440px; height: 900px; border: 0; }</style>
+<h1>LED Current and Optocoupler frame export checks</h1>
+<pre id="results" role="status">RUNNING</pre>
+<script>
+"use strict";
+const results = document.getElementById("results");
+let checks = 0;
+function check(condition, description) {
+  if (!condition) throw new Error(description);
+  checks++;
+}
+async function waitFor(condition) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (condition()) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error("Timed out waiting for the calculator or its download.");
+}
+
+async function testCalculator(page, directFilename, framedStem, drawingSelector) {
+  const frame = document.createElement("iframe");
+  frame.src = `../${page}.html`;
+  frame.title = page;
+  await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
+  const w = frame.contentWindow, d = frame.contentDocument, get = id => d.getElementById(id);
+  await (w.optocouplerReady ?? w.ledCatalogReady);
+  const direct = get("downloadCircuit"), trigger = get("schematicFrameDownload"), dialog = get("frameExportDialog");
+  const schematic = get("schematic"), downloads = [];
+  w.HTMLAnchorElement.prototype.click = function () {
+    downloads.push({ name: this.download, blob: w.fetch(this.href).then(response => response.blob()) });
+  };
+  const capture = async action => {
+    const count = downloads.length;
+    action.click();
+    await waitFor(() => downloads.length > count);
+    const { name, blob } = downloads.at(-1);
+    return { name, blob: await blob };
+  };
+  const xml = async blob => new DOMParser().parseFromString(await blob.text(), "image/svg+xml");
+  const outside = d.createElementNS("http://www.w3.org/2000/svg", "metadata");
+  outside.id = "outside-frame";
+  schematic.append(outside);
+
+  check(direct.closest(".exports") && trigger.closest(".schematic-viewport"), `${page}: both export controls are available in their own locations`);
+  const oldFile = await capture(direct);
+  check(oldFile.name === directFilename && (await xml(oldFile.blob)).getElementById(outside.id) && !dialog.open,
+    `${page}: the toolbar SVG keeps its scope, filename, and direct activation`);
+
+  const formats = [["svg", "svg", "image/svg+xml"], ["png", "png", "image/png", [137, 80, 78, 71]],
+    ["jpeg", "jpg", "image/jpeg", [255, 216, 255]], ["bmp", "bmp", "image/bmp", [66, 77]]];
+  for (const [format, extension, mime, signature] of formats) {
+    trigger.click();
+    check(dialog.open && d.activeElement.dataset.frameFormat === "svg", `${page}: opening the chooser focuses SVG`);
+    const file = await capture(dialog.querySelector(`[data-frame-format="${format}"]`));
+    check(!dialog.open && file.name === `${framedStem}_circuit.${extension}` && file.blob.type === mime,
+      `${page}: ${format} downloads with the expected name and MIME type`);
+    if (signature) {
+      const bytes = new Uint8Array(await file.blob.slice(0, signature.length).arrayBuffer());
+      check(signature.every((byte, index) => byte === bytes[index]), `${page}: ${format} has a valid binary signature`);
+    } else {
+      const svg = await xml(file.blob);
+      check(!svg.querySelector("parsererror, foreignObject, [role=button], #outside-frame") && svg.querySelector(drawingSelector)
+        && svg.querySelector("[data-circuit-logo]").getAttribute("href").startsWith("data:image/png;base64,")
+        && svg.querySelector("[data-circuit-build-label]"), `${page}: framed SVG contains only the static, branded circuit artwork`);
+    }
+  }
+
+  const png = dialog.querySelector('[data-frame-format="png"]');
+  const getContext = w.HTMLCanvasElement.prototype.getContext;
+  const count = downloads.length;
+  w.HTMLCanvasElement.prototype.getContext = () => null;
+  trigger.click();
+  png.click();
+  await waitFor(() => get("frameExportStatus").getAttribute("role") === "alert");
+  check(dialog.open && !png.disabled && d.activeElement === png && downloads.length === count,
+    `${page}: a failed export can be retried without leaving the chooser`);
+  w.HTMLCanvasElement.prototype.getContext = getContext;
+  png.click();
+  check(png.disabled && d.activeElement === get("frameExportClose"), `${page}: generation blocks duplicate clicks and keeps Close available`);
+  get("frameExportClose").click();
+  await waitFor(() => !dialog.open && d.activeElement === trigger);
+  check(downloads.length === count, `${page}: closing during generation cancels the download`);
+
+  frame.style.width = "320px";
+  await waitFor(() => trigger.getBoundingClientRect().width === 44);
+  const buttonBox = trigger.getBoundingClientRect(), logoBox = schematic.querySelector("[data-circuit-logo]").getBoundingClientRect();
+  check(buttonBox.height === 44 && buttonBox.left > logoBox.right && buttonBox.right <= frame.clientWidth,
+    `${page}: the phone control is a 44px target clear of the logo`);
+  trigger.click();
+  const dialogBox = dialog.getBoundingClientRect();
+  check(dialogBox.left >= 0 && dialogBox.right <= frame.clientWidth && dialog.scrollWidth <= dialog.clientWidth,
+    `${page}: the chooser fits at phone width`);
+  get("frameExportClose").click();
+  await waitFor(() => !dialog.open && d.activeElement === trigger);
+  frame.remove();
+}
+
+(async () => {
+  try {
+    await testCalculator("led_current", "LED-Current.svg", "led_current", "[data-led]");
+    await testCalculator("optocoupler", "optocoupler_calculator.svg", "optocoupler_calculator", "[data-optocoupler]");
+    results.textContent = `PASS ${checks} checks`;
+  } catch (error) {
+    results.textContent = `FAIL ${error.stack || error}`;
+  }
+})();
+</script>
+</html>

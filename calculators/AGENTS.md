@@ -10,6 +10,41 @@ and exports within the task's existing authorization.
 
 ## Shared conventions
 
+### Global calculator buttons
+
+Use these labels, locations and actions wherever the calculator supports the
+corresponding feature. Keep existing export buttons available when adding
+another export. Use native buttons for commands and links for file downloads
+with a ready URL. Give icon-only actions accessible names and visible focus.
+
+| Control | Placement | Action |
+| --- | --- | --- |
+| **Download circuit** | Top right inside the schematic frame, opposite the logo. Follow [Ohm’s Law](ohms_law.html) and [Voltage Divider](voltage_divider.html). Use a download icon and label in a 178 × 36 px desktop control, and a named 44 × 44 px icon on phones. | Open the branded format chooser for the circuit or selected preview displayed when activated. Offer SVG, PNG, JPEG and BMP and focus SVG initially. Name files from the committed title with `_circuit` and the format extension (`.svg`, `.png`, `.jpg`, `.bmp`). Close after a successful download. Close or Escape dismisses the picker, cancels pending generation and returns focus to the trigger. Show failures in the picker and let the user retry. |
+| **Download SVG ↓** / **SVG ↓** | Toolbar, where a direct SVG export is provided. | Immediately download the existing SVG with its established scope and filename. Preserve this action when adding Download circuit. |
+| **LTspice ↓** | Toolbar. | Directly download the current nominal circuit as an LTspice `.asc` schematic for Voltage Divider, Ohm’s Law and LED Current, or a `.cir` netlist for Optocoupler. Give it an accessible name that identifies the file type. |
+| **Markdown ↓** | Toolbar. | Directly download a `.md` report for the current circuit, including its title, calculated results, applicable tolerance ranges and source attribution. |
+| **Copy BOM** | In or next to the parts list. | Copy the displayed BOM as tab-separated text and show the manual-copy fallback when clipboard access fails. Follow the BOM conventions below. |
+| **Memory** | Left edge of the page, or bottom left on phones, with an entry count. | Open or close the saved calculation drawer. The drawer’s **×** and Escape close it and return focus to the tab. |
+| **Circuit Characteristics** | Right edge of the page. | Open or close the characteristics drawer. The drawer’s **×** and Escape close it and return focus to the tab. |
+| **Copy** | In the Circuit Characteristics drawer header where supported. | Copy the displayed characteristics as spreadsheet-ready tab-separated text. Use an accessible name that identifies the content and show the manual-copy fallback when clipboard access fails. |
+| **Desktop view** / **Fit to screen** or **Mobile view** | Above the schematic on phones where both views are supported. | Switch between the fitted phone layout and the full desktop schematic. Label the button with the view it will open and preserve the current calculation and selection. |
+| **Find …** / topology choices | Mode rail next to the schematic on desktop and above it on phones. | Select the named solve mode or topology and update the circuit. Use `aria-pressed` for the active choice and identify the known quantities for solve modes. Use the calculator’s own mode names. |
+| **Apply** / **Save changes**, **Cancel**, **×** | In editors and dialogs. Use the check-mark Apply button in the inline title editor. | Apply or save commits the displayed edits. Cancel and Close dismiss the editor and discard its uncommitted changes. Escape dismisses a cancellable editor and focus returns to its trigger. |
+
+The Memory drawer uses the same actions across calculators. Click an entry
+name or **Restore calculation** to recall it, its chevron to show or hide
+changes, and its pencil or **Rename** to edit its name. **Save now** stores the
+current valid calculation. **Autosave** toggles automatic saving. **Delete
+calculation** removes the selected entry, **Delete group…** confirms removal
+of a named group, and **Clear memory** clears the stored history and its
+Original baseline.
+
+Framed images include the schematic, title, embedded logo, build stamp,
+operating-point tiles and keys inside the frame. Export static artwork with
+the same view and values as the captured circuit. Keep page navigation,
+editing controls, drawers and parts reports outside the image. Use the shared
+`js/circuit-image-export.js` encoder for the four formats.
+
 ### Workflow and reference implementations
 
 - Use [Ohm's Law](ohms_law.html) as the reference for basic schematic editing,

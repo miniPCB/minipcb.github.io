@@ -1292,7 +1292,7 @@
     });
     draw(stresses);
     renderReports(device, stresses);
-    for (const id of ["ltspiceDownload", "markdownDownload", "downloadCircuit", "copyPartsList"]) get(id).disabled = invalid;
+    for (const id of ["ltspiceDownload", "markdownDownload", "downloadCircuit", "schematicFrameDownload", "copyPartsList"]) get(id).disabled = invalid;
     if (save) memory?.schedule();
   }
 
@@ -1413,23 +1413,34 @@
   }).then(data => {
     logo = data;
     if (result) draw(stressReadings());
-  }).catch(() => {});
-  get("downloadCircuit").addEventListener("click", async () => {
-    const copy = schematic.cloneNode(true);
-    await logoReady;
-    if (!logo) {
-      get("calculationStatus").textContent = "The miniPCB logo could not be embedded in the export.";
-      get("calculationStatus").hidden = false;
-      return;
-    }
+    return data;
+  }).catch(() => null);
+
+  function captureCircuitImage(frameOnly = false) {
+    const copy = schematic.cloneNode(!frameOnly);
+    if (frameOnly) copy.append(artwork.cloneNode(true));
     copy.removeAttribute("id");
     copy.setAttribute("role", "img");
     copy.querySelectorAll("[data-schematic-editors], [data-editor-only]").forEach(node => node.remove());
     copy.querySelectorAll("[data-export-card]").forEach(node => node.removeAttribute("data-export-card"));
     const heading = copy.querySelector("#schematicTitle");
     for (const attribute of ["id", "role", "tabindex", "aria-controls", "aria-label", "data-circuit-title"]) heading.removeAttribute(attribute);
+    return copy;
+  }
+
+  get("downloadCircuit").addEventListener("click", async () => {
+    const copy = captureCircuitImage();
+    await logoReady;
+    if (!logo) {
+      get("calculationStatus").textContent = "The miniPCB logo could not be embedded in the export.";
+      get("calculationStatus").hidden = false;
+      return;
+    }
     copy.querySelector("[data-circuit-logo]").setAttribute("href", logo);
     download(new XMLSerializer().serializeToString(copy), "svg", "image/svg+xml;charset=utf-8");
+  });
+  CircuitImageExport.bindFrameDownload(get("schematicFrameDownload"), {
+    title, capture: () => captureCircuitImage(true), logoReady, fallback: "optocoupler"
   });
 
   function describe(snapshot) {

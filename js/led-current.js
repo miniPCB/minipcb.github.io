@@ -2395,17 +2395,11 @@
   }).then(blob => blob && new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob);
-  })).then(data => { logo = data; drawCircuit(); }).catch(() => {});
+  })).then(data => { logo = data; drawCircuit(); return data; }).catch(() => null);
 
-  byId("downloadCircuit").addEventListener("click", async () => {
-    const status = byId("exportStatus"), copy = schematic.cloneNode(true), filename = circuitFilename("svg");
-    status.hidden = true;
-    await logoReady;
-    if (!logo) {
-      status.textContent = "The miniPCB logo could not be embedded in the circuit image.";
-      status.hidden = false;
-      return;
-    }
+  function captureCircuitImage(frameOnly = false) {
+    const copy = schematic.cloneNode(!frameOnly);
+    if (frameOnly) copy.append(artwork.cloneNode(true));
     copy.removeAttribute("id");
     copy.setAttribute("role", "img");
     copy.querySelectorAll("[data-schematic-editors], [data-editor-only]").forEach(node => node.remove());
@@ -2416,8 +2410,23 @@
     for (const trigger of copy.querySelectorAll("[data-part-options], [data-construction-control], [data-resistance-choice], [data-rating-part], [data-circuit-title]")) {
       for (const attribute of ["tabindex", "role", "class", "aria-label", "aria-haspopup", "aria-controls", "aria-expanded", "data-part-options", "data-construction-control", "data-resistance-choice", "data-rating-part", "data-circuit-title"]) trigger.removeAttribute(attribute);
     }
+    return copy;
+  }
+
+  byId("downloadCircuit").addEventListener("click", async () => {
+    const status = byId("exportStatus"), copy = captureCircuitImage(), filename = circuitFilename("svg");
+    status.hidden = true;
+    await logoReady;
+    if (!logo) {
+      status.textContent = "The miniPCB logo could not be embedded in the circuit image.";
+      status.hidden = false;
+      return;
+    }
     copy.querySelector("[data-circuit-logo]").setAttribute("href", logo);
     download(new XMLSerializer().serializeToString(copy), filename, "image/svg+xml;charset=utf-8");
+  });
+  CircuitImageExport.bindFrameDownload(byId("schematicFrameDownload"), {
+    title: circuitTitle, capture: () => captureCircuitImage(true), logoReady, fallback: "led_current"
   });
 
   function describe(snapshot) {

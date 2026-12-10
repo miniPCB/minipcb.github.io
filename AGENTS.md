@@ -68,3 +68,7 @@ HTML, Markdown, or JavaScript are valid.
 - Use a comma and a space as the only field delimiter within parts-list descriptions,
   including descriptions in copied and exported BOMs. Preserve decimal points in numeric values.
 - For calculator work, including related JavaScript and exports, read [calculators/AGENTS.md](calculators/AGENTS.md).
+- Follow the [global calculator button specifications](calculators/AGENTS.md#global-calculator-buttons).
+  Download Circuit belongs inside the schematic frame and opens the SVG, PNG,
+  JPEG and BMP chooser. Keep any existing toolbar SVG download available as
+  its own direct export with its established scope and filename.
