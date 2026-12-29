@@ -796,9 +796,12 @@ an analysis. They do not need separate simulation buttons.
   settled DC circuit and evaluates the timing equations with `.meas op`.
   Check the initial voltage, current sign and rising and falling delays in
   LTspice. Keep both downloads in this one chooser.
-- [RC Timing](rc_timing.html) uses two independent rows of controls. Choose
-  Charging or Discharging above Find t, Find R and Find C. Changing one row
-  preserves the selection in the other. Find t reports the first time the selected
+- [RC Timing](rc_timing.html) places Charging and Discharging tabs along the
+  top border of the solve panel. Join the selected tab to the panel. Inside,
+  use the [Ohm’s Law](ohms_law.html) mode tabs with a Find label and a Given
+  line. Stack them on desktop and place them side by side on phones. Changing
+  direction preserves the selected solve mode and vice versa.
+  Find t reports the first time the selected
   threshold condition holds. In the inverse modes, size the nominal part
   from the required delay, then compare the actual delay range with the
   permitted time window. Keep the calculated part red and its nominal value
