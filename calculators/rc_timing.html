@@ -6,7 +6,7 @@
   <meta name="description" content="Calculate startup delay, threshold crossing time, capacitor voltage and current for a charging or discharging RC network with tolerances.">
   <title>RC Timing Calculator | miniPCB</title>
   <link rel="icon" href="../favicon.png" type="image/png">
-  <link rel="stylesheet" href="rc_timing.css?v=20261229-ltspice">
+  <link rel="stylesheet" href="rc_timing.css?v=20261229-derating">
   <link rel="stylesheet" href="calculator-memory.css">
   <link rel="stylesheet" href="circuit-image-export.css">
   <script src="../js/calculator-memory.js?v=20261204-size-units" defer></script>
@@ -15,7 +15,7 @@
   <script src="../js/resistor-parts.js" defer></script>
   <script src="../js/capacitor-parts.js" defer></script>
   <script src="../js/rc-timing-model.js?v=20261229-solve" defer></script>
-  <script src="../js/rc-timing.js?v=20261229-ltspice" defer></script>
+  <script src="../js/rc-timing.js?v=20261229-derating" defer></script>
 </head>
 <body>
   <nav id="toolNav" class="tool-nav" aria-label="Tool navigation">
@@ -48,8 +48,8 @@
         <h2 id="delayLabel">Threshold delay</h2>
         <strong id="delayResult"></strong>
         <div id="delayLimits"></div>
-        <p id="sampleStatus"></p>
         <p id="delayCheck" hidden></p>
+        <p id="sampleStatus"></p>
       </section>
       <aside id="timingPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
       <aside id="ratingsPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
@@ -91,14 +91,14 @@
         <summary>How the timing model works</summary>
         <div id="modelNotes">
           <p>Find t calculates the threshold delay from R1 and C1. Find R and Find C use the specified delay to size one component. The delay tolerance sets the acceptable time window. Select the calculated component to try a nearby catalog value.</p>
-          <p>The shaded curve covers the response at each instant. Amber marks the threshold range and violet marks the sample window. Positive current flows into C1.</p>
+          <p>The amber threshold determines the crossing delay. The violet sample time independently selects when to read VCAP and current. Changing the sample time leaves the delay unchanged. The shaded curve covers the response at each instant. Positive current flows into C1.</p>
           <p>At t = 0, the source steps to VSOURCE and stays there. VCAP(0) is the capacitor voltage just before the step. Switching direction exchanges the two voltages and their tolerances when needed.</p>
           <p>Charge measures the first time VCAP ≥ threshold. Discharge measures the first time VCAP ≤ threshold. A condition already met takes zero time. Approaching the threshold only as time tends to infinity counts as never reaching it.</p>
           <p>τ = R1 × C1. VCAP(t) = VSOURCE + (VCAP(0) − VSOURCE) × exp(−t/τ). I(t) = (VSOURCE − VCAP(t)) / R1.</p>
           <p>Ranges use independent input limits. Sample time uncertainty affects the sampled voltage and current. Time ranges exclude negative times. Choose Custom to enter a fixed voltage or time uncertainty, including for a nominal value of zero.</p>
           <p>Use effective capacitance at the operating bias and temperature. The model assumes an ideal step and a high-impedance enable input. Source rise time, leakage, ESR, input loading and device propagation delay are excluded.</p>
           <p>Capacitor choices follow the KYOCERA AVX <a href="https://datasheets.kyocera-avx.com/AutoMLCCKAM.pdf" target="_blank" rel="noopener">KAM automotive</a> and <a href="https://kyocera-avx.com/docs/Catalogs-Datasheets/Datasheets/AVX-S311P838.pdf" target="_blank" rel="noopener">G311P838 space</a> X7R tables. G311P838 has a lead-bearing finish. Ordering codes follow catalog rules and do not confirm stock or lot qualification. Check DC bias and temperature effects separately.</p>
-          <p>R1 stress compares the initial peak against continuous ratings. Check pulse capability separately.</p>
+          <p>R1 stress compares the initial peak against continuous ratings. Check pulse capability separately. C1 Vstress uses the larger absolute voltage at the start or end of the step. Select Vstress to set the allowed percentage of C1’s rated voltage. This changes the design limit and stress checks only.</p>
           <p>For startup delay, choose LTspice → Transient. It simulates the waveform from VCAP(0) and measures the threshold crossing. Operating Point solves the settled DC circuit and calculates timing from the RC equation. Both schematics use nominal values.</p>
         </div>
       </details>
@@ -218,6 +218,19 @@
         <a id="resistorRatingSource" target="_blank" rel="noopener" hidden>Manufacturer datasheet</a>
       </details>
       <div class="part-actions"><button type="submit">Apply</button><button id="resistorRatingsCancel" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="capacitorRatings" class="component-dialog" aria-labelledby="capacitorRatingsTitle">
+    <form id="capacitorRatingsForm">
+      <h2 id="capacitorRatingsTitle">C1 voltage rating</h2>
+      <p id="capacitorRatingsPart" class="hint"></p>
+      <label>Voltage limit<select id="capacitorVoltageLimit"></select></label>
+      <p class="hint">C1 Vstress compares the peak capacitor voltage with the design limit. The selected percentage sets how much of the rated voltage you allow.</p>
+      <table class="resistor-rating-table"><thead><tr><th scope="col">Quantity</th><th scope="col">Part rating</th><th scope="col">Design limit</th></tr></thead><tbody id="capacitorRatingLimits"></tbody></table>
+      <p id="capacitorPreview" aria-live="polite"></p>
+      <a id="capacitorRatingSource" target="_blank" rel="noopener" hidden>Manufacturer datasheet</a>
+      <div class="part-actions"><button type="submit">Apply</button><button id="capacitorRatingsCancel" type="button">Cancel</button></div>
     </form>
   </dialog>
 

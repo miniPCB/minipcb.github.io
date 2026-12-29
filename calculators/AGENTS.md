@@ -181,6 +181,17 @@ exported cards. Changing the card height must preserve its anchor.
   the card on the extended wire axis beyond the tip, leaving 10 px
   between the card and the outermost tip, rim or label. Keep the net
   name at the symbol. The full-size Optocoupler VDRIVER uses inline left.
+- **Shared column on a vertical rail.** For a source above a series
+  component and a shunt to ground, try one vertical rail with the output
+  branching sideways at the junction. Place the source and series-part
+  cards on opposite sides so their heights can overlap without stacking
+  both above the output. Use the side opposite the output for the shunt
+  card. The up-pointing source can share that column on either side.
+  In this option align both card edges to the shunt card, using its
+  width and body clearance in place of the usual port width and gap.
+  Keep the source card top at the tip. Check the series reference fits
+  between the source card and the body, and the output clears the series
+  card. Mirror the entire arrangement if the output needs to exit left.
 - Reserve at least 12 px between separate cards, and keep wires, dots,
   references, labels and ground symbols outside all cards. Allocate room
   for optical arrows and other symbol details before choosing a side.
@@ -284,6 +295,43 @@ exported cards. Changing the card height must preserve its anchor.
   Memory across layout and disclosure changes. Keep touch construction menus
   accessible in either view.
 
+#### Capacitor ratings and derating
+
+- For every capacitor editor, use [RC Timing's C1](rc_timing.html) as the
+  reference. Use the passive component card dimensions above. Add a family
+  and DC voltage rating row between the footprint row and stress divider.
+  Increase the height by one control row and 8 px. Use one full-width
+  **Vstress** button below the divider with the label left and nominal
+  percentage right. When derated, show the allowed percentage between them.
+  Keep the whole row clickable, keyboard accessible and at least 44 px
+  tall on phones. Give it a visible focus outline and an accessible name
+  identifying the component, stress and purpose.
+- Open a voltage-only dialog for that capacitor. Show its reference, part
+  number or family, package, dielectric and available datasheet link.
+  Focus **Voltage limit**. Reuse the resistor percentage choices and spell
+  them out as **90% of rating**, for example. Start at 100% of rating,
+  including for saved components with no limit setting. Omit power controls
+  and Pstress. Preview the rated voltage, design limit, nominal and
+  worst-case peak voltages and both stress percentages as the choice changes.
+  Apply commits. Cancel and Escape discard the preview. Return focus to
+  Vstress on close.
+- Store the allowed percentage per capacitor, independently of the part
+  rating and all resistor limits. Preserve it through part changes, solve
+  modes and Memory. Compute the design limit as rated DC voltage times
+  the allowed percentage divided by 100. A 25 V part at 90% allows 22.5 V.
+  Compute Vstress as 100 times peak absolute voltage **across the capacitor**
+  divided by that limit. Use the actual circuit model for the peak. An
+  unloaded first-order step reaches its extrema at its endpoints. Check
+  tolerance corners separately. Show FAIL for nominal overload and a
+  separate warning when only the worst case exceeds the limit. Report the
+  actual peak and the applicable design limit.
+- Keep the original rating and order code in the catalog and BOM. Use
+  the same stress calculation for live cards, parts lists, copied BOMs,
+  circuit images, characteristics and reports. Include the allowed percentage
+  and design limit with rating details. Keep derating out of the electrical
+  model and LTspice parameter values. Verify preview, cancellation, recall,
+  rating changes, tolerance-only warnings and exported values.
+
 ### Information blocks and standard messages
 
 #### Operating-point tiles
@@ -319,9 +367,10 @@ scatter plots and their series keys intact.
   and keyboard focus use `#29445a` fill and `#8addff` stroke. Support click,
   touch, context menu, Enter and Space. Escape dismisses the chooser.
   Return focus to the activating control. Leave fixed axes as plain text.
-- Keep the title clear of measurement readouts. Put the threshold value
-  below the chart on the left and the sample time on the right, using the
-  respective marker colors and 13 px monospace. Omit inapplicable markers.
+- Keep the title clear of readouts. When the title and Y-axis control fit
+  side by side with separate hit areas, share one header row. Stack them
+  at narrower widths. Preserve the plotting height while removing unused
+  legend space. Place each readout according to its signal type below.
 
 | Element in drawing order | Appearance |
 | --- | --- |
@@ -341,6 +390,28 @@ sampled values. Keep the sample window separate from the response envelope.
 Do not draw a crossing for an unreachable threshold. Preserve the selected
 trace, title, axes, readouts, layers and colors in static exports. Remove
 interactive surfaces, chevrons, focus behavior and menus from the image.
+
+##### Chart label placement by signal type
+
+Use 13 px monospace in the matching signal color. Draw labels after the
+signals, with a 4 px chart-background stroke behind the glyphs for contrast.
+Keep them inside the plotting rectangle and below the transparent hit area.
+
+| Signal | Preferred position | Alternatives when crowded |
+| --- | --- | --- |
+| Horizontal threshold or limit | Right-align the value 6 px inside the plot, baseline 8 px above the line. Include the name and unit. | Use a baseline 18 px below the line near the top edge or to clear the trace. Omit the guide and its label outside the displayed range or on an unrelated axis. |
+| Vertical sample or time cursor | Place the time 8 px to the right of the cursor, baseline 8 px above the time axis. | Flip to the left when the label would run off the right edge. Clamp to the plot and move up in 22 px rows to clear other labels, guides and the waveform. |
+| Crossing or sample dot | Keep the dot visible at the intersection. The corresponding guide carries its value. | For coincident points, retain both guides and prioritize the sample dot. Avoid duplicate labels at the intersection. |
+| Continuous response | Identify the quantity and units with the chart title and axis label. | For multiple traces, use a keyed legend where the title cannot identify them all. |
+| Tolerance band | Associate the band with its nominal guide or trace by color. | Show numeric bounds in the matching result tile. Avoid extra text on band edges. |
+
+Measure the rendered text at each width. Keep threshold and sample labels
+at least 20 px apart vertically where they share horizontal space. Check
+both edges, coincident markers, rising and falling signals, long values,
+the smallest phone layout and the exported chart. In a calculator with
+independent timing questions, group the threshold and requested delay
+together in amber and time-based sampling separately in violet. Identify
+what each group computes in words as well as color.
 
 #### Design messages
 
@@ -526,6 +597,41 @@ interactive surfaces, chevrons, focus behavior and menus from the image.
   For build changes check loaded metadata, unchanged build identity after
   edits, local fallback and visible/exported content.
 
+#### LTspice simulation chooser
+
+Follow the [RC Timing dialog](rc_timing.html#ltspiceDialog) and the
+[Download circuit styles](circuit-image-export.css). The analysis list
+comes from the [Analog Devices LTspice quick reference, page 2](https://www.analog.com/media/en/news-marketing-collateral/solutions-bulletins-brochures/ltspice-keyboard-shortcuts.pdf#page=2).
+Use one active analysis per file. Include only analyses that the circuit
+actually supports and that answer a distinct question for the user.
+Parameter stepping, measurements and Fourier processing are additions to
+an analysis. They do not need separate simulation buttons.
+
+| Button and directive | What to show in the icon | Example readout or caption | Filename suffix |
+| --- | --- | --- | --- |
+| Transient `.tran` | Cyan `#54d2ff` waveform over time. Follow the selected direction. Use an amber dashed threshold and dot for a real crossing. | Delay, rise time or peak voltage | `_transient` |
+| Operating Point `.op` | Green `#6ee7ac` horizontal DC line with a dashed vertical guide and a ring around the bias point. | Settled voltage or current | `_operating_point` |
+| AC Analysis `.ac` | Violet `#d0acff` magnitude response over log frequency. Show the circuit's passband and mark a known cutoff. | Gain or bandwidth | `_ac` |
+| DC Sweep `.dc` | Amber `#ffd083` transfer curve with dots at swept source values and a highlighted transition if applicable. | Output versus input, or switching voltage | `_dc_sweep` |
+| Noise `.noise` | Rose `#ff9dbb` spectral density trace with a lightly shaded integration band. | Noise density at a frequency or integrated RMS noise | `_noise` |
+| DC Transfer `.tf` | Teal `#65e0d0` tangent through a marked bias point with a small rise and run triangle. | Small-signal DC gain or input and output resistance | `_dc_transfer` |
+| Transient Frequency Response `.fra` | Orange `#ffba52` loop gain with a dashed phase trace and a marked unity-gain crossing if known. Include the configured analyzer in the schematic. | Crossover frequency or phase margin | `_fra` |
+
+- Use a native modal with the miniPCB logo, named Close button, heading,
+  committed circuit title and relevant mode. Arrange two equal columns
+  with a 12 px gap. At 460 px and below, stack full-width buttons with
+  the icon on the left. Allow vertical scrolling for long lists.
+- Use inline decorative SVGs with an 80 × 48 viewBox. Use a 1.5 px grid
+  in the accent color at 28% opacity, a 3 px rounded trace, 1.5 px dashed
+  guides and a 3–4 px marker. Reuse the accent for the 18 px name and
+  14 px monospaced readout. Use a muted 14 px description of the question
+  answered. Keep the text readable without relying on the icon or color.
+- Refresh previews when the chooser opens. Use the active solution for
+  the readout and direction, and show unavailable or unreachable results
+  honestly. When a result requires running LTspice, show the quantity to
+  be measured instead of inventing a number. Test focus, dismissal,
+  download names, traceability and each file's actual simulation.
+
 ## Calculator-specific conventions
 
 ### Voltage Divider
@@ -696,16 +802,26 @@ interactive surfaces, chevrons, focus behavior and menus from the image.
   from the required delay, then compare the actual delay range with the
   permitted time window. Keep the calculated part red and its nominal value
   read-only. When a catalog choice fixes it, ask which other quantity to solve.
-- Keep VSOURCE, R1 and C1 together. Separate VCAP(0), threshold, sample
-  time and any required delay with a vertical rule on desktops and a
-  horizontal rule below the component editors on phones.
-- In the full layout use the below-tip option for VSOURCE, the centered
-  above-wire option for R1 and the right-of-plates option for C1. Align the
-  tops of VSOURCE and C1. Use equal parallel plates, 36 px long with a
-  10 px gap at full size or 26 px long with an 8 px gap in compact view.
-  Center both 20 px leads on the plate pair.
+- Separate TIMING INPUTS from the circuit with a vertical rule on desktops
+  and a horizontal rule below the component editors on phones. Put the
+  shared initial condition VCAP(0) first. Group Threshold and any Required
+  delay under **THRESHOLD DELAY**. Put Sample time under **VCAP & I AT
+  SAMPLE**. Match the heading and rule colors to their chart guides and
+  result tiles. Sampling never sets the crossing delay. In Find t the
+  threshold does not affect the sampled waveform. In Find R or Find C it
+  can affect the waveform through the solved component.
+- Use the [vertical rail with a shared column](#component-card-placement).
+  Draw VSOURCE pointing up, R1 vertical and C1 below the VCAP branch,
+  with ground at the bottom. Branch right to the output. Place VSOURCE
+  and C1 in the left column, 252 px wide with a 12 px vertical gap and
+  the near edge 42 px from the rail. Center R1's card to the right, 24 px
+  from its body. Place R1's reference on the left and C1's on the right.
+  Preserve the vertical circuit in the fitted overview. Use equal parallel
+  plates, 36 px long with a 10 px gap at full size or 26 px long with an
+  8 px gap in compact view. Center both 20 px leads on the plate pair.
 - Use [the local capacitor catalog](../parts/README.md#capacitor-catalog)
   for C1. Show family, footprint, voltage rating, tolerance and voltage
-  stress. Use the resistor suggestion panel geometry, sorting by absolute
+  stress with [capacitor derating](#capacitor-ratings-and-derating).
+  Use the resistor suggestion panel geometry, sorting by absolute
   difference in farads within the chosen family, size, voltage and equal
   or tighter tolerance. Prefix numeric capacitor sizes with C in BOM copies.

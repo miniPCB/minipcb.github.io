@@ -33,6 +33,12 @@ async function testCalculator(page, name, build, analysis = "op") {
     await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
     const w = frame.contentWindow, d = frame.contentDocument, button = d.getElementById("ltspiceDownload");
     await Promise.all([w.calculatorBuildReady, w.resistorCatalogReady, w.ledCatalogReady, w.optocouplerReady, w.rcTimingReady]);
+    // Some calculators fetch build metadata independently of their catalog and load events.
+    if (build) {
+      for (let i = 0; i < 100 && !d.querySelector("a[data-build-commit]"); i++) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    }
     let file;
     d.addEventListener("click", event => {
       if (!event.target.download?.endsWith(".asc")) return;
@@ -84,6 +90,8 @@ async function testCalculator(page, name, build, analysis = "op") {
       check(first.asc.includes("!.op\r\n") && first.asc.includes("!.meas op ") && !first.asc.includes("!.tran "),
         "operating point and measurements remain directives");
     }
+    if (page === "rc_timing") check(first.asc.includes(";C1 design limit = 25 V (100% of rating). Nominal peak Vstress = 13.20%."),
+      "default capacitor rating and stress are schematic comments");
   } finally { frame.remove(); }
 }
 

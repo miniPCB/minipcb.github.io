@@ -91,6 +91,18 @@ async function testPage() {
   const cap = get("capacitance"), family = query('[aria-label="C1 family"]'), rating = query('[aria-label="C1 rated voltage"]');
   const capList = get("capacitorSuggestions"), capSize = query('[aria-label="C1 footprint"]');
   const capRow = () => get("partsListRows").rows[1].textContent;
+  function guideLabels(label, expectThreshold = true) {
+    const region = box(query("[data-plot-hit]")), sample = box(query('[data-guide-label="sample"]'));
+    const threshold = query('[data-guide-label="threshold"]');
+    const inside = b => b.left >= region.left && b.right <= region.right && b.top >= region.top && b.bottom <= region.bottom;
+    check(inside(sample) && !!threshold === expectThreshold, label + " applicable labels inside plot");
+    if (threshold) {
+      const t = box(threshold);
+      check(inside(t) && Math.abs(region.right - t.right - 6) < 2 &&
+        (t.bottom < sample.top || sample.bottom < t.top || t.right < sample.left || sample.right < t.left),
+        label + " right-aligned threshold clear of sample");
+    }
+  }
   function placement(root, label, exported = false) {
     const attr = (node, name) => Number(node.getAttribute(name));
     const rect = (id, selector) => {
@@ -101,12 +113,16 @@ async function testPage() {
     const r = rect("resistance-1", "[data-resistor-card]"), c = rect("capacitance", "[data-capacitor-card]");
     const source = rect("source", '[data-supply-card="VSOURCE"]'), feed = root.querySelector("[data-supply-symbol] line");
     const symbol = root.querySelector("[data-resistor-symbol]"), plates = root.querySelectorAll("[data-capacitor-symbol] line");
-    const wire = attr(feed, "y2");
-    check(source.x === attr(feed, "x2") && source.y === wire + 32, label + " feed card below and aligned to tip");
-    check(r.centerX === attr(symbol, "x") + 26 && r.bottom === wire - 48, label + " resistor card centered above wire");
-    check(c.x === attr(plates[0], "x2") + 24 && c.centerY === (attr(plates[0], "y1") + attr(plates[2], "y1")) / 2,
+    const rail = attr(feed, "x2"), tip = attr(feed, "y2");
+    check(source.right === rail - 42 && source.y === tip && attr(feed, "y1") === tip + 14, label + " upright feed with left card");
+    check(r.x === attr(symbol, "x") + 20 + 24 && r.centerY === attr(symbol, "y") + 26, label + " resistor card centered on right");
+    check(c.right === attr(plates[0], "x1") - 24 && c.centerY === (attr(plates[0], "y1") + attr(plates[2], "y1")) / 2,
       label + " capacitor card beside plate midpoint");
-    check(c.y === source.y && source.right <= attr(plates[0], "x1") - 32, label + " aligned card tops and clear capacitor label");
+    check(c.x === source.x && c.y === source.bottom + 12 && r.y < source.bottom, label + " staggered card columns");
+    const junction = root.querySelector("[data-output] circle");
+    check(attr(symbol, "x") + 10 === rail && attr(plates[0], "x1") + 18 === rail && attr(junction, "cx") === rail &&
+      attr(junction, "cy") > r.bottom + 12 && attr(junction, "cy") < attr(plates[0], "y1") - 20,
+      label + " aligned vertical rail with a clear output branch");
     if (!exported) {
       const edges = [...d.querySelectorAll("foreignObject")].filter(node => box(node).width > 0);
       check(edges.every(node => [...node.querySelectorAll("input, select, button")].every(control => {
@@ -122,6 +138,12 @@ async function testPage() {
   check(get("chartTitle").textContent.includes("Capacitor voltage") && query("[data-axis-label=time]").textContent === "Time (s)", "distinct chart labels");
   check(query("[data-curve] polyline").getAttribute("stroke") === "#54d2ff" && query("[data-curve] polygon").getAttribute("opacity") === "0.2"
     && query("[data-threshold-window]").getAttribute("opacity") === "0.13" && query("[data-sample-window]").getAttribute("opacity") === "0.14", "plot colors and bands");
+  guideLabels("initial");
+  check(box(query('[data-guide-label="threshold"]')).bottom < box(query("[data-curve] line[stroke-dasharray]")).top &&
+    box(query("[data-plot-hit]")).bottom - box(query('[data-guide-label="sample"]')).bottom < 10 &&
+    box(query("[data-curve] > rect")).height < 280 && query("[data-plot-hit]").getAttribute("height") === "162", "compact panel keeps full plotting area");
+  check(query('[data-timing-group="threshold"]').getAttribute("fill") === "#ffd083" &&
+    query('[data-timing-group="sampleTime"]').getAttribute("fill") === "#d0acff", "timing groups use their guide colors");
   const catalog = await w.CapacitorParts.load();
   check(catalog.count === 4377, "all listed X7R combinations and grades");
   const exampleK = catalog.decode("KAM31GR71H475KU"), exampleG = catalog.decode("G311P838AFX825J1R3");
@@ -162,7 +184,7 @@ async function testPage() {
   change(get("capacitanceTolerance"), "10");
   check(capRow().includes("G311P838ACX105K1R1"), "restore exact match");
   check(delay() === "4.5199 ms" && get("delayLimits").textContent.includes("5.7108 ms"), "default startup interval");
-  check(query("[data-resistor-symbol]").getAttribute("width") === "52" && query("[data-resistor-symbol]").getAttribute("height") === "20", "full IEC symbol");
+  check(query("[data-resistor-symbol]").getAttribute("width") === "20" && query("[data-resistor-symbol]").getAttribute("height") === "52", "full vertical IEC symbol");
   check(query("[data-capacitor-symbol]").querySelectorAll("line").length === 4 && query("[data-output] circle").getAttribute("r") === "5", "capacitor plates, leads and junction");
   check(d.querySelectorAll("[data-operating-point]").length === 4 && query("[data-curve=voltage] polygon"), "four tiles and curve envelope");
   check(box(query("[data-sample-window]")).width > 0 && box(query("[data-threshold-window]")).height > 0, "sample and threshold bands");
@@ -199,8 +221,45 @@ async function testPage() {
   change(resistance, "10kΩ");
   change(get("capacitance"), "1000nF");
   check(delay() === "4.5199 ms" && get("capacitanceUnit").value === "nF", "engineering suffixes");
+  const capButton = query(".capacitor-stress"), capDialog = get("capacitorRatings"), capLimit = get("capacitorVoltageLimit");
+  async function derate(percent) {
+    capButton.click();
+    change(capLimit, String(percent));
+    const closed = new Promise(resolve => capDialog.addEventListener("close", resolve, { once: true }));
+    get("capacitorRatingsForm").requestSubmit();
+    await closed;
+  }
+  const rStress = stress.textContent;
+  capButton.click();
+  check(capDialog.open && d.activeElement === capLimit && capDialog.querySelectorAll("select").length === 1 &&
+    capLimit.selectedOptions[0].textContent === "100% of rating" && get("capacitorRatingSource").href.includes("S311P838"), "voltage-only capacitor ratings and family source");
+  change(capLimit, "90");
+  check(get("capacitorRatingLimits").textContent.includes("22.5 V") && get("capacitorPreview").textContent.includes("15.40%")
+    && capRow().includes("13.20%") && capLimit.selectedOptions[0].textContent === "90% of rating", "voltage limit preview is isolated");
+  get("capacitorRatingsCancel").click();
+  await waitFor(() => d.activeElement === capButton);
+  check(!capDialog.open && capButton.textContent.includes("13.20%"), "cancel capacitor limit and restore focus");
+  await derate(10);
+  check(capButton.textContent.includes("132.00%") && !query(".capacitor-card .resistor-failure").hidden
+    && get("capacitorPrompt").textContent.includes("2.5 V") && get("capacitorPrompt").textContent.includes("3.465 V"), "warning compares real peak with derated limit");
+  change(get("source"), "2.45V");
+  check(query(".capacitor-card .resistor-failure").hidden && get("capacitorPrompt").textContent.includes("at risk"), "worst-case-only capacitor warning");
+  change(get("source"), "3.3V");
+  await derate(90);
+  check(capRow().includes("14.67%") && capButton.textContent.includes("90% of rating") && get("capacitorPrompt").hidden &&
+    rating.value === "25" && stress.textContent === rStress && delay() === "4.5199 ms", "capacitor derating changes only voltage assessment");
+  change(rating, "50");
+  check(capRow().includes("7.33%") && capButton.textContent.includes("90% of rating"), "new part rating uses saved percentage once");
+  change(rating, "25");
+  const sampled = () => query('[data-operating-value="voltage"]').textContent;
+  const originalSample = sampled();
+  change(get("threshold"), "3.46V");
+  guideLabels("top of chart");
+  check(sampled() === originalSample && delay() === "Never", "threshold changes leave sampled voltage alone in Find t");
+  change(get("threshold"), "1.2V");
   change(get("sampleTime"), "0s");
-  check(query('[data-operating-value="voltage"]').textContent === "0 V", "zero sample");
+  check(sampled() === "0 V" && delay() === "4.5199 ms", "zero sample leaves threshold delay alone");
+  guideLabels("zero time");
   change(get("initialTolerance"), "custom");
   change(get("customToleranceUnit"), "mV");
   get("customToleranceInput").value = 20;
@@ -221,6 +280,7 @@ async function testPage() {
   check(get("plotMenu").hidden && d.activeElement === get("chartAxis") && query("[data-curve] polyline").getAttribute("stroke") === "#6ee7ac",
     "axis changes trace and restores focus");
   check(query("[data-curve=current] polyline"), "current plot");
+  guideLabels("current", false);
   const hit = query("[data-plot-hit]");
   hit.dispatchEvent(new w.MouseEvent("click", { clientX: box(hit).left + box(hit).width / 2 }));
   check(Number(get("sampleTime").value) > 0, "curve updates sample time");
@@ -257,7 +317,8 @@ async function testPage() {
   check(dialog.open && !get("ltspiceError").hidden && d.activeElement === transient && !download, "failed LTspice export can retry");
   await closeSpice(transient);
   const asc = await download;
-  check(filename === "rc_timing_transient.asc" && asc.includes("G311P838ACX105K1R1"), "transient filename and capacitor PN");
+  check(filename === "rc_timing_transient.asc" && asc.includes("G311P838ACX105K1R1") &&
+    asc.includes("C1 design limit = 22.5 V (90% of rating)") && asc.includes("14.67%"), "transient filename, capacitor PN and design limit");
   check(asc.includes("!.tran ") && asc.includes("FALL=1") && asc.includes("!.ic V(VCAP)") && asc.includes(";Downloaded (UTC)"), "falling transient export");
   query("[data-mode=charge]").click();
   change(get("threshold"), "3.3V");
@@ -271,6 +332,7 @@ async function testPage() {
   change(get("threshold"), "1.2V");
   choose("charge", "r");
   placement(d, "charging find R");
+  check(box(get("target")).top < box(get("sampleTime")).top, "required delay stays with the threshold");
   check(delay() === "5 ms" && resistance.readOnly && !cap.readOnly && !get("delayCheck").hidden, "charge find R");
   check(query("[data-resistor-symbol]").getAttribute("stroke") === "#ff8e8e" && box(get("target")).width > 0, "calculated symbol and delay editor");
   change(get("threshold"), "4V");
@@ -308,7 +370,10 @@ async function testPage() {
   placement(exported, "static SVG", true);
   check(!exported.querySelector("[data-chart-control], [data-editor-only], foreignObject") &&
     exported.querySelector("[data-chart-title]").textContent.includes("Capacitor current") &&
-    exported.querySelector("[data-capacitor-card]").textContent.includes("G311P838"), "static chart and capacitor settings");
+    exported.querySelector("[data-capacitor-card]").textContent.includes("G311P838") &&
+    exported.querySelector("[data-capacitor-card]").textContent.includes("90% of rating") &&
+    exported.querySelector('[data-guide-label="sample"]') && !exported.querySelector('[data-guide-label="threshold"]'),
+    "static chart, annotations and capacitor settings");
   change(get("target"), "7ms");
   check(delay() === "7 ms" && cap.readOnly, "charge find C");
   choose("charge", "r");
@@ -330,10 +395,12 @@ async function testPage() {
     && op.includes("!.op\r\n") && op.includes("!.meas op Final_V") && !op.includes("!.tran "), "DC file uses current title and circuit");
   get("markdownDownload").click();
   const report = await download;
-  check(report.includes("# Rail startup") && report.includes("±20 mV") && report.includes("Latest") && report.includes("Delay check") && report.includes("G311P838"), "timing report");
+  check(report.includes("# Rail startup") && report.includes("±20 mV") && report.includes("Latest") && report.includes("Delay check")
+    && report.includes("G311P838") && report.includes("22.5 V (90% of rating)") && report.includes("15.40%"), "timing report");
   get("copyPartsList").click();
   const bom = get("partsListCopyFallback").value;
-  check(bom.startsWith("REF DES\t") && bom.includes("\tR0805\t") && bom.includes("\nC1\t1\t") && bom.includes("\tC0805\t"), "BOM clipboard fallback");
+  check(bom.startsWith("REF DES\t") && bom.includes("\tR0805\t") && bom.includes("\nC1\t1\t") && bom.includes("\tC0805\t")
+    && bom.includes("25 V, X7R") && bom.includes("14.67%"), "BOM retains part rating and shows derated stress");
   get("characteristicsToggle").click();
   get("copyCharacteristics").click();
   check(get("characteristicsFallback").value.includes("Threshold delay\t7 ms"), "characteristics clipboard fallback");
@@ -343,13 +410,17 @@ async function testPage() {
   const saved = d.querySelectorAll(".memory-restore");
   check(saved.length >= 2, "autosave");
   const savedId = saved[0].dataset.memoryRestore;
+  await derate(50);
   change(family, "kam");
   change(get("target"), "2ms");
   query("[data-mode=discharge]").click();
   query(`[data-memory-restore="${savedId}"]`).click();
   await waitFor(() => delay() === "7 ms");
   check(delay() === "7 ms" && get("target").value === "7" && resistance.readOnly && family.value === "g311p838" && get("initialTolerance").value === "absolute", "recall recalculates and restores inputs");
+  check(capButton.textContent.includes("90% of rating") && capRow().includes("14.67%"), "recall restores capacitor limit");
   get("calculatorMemory").open = false;
+  get("chartTitle").dispatchEvent(new w.MouseEvent("click"));
+  query("[data-plot=voltage]").click();
   for (const width of [1180, 780, 390, 320]) {
     frame.width = width;
     await sleep(120);
@@ -359,14 +430,17 @@ async function testPage() {
       width + " LTspice picker fits and resets to transient");
     await closeSpice(get("ltspiceClose"));
     const frameBox = box(get("schematic"));
+    guideLabels(width + " voltage");
     check(d.documentElement.scrollWidth <= d.documentElement.clientWidth && frameBox.right <= width, width + " fits screen");
     check([...d.querySelectorAll("foreignObject")].every((node, i, list) => list.slice(i + 1).every(other => {
       const a = box(node), b = box(other);
       return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
     })), width + " editors do not overlap");
     if (width > 780) { placement(d, "narrow desktop"); continue; }
+    check(box(capButton).height >= 44, width + " touch-sized capacitor ratings");
     check(box(resistance).height >= 44 && box(card).height === 198 && box(stress).height >= 44, width + " compact controls");
-    check(query("[data-resistor-symbol]").getAttribute("width") === "38" && query("[data-output] circle").getAttribute("r") === "4", width + " compact symbols");
+    check(query("[data-resistor-symbol]").getAttribute("width") === "14" && query("[data-resistor-symbol]").getAttribute("height") === "38"
+      && query("[data-output] circle").getAttribute("r") === "4", width + " compact vertical symbols");
     cap.focus();
     check(Math.abs(box(get("capacitorOptions")).left - frameBox.left - 12) < 1 && box(capList.firstChild).height >= 44, width + " touch capacitor suggestions");
     key(cap, "Escape");
