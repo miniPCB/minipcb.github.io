@@ -88,6 +88,42 @@
     check(mode("inverting").getAttribute("aria-pressed") === "true" && !mode("non-inverting").disabled
       && get("resistance-3").value === "220" && get("resistance-3").parentElement.querySelector("select").value === "kΩ",
       "new circuits default to Inverting with a 220 kΩ optional shunt");
+    const blobUrls = new Map(), originalCreateObjectURL = win.URL.createObjectURL, originalRevokeObjectURL = win.URL.revokeObjectURL;
+    let schematicPayload;
+    win.URL.createObjectURL = blob => { const url = `blob:fixture/${blobUrls.size}`; blobUrls.set(url, blob); return url; };
+    win.URL.revokeObjectURL = () => {};
+    const captureSchematic = event => {
+      if (!event.target.download || !blobUrls.has(event.target.href)) return;
+      event.preventDefault();
+      schematicPayload = [event.target.download, blobUrls.get(event.target.href)];
+    };
+    doc.addEventListener("click", captureSchematic);
+    try {
+      const downloadSchematic = async () => {
+        schematicPayload = null;
+        get("ltspiceDownload").click();
+        const [filename, blob] = schematicPayload;
+        return { filename, asc: await blob.text() };
+      };
+      let { filename, asc } = await downloadSchematic();
+      check(filename.endsWith(".asc") && asc.startsWith("Version 4\r\n")
+        && asc.includes("SYMBOL npn ") && asc.includes("SYMBOL bi ") && asc.includes(".func PHOTO(ILED,VCE)")
+        && asc.includes(".op") && asc.includes(".meas op Collector_current_A PARAM I(RC)")
+        && asc.includes("R1 430 ohm +/-1%") && asc.includes("VDRIVER 3.3 V +/-0%")
+        && asc.includes("RECTANGLE Normal") && !asc.includes(".end"),
+        "LTspice downloads a complete schematic with a nominal operating-point report");
+      change("optocouplerPart", "ols449"); change("baseShunt", true); mode("non-inverting").click();
+      ({ filename, asc } = await downloadSchematic());
+      check(filename.endsWith(".asc") && asc.includes("SYMATTR InstName R3")
+        && asc.includes(".meas op Collector_emitter_V PARAM V(VPULLUP,OUT)")
+        && asc.includes(".meas op Base_emitter_V PARAM V(BASE,OUT)"),
+        "the non-inverting LTspice schematic follows the emitter output and base shunt");
+      mode("inverting").click(); change("baseShunt", false); change("optocouplerPart", "pc817");
+    } finally {
+      doc.removeEventListener("click", captureSchematic);
+      win.URL.createObjectURL = originalCreateObjectURL;
+      win.URL.revokeObjectURL = originalRevokeObjectURL;
+    }
     check(resistorPn(0) === "TNPW0805430RFEEA" && resistorPn(1) === "TNPW08054K70FEEA"
       && get("partsListRows").rows[0].cells[2].textContent.endsWith("25 ppm"),
       "the default BOM lists both exact TNPW matches and their decoded temperature coefficient");
@@ -456,12 +492,15 @@
       payload = [event.target.download, files.get(event.target.href)];
     });
     get("ltspiceDownload").click();
-    const cir = await payload[1].text();
-    check(payload[0] === "isolated_interface.cir" && cir.includes("QPHOTO C_INTERNAL BASE 0 PHOTO_NPN")
-      && cir.includes("R3 BASE 0 47000") && cir.includes("BPHOTO") && cir.includes("RREF IN_GND 0 1e6")
-      && cir.includes(".param RIN=") && cir.includes("R1 VDRIVER SENSE {RIN}") && cir.includes("VPULLUP VPULLUP 0 DC 5"),
-      "the netlist carries the diode, transistor, optical source, input resistance, and actual shunt");
-    const opticalGain = Number(cir.match(/^BPHOTO C_INTERNAL BASE I=\{([^*]+)/m)?.[1]);
+    const schematic = await payload[1].text();
+    check(payload[0] === "isolated_interface.asc" && schematic.startsWith("Version 4\r\n")
+      && schematic.includes("SYMATTR InstName QPHOTO") && schematic.includes("SYMATTR InstName DLED")
+      && schematic.includes("SYMATTR InstName BPHOTO") && schematic.includes("SYMATTR InstName RREF")
+      && schematic.includes(".param RIN=") && schematic.includes(".func PHOTO(ILED,VCE)")
+      && schematic.includes(".op") && schematic.includes(".meas op Collector_current_A PARAM I(RC)")
+      && schematic.includes(".meas op Output_V PARAM V(OUT)") && !schematic.includes(".end"),
+      "LTspice downloads a runnable schematic with its device model and operating-point report");
+    const opticalGain = Number(schematic.match(/^TEXT \d+ \d+ Left 2 !\.func PHOTO\(ILED,VCE\) \{([^*]+)/m)?.[1]);
     check(closeTo(opticalGain, (27.5 / 109) * 1.08 * (1 + 1 / 1.3) * 1.0002, 1e-9)
       && closeTo(opticalGain * .01 * (10 / 10.08) / (1 + 10 / 1.3) / 1.0002 * 15 / 27.5, .0003, .003),
       "the LTspice optical source follows the catalog ratio and the OLS449 lower photocurrent anchor");
@@ -512,11 +551,11 @@
       "the U1 checkbox opens the shunt in non-inverting mode without changing the topology");
     change("baseShunt", true);
     get("ltspiceDownload").click();
-    const emitterCir = await payload[1].text();
-    check(emitterCir.includes("R2 OUT 0 4700") && emitterCir.includes("RC VPULLUP C_INTERNAL 8")
-      && emitterCir.includes("QPHOTO C_INTERNAL BASE OUT PHOTO_NPN") && emitterCir.includes("R3 BASE OUT 47000")
-      && emitterCir.includes("RDARK C_INTERNAL OUT") && emitterCir.includes("V(C_INTERNAL,OUT)")
-      && emitterCir.includes("Collector_emitter_V PARAM V(VPULLUP,OUT)"),
+    const emitterSchematic = await payload[1].text();
+    check(emitterSchematic.includes("SYMATTR InstName R2") && emitterSchematic.includes("SYMATTR InstName RC")
+      && emitterSchematic.includes("SYMATTR InstName QPHOTO") && emitterSchematic.includes("SYMATTR InstName R3")
+      && emitterSchematic.includes("SYMATTR InstName RDARK")
+      && emitterSchematic.includes(".meas op Collector_emitter_V PARAM V(VPULLUP,OUT)"),
       "the non-inverting LTspice model and measurements use the emitter as the local reference");
     get("markdownDownload").click();
     check((await payload[1].text()).includes("| Output topology | Non-inverting |"), "Markdown identifies the non-inverting output");

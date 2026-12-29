@@ -1352,34 +1352,156 @@
       || get("toolNav").offsetHeight !== parseFloat(document.documentElement.style.getPropertyValue("--nav-height"))) viewportChanged();
   }).observe(viewport);
 
-  function spiceNetlist(device) {
-    const { diode, nonInverting, shunt } = result;
-    const { forwardBeta, reverseBeta, saturationA, collectorOhms } = device.transistor;
+  function spicePhotoModel(device) {
+    const { nonInverting } = result;
+    const { forwardBeta } = device.transistor;
     const { lowKneeMa, highKneeMa, referenceMa, referenceV, estimatePct } = device.ctr;
     const normalized = (referenceMa / (referenceMa + lowKneeMa)) / (1 + referenceMa / highKneeMa);
     const factor = estimatePct / (100 * (forwardBeta + 1) * normalized) * (1 + photoKneeV / referenceV);
     const collector = nonInverting ? "VPULLUP" : "OUT", emitter = nonInverting ? "OUT" : "0";
-    const led = "max(V(VDRIVER,ANODE)/RIN,0)", vc = `max(V(C_INTERNAL,${emitter}),0)`;
-    const drive = `${factor}*${led}*(${led}/(${led}+${lowKneeMa / 1000}))/(1+${led}/${highKneeMa / 1000})*${vc}/(${vc}+${photoKneeV})`;
+    const functionLine = `.func PHOTO(ILED,VCE) {${factor}*ILED*(ILED/(ILED+${lowKneeMa / 1000}))/(1+ILED/${highKneeMa / 1000})*VCE/(VCE+${photoKneeV})}`;
+    const sourceValue = `I={PHOTO(max(V(VDRIVER,ANODE)/RIN,0),max(V(C_INTERNAL,${emitter}),0))}`;
+    return { collector, emitter, functionLine, sourceValue };
+  }
+
+  function spiceNetlist(device) {
+    const { diode, shunt } = result;
+    const { saturationA, collectorOhms, forwardBeta, reverseBeta } = device.transistor;
+    const photo = spicePhotoModel(device);
     return [
       `* ${title().replace(/[^\x20-\x7e]/g, "")} | ${device.partNumber}`,
       `* ${topologyLabels[state.topology]} output`,
       "* Nominal DC estimation model; RREF provides a numerical reference for the isolated input.",
       `.param RIN=${state.resistors[0].value}`,
+      photo.functionLine,
       `VDRIVER VDRIVER IN_GND DC ${state.drive}`, "R1 VDRIVER SENSE {RIN}", "VSENSE SENSE ANODE 0",
       "DLED ANODE IN_GND INPUT_LED", "RREF IN_GND 0 1e6",
       `VPULLUP VPULLUP 0 DC ${state.pullup}`,
-      `R2 ${nonInverting ? "OUT 0" : "VPULLUP OUT"} ${state.resistors[1].value}`,
-      `RC ${collector} C_INTERNAL ${collectorOhms}`,
-      `QPHOTO C_INTERNAL BASE ${emitter} PHOTO_NPN`, `BPHOTO C_INTERNAL BASE I={${drive}}`,
-      ...(device.leakageConductance ? [`RDARK C_INTERNAL ${emitter} ${1 / device.leakageConductance}`] : []),
-      ...(shunt ? [`R3 BASE ${emitter} ${shunt}`] : []),
+      `R2 ${result.nonInverting ? "OUT 0" : "VPULLUP OUT"} ${state.resistors[1].value}`,
+      `RC ${photo.collector} C_INTERNAL ${collectorOhms}`,
+      `QPHOTO C_INTERNAL BASE ${photo.emitter} PHOTO_NPN`, `BPHOTO C_INTERNAL BASE ${photo.sourceValue}`,
+      ...(device.leakageConductance ? [`RDARK C_INTERNAL ${photo.emitter} ${1 / device.leakageConductance}`] : []),
+      ...(shunt ? [`R3 BASE ${photo.emitter} ${shunt}`] : []),
       `.model INPUT_LED D(IS=${diode.saturation} N=${device.led.ideality} RS=${diode.seriesOhms} TNOM=${device.temperatureC})`,
       `.model PHOTO_NPN NPN(IS=${saturationA} BF=${forwardBeta} BR=${reverseBeta} TNOM=${device.temperatureC})`,
       `.temp ${device.temperatureC}`, ".options gmin=1e-13 abstol=1e-11 reltol=1e-4",
-      ".op", ".meas op LED_current_A PARAM I(VSENSE)", ".meas op Collector_current_A PARAM -I(VPULLUP)",
-      ".meas op Output_V PARAM V(OUT)", `.meas op Collector_emitter_V PARAM V(${collector},${emitter})`, ".end", ""
+      ".op", ".meas op LED_current_A PARAM I(VSENSE)", ".meas op Collector_current_A PARAM I(RC)",
+      ".meas op Output_V PARAM V(OUT)", `.meas op Collector_emitter_V PARAM V(${photo.collector},${photo.emitter})`,
+      `.meas op Base_emitter_V PARAM V(BASE,${photo.emitter})`, ".end", ""
     ].join("\n");
+  }
+
+  function ltspiceSchematic(device) {
+    const { diode, shunt, nonInverting } = result;
+    const photo = spicePhotoModel(device), wires = [], flags = [], symbols = [], texts = [];
+    const wire = (x1, y1, x2, y2) => { if (x1 !== x2 || y1 !== y2) wires.push(`WIRE ${x2} ${y2} ${x1} ${y1}`); };
+    const flag = (x, y, node) => flags.push(`FLAG ${x} ${y} ${node}`);
+    const resistor = (name, value, x, originY) => symbols.push(
+      `SYMBOL res ${x - 16} ${originY} R0`, `SYMATTR InstName ${name}`, `SYMATTR Value ${value}`);
+    const resistorNote = index => {
+      const part = state.resistors[index];
+      return `R${index + 1} ${part.value} ohm +/-${part.tolerance}%${part.mpn ? `; selected MPN ${part.mpn}` : ""}`;
+    };
+    const voltage = (name, value, x, originY) => symbols.push(
+      `SYMBOL voltage ${x} ${originY} R0`, "WINDOW 123 0 0 Left 0", "WINDOW 39 0 0 Left 0",
+      `SYMATTR InstName ${name}`, `SYMATTR Value ${value}`);
+    const ascii = value => value.normalize("NFKD").replace(/[^\x20-\x7e]|\\/g, "").trim();
+    const note = (x, y, value) => texts.push(`TEXT ${x} ${y} Left 2 ;${ascii(value)}`);
+    const directive = (x, y, value) => texts.push(`TEXT ${x} ${y} Left 2 !${value}`);
+
+    wire(160, 256, 352, 256);
+    wire(160, 256, 160, 464); wire(160, 544, 160, 672);
+    resistor("R1", state.resistors[0].value, 352, 272);
+    wire(352, 256, 352, 288); wire(352, 368, 352, 416);
+    voltage("VSENSE", 0, 352, 400);
+    wire(352, 496, 352, 528);
+    symbols.push("SYMBOL diode 336 528 R0", "SYMATTR InstName DLED", "SYMATTR Value INPUT_LED");
+    wire(352, 592, 352, 672);
+    voltage("VDRIVER", state.drive, 160, 448);
+    resistor("RREF", "1e6", 224, 688);
+    wire(160, 672, 352, 672); wire(224, 672, 224, 704);
+    flag(160, 256, "VDRIVER"); flag(352, 256, "VDRIVER");
+    flag(352, 416, "SENSE"); flag(352, 528, "ANODE");
+    flag(160, 672, "IN_GND"); flag(352, 672, "IN_GND"); flag(224, 784, "0");
+
+    const collectorY = nonInverting ? 448 : 576;
+    const baseY = collectorY + 48, emitterY = collectorY + 96;
+    voltage("VPULLUP", state.pullup, 640, 448);
+    wire(640, 256, nonInverting ? 800 : 960, 256);
+    wire(640, 256, 640, 464); wire(640, 544, 640, 768);
+    symbols.push(`SYMBOL npn 736 ${collectorY} R0`, "SYMATTR InstName QPHOTO", "SYMATTR Value PHOTO_NPN");
+    resistor("RC", device.transistor.collectorOhms, 800, nonInverting ? 288 : 464);
+    if (nonInverting) {
+      wire(800, 256, 800, 304); wire(800, 384, 800, collectorY);
+      wire(800, emitterY, 960, emitterY);
+      resistor("R2", state.resistors[1].value, 960, 608);
+      wire(960, emitterY, 960, 624); wire(960, 704, 960, 768);
+      if (device.leakageConductance) {
+        wire(800, collectorY, 1024, collectorY);
+        resistor("RDARK", 1 / device.leakageConductance, 1024, 480);
+        wire(1024, collectorY, 1024, 496);
+        wire(1024, 576, 1024, emitterY); wire(1024, emitterY, 800, emitterY);
+      }
+      wire(640, 768, 960, 768);
+      if (shunt) {
+        resistor("R3", shunt, 640, baseY - 16);
+        wire(736, baseY, 640, baseY);
+        wire(640, baseY + 80, 640, emitterY); wire(640, emitterY, 800, emitterY);
+      }
+    } else {
+      resistor("R2", state.resistors[1].value, 960, 288);
+      wire(960, 256, 960, 304); wire(960, 384, 960, 448);
+      wire(800, 448, 960, 448); wire(800, 448, 800, 480); wire(800, 560, 800, collectorY);
+      wire(800, emitterY, 800, 768);
+      wire(640, 768, 1024, 768);
+      if (device.leakageConductance) {
+        wire(800, collectorY, 1024, collectorY);
+        resistor("RDARK", 1 / device.leakageConductance, 1024, 608);
+        wire(1024, collectorY, 1024, 624);
+        wire(1024, 704, 1024, emitterY); wire(1024, emitterY, 800, emitterY);
+      }
+      if (shunt) {
+        resistor("R3", shunt, 640, baseY - 16);
+        wire(736, baseY, 640, baseY);
+        wire(640, baseY + 80, 640, emitterY); wire(640, emitterY, 800, emitterY);
+      }
+    }
+
+    symbols.push(`SYMBOL bi 880 ${collectorY} R0`, "SYMATTR InstName BPHOTO", `SYMATTR Value ${photo.sourceValue}`);
+    wire(800, collectorY, 880, collectorY);
+    wire(880, collectorY + 80, 880, baseY); wire(880, baseY, 736, baseY);
+    flag(640, 256, "VPULLUP"); flag(640, 768, "0");
+    flag(800, collectorY, "C_INTERNAL"); flag(736, baseY, "BASE");
+    flag(800, emitterY, nonInverting ? "OUT" : "0");
+    if (!nonInverting) flag(800, 448, "OUT");
+
+    note(96, 192, `miniPCB Optocoupler - ${title()}`);
+    note(128, 224, "Isolated LED input");
+    note(640, 224, `${topologyLabels[state.topology]} phototransistor output`);
+    note(96, 304, "RREF references the isolated input for DC convergence.");
+    note(96, 336, resistorNote(0));
+    note(96, 368, `VDRIVER ${state.drive} V +/-${state.driveTolerance}%; LED model from ${device.partNumber}.`);
+    note(640, 304, resistorNote(1));
+    note(640, 336, `VPULLUP ${state.pullup} V +/-${state.pullupTolerance}%.`);
+    note(640, 368, `RC ${device.transistor.collectorOhms} ohm; modeled ${device.partNumber} phototransistor.`);
+    if (shunt) note(640, 400, resistorNote(2));
+    note(96, 808, "Nominal DC model only; use calculator tolerance ranges for bounds.");
+    note(640, 808, "Run .op; read measurements in View > SPICE Error Log.");
+    texts.push("RECTANGLE Normal 64 176 544 832 2", "RECTANGLE Normal 576 176 1200 832 2",
+      "RECTANGLE Normal 64 864 1200 1360 2");
+    note(96, 888, "Simulation directives - nominal operating point");
+    let y = 928;
+    for (const line of [
+      `.param RIN=${state.resistors[0].value}`, photo.functionLine,
+      ".temp " + device.temperatureC, ".options gmin=1e-13 abstol=1e-11 reltol=1e-4",
+      `.model INPUT_LED D(IS=${diode.saturation} N=${device.led.ideality} RS=${diode.seriesOhms} TNOM=${device.temperatureC})`,
+      `.model PHOTO_NPN NPN(IS=${device.transistor.saturationA} BF=${device.transistor.forwardBeta} BR=${device.transistor.reverseBeta} TNOM=${device.temperatureC})`,
+      ".op", ".meas op LED_current_A PARAM I(VSENSE)", ".meas op Collector_current_A PARAM I(RC)",
+      ".meas op Output_V PARAM V(OUT)", `.meas op Collector_emitter_V PARAM V(${photo.collector},${photo.emitter})`,
+      `.meas op Base_emitter_V PARAM V(BASE,${photo.emitter})`
+    ]) { directive(96, y, line); y += 32; }
+    note(96, y + 16, "Exported values are nominal; tolerance analysis remains in the calculator.");
+    return ["Version 4", "SHEET 1 1328 1456", ...wires, ...flags, ...symbols, ...texts, ""].join("\r\n");
   }
 
   const mdEscape = value => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replaceAll("|", "\\|");
@@ -1409,7 +1531,7 @@
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
-  get("ltspiceDownload").addEventListener("click", () => download(spiceNetlist(activeDevice()), "cir", "text/plain;charset=utf-8"));
+  get("ltspiceDownload").addEventListener("click", () => download(ltspiceSchematic(activeDevice()), "asc", "text/plain;charset=utf-8"));
   get("markdownDownload").addEventListener("click", () => download(markdownReport(activeDevice()), "md", "text/markdown;charset=utf-8"));
   const logoReady = fetch("../logo.png").then(response => {
     if (!response.ok) return null;
