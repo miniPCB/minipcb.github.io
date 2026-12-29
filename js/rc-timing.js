@@ -1049,7 +1049,8 @@
     function timingGroup(key, x, y, width) {
       const sample = key === "sampleTime";
       const name = sample ? "RANDOM SAMPLE TIME" : "DELAY VARIABLES";
-      const lines = sample ? ["Pick any time to read", byCurrent ? "VCAP and V(R1)." : "VCAP and current."]
+      const lines = sample ? (byCurrent ? ["Sample VCAP and V(R1).", "V(R1) = I(t) × R1"]
+        : ["Pick any time to read", "VCAP and current."])
         : [byCurrent ? "Set the |I| limit" : "Set the VCAP threshold",
           inverse ? "and delay to size " + (state.find === "r" ? "R1." : "C1.") : "to find the delay."];
       timingGroups.push({ key, x, y, width, name, lines, color: sample ? "#d0acff" : "#ffd083" });
@@ -1190,9 +1191,12 @@
       svg(tile, "rect", { x, y, width: tileWidth, height, rx: 8, fill });
       svg(tile, "rect", { x, y: y + 8, width: 4, height: height - 16, rx: 2, fill: accent });
       const heading = label(tile, start, y + 21, caption, 16, accent);
-      if (key === "network") {
-        fit(label(tile, end, y + 21, "τ " + format(result.tau, "s"), 13, accent,
-          { "text-anchor": "end", "data-operating-value": "tau" }), end - start - heading.getComputedTextLength() - 8);
+      if (key === "network" || (key === "sample" && byCurrent)) {
+        const [quantity, text] = key === "network" ? ["tau", "τ " + format(result.tau, "s")]
+          : ["current", "I " + format(result.current, "A")];
+        fit(heading, (end - start) * 0.53);
+        fit(label(tile, end, y + 21, text, 13, accent,
+          { "text-anchor": "end", "data-operating-value": quantity }), end - start - heading.getComputedTextLength() - 8);
       }
       readings.forEach(({ key, name, value, bounds, unit }, index) => {
         const valueY = y + (paired ? 48 + index * 53 : height / 2 + 8);

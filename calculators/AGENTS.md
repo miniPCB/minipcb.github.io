@@ -825,7 +825,9 @@ an analysis. They do not need separate simulation buttons.
   (e × limit), including interior maxima in tolerance bounds.
 - Show **VSOURCE**, **RC NETWORK** with R1 and C1 and their full ranges,
   **TIME DELAY**, and **RANDOM SAMPLE** with VCAP and either I for voltage
-  timing or V(R1) = VSOURCE − VCAP for current timing. Carry temperature,
+  timing or V(R1) = I(t) × R1 = VSOURCE − VCAP for current timing. Show the
+  signed sample current beside the tile heading in current mode. Pair each
+  current with its own resistance when bounding V(R1). Carry temperature,
   aging and radiation allowances through the response and delay bounds.
   Use the shared resistor environment model and keep ordering tolerances
   and nominal components unchanged. Default additional drift to zero and

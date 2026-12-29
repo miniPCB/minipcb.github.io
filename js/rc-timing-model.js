@@ -10,7 +10,9 @@
     const x = time / (r * c), decay = Math.exp(-x), step = source - initial;
     // Avoid cancellation near either end of the step.
     const voltage = x < 0.5 ? initial - step * Math.expm1(-x) : source - step * decay;
-    return { voltage, current: step / r * decay, resistorVoltage: step * decay };
+    // Positive current runs from VSOURCE through R1 into C1, as in LTspice.
+    const current = step / r * decay;
+    return { voltage, current, resistorVoltage: current * r };
   }
 
   // First time the requested inequality is true, including t = 0.
@@ -53,6 +55,7 @@
           const point = sample(r, c, source, initial, t);
           include(voltage, point.voltage);
           include(current, point.current);
+          // Each current must be paired with the resistance that produced it.
           include(resistorVoltage, point.resistorVoltage);
         }
         // |I| = |step| exp(-t/RC) / R can peak inside the R interval.

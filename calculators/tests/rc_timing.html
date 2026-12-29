@@ -58,6 +58,8 @@ function checkModel() {
     const result = byCurrent(direction), sign = direction.mode === "charge" ? 1 : -1;
     near(result.delay, 0.01 * Math.log(4), direction.mode + " current delay");
     near(result.resistorVoltage, sign * 4 / Math.E, direction.mode + " signed resistor voltage");
+    near(result.resistorVoltage, result.current * current.resistors[0].value, direction.mode + " sampled I times R");
+    near(result.resistorVoltage + result.voltage, direction.source, direction.mode + " sum of series voltages");
     near(result.ranges.resistorVoltage[0], result.resistorVoltage, "sample drop interval");
     const c = RCTiming.size({ ...current, ...direction, find: "c" });
     near(byCurrent({ ...direction, capacitance: c }).delay, current.target, "inverse C from current");
@@ -76,6 +78,8 @@ function checkModel() {
     byCurrent({ sampleTimeTolerance: 50 }).sampleState === "uncertain", "sample status under current timing");
   const spread = byCurrent({ resistors: [{ value: 15000, tolerance: 50 }], currentThresholdTolerance: 10,
     sourceTolerance: 2, initialTolerance: 10, capacitanceTolerance: 10 });
+  near(spread.ranges.resistorVoltage[0], 3.8 * Math.exp(-current.sampleTime / (7500 * 0.9e-6)), "R1 drop at the low corner");
+  near(spread.ranges.resistorVoltage[1], 4.2 * Math.exp(-current.sampleTime / (22500 * 1.1e-6)), "R1 drop at the high corner");
   near(spread.ranges.delay[1], 4.2 / (Math.E * 0.00009) * 1.1e-6, "current delay maximum inside R interval");
   near(spread.ranges.delay[0], Math.min(...[7500, 22500].map(r => r * 0.9e-6 * Math.log(3.8 / (r * 0.00011)))),
     "earliest current crossing at limiting endpoint");
@@ -533,9 +537,9 @@ async function testPage() {
   check(delay() === "11.939 ms" && get("currentThresholdUnit").value === "µA" && !box(get("threshold")).width &&
     box(kind).height >= 44 && query("[data-curve=current]") && query("[data-threshold-window]"), "phone current selection, units and band");
   guideLabels("phone charging current");
-  check(reading("resistorVoltage") === "2.0016 V" && !query('[data-operating-value="current"]'), "sample switches to R1 voltage");
+  check(reading("resistorVoltage") === "2.0016 V" && reading("current") === "I 200.16 µA", "charging sample includes signed R1 current");
   query("[data-mode=discharge]").click();
-  check(delay() === "11.939 ms" && reading("resistorVoltage") === "-2.0016 V" &&
+  check(delay() === "11.939 ms" && reading("resistorVoltage") === "-2.0016 V" && reading("current") === "I -200.16 µA" &&
     query('[data-guide-label="threshold"]').textContent === "Threshold -100 µA", "signed current guide and drop during discharge");
   guideLabels("phone discharging current");
   change(trip, "0A");
@@ -586,6 +590,7 @@ async function testPage() {
   await waitFor(() => download);
   const currentSvg = new DOMParser().parseFromString(await download, "image/svg+xml");
   check(currentSvg.querySelector('[data-supply-card="Current threshold"]') &&
+    currentSvg.querySelector('[data-operating-value="current"]').textContent === reading("current") &&
     currentSvg.querySelector('[data-guide-label="threshold"]').textContent === "Threshold -100 µA" &&
     currentSvg.querySelector('[data-operating-range="r"]').textContent === range("r"), "signed threshold and full component range in image");
   await waitFor(() => query(".memory-entry[aria-current=true] .memory-restore")?.getAttribute("aria-label").includes("5 ms"));
