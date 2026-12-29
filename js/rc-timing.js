@@ -1136,7 +1136,6 @@
       wire(artwork, margin, divider, width - margin, divider, "#39586f");
     } else {
       wire(artwork, divider, 136, divider, tilesTop - 18, "#39586f");
-      label(artwork, margin, 146, "CIRCUIT", 14, muted);
     }
     for (const { key, x, y, width, name, color, lines } of timingGroups) {
       const caption = label(artwork, x, y - 54, name, 17, color, { "data-timing-group": key, "font-weight": 700 });
