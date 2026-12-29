@@ -1780,7 +1780,7 @@
 
   function ltspiceSchematic(model) {
     const wires = [], symbols = [], labels = new Map();
-    const box = layout(model.load, 256, 160, 64), railTop = 112;
+    const box = layout(model.load, 256, 160, 64), railTop = 272;
     const railBottom = railTop + Math.max(box.height, model.stack.length * 160);
     const sourceX = 96 + model.parallel.length * 192, loadX = sourceX + 160 + box.width / 2;
     labels.set("LOAD", [sourceX, railTop]); labels.set("0", [sourceX, railBottom]);
@@ -1842,9 +1842,10 @@
       ...model.resistors.map(({ name, from, to }) => `.meas op P_${name}_W PARAM V(${to === "0" ? from : `${from},${to}`})*I(${name})`)];
     const flags = [...labels].map(([name, [x, y]]) => `FLAG ${x} ${y} ${name}`);
     const title = model.title.replace(/[’‘]/g, "'").normalize("NFKD").replace(/[\u0300-\u036f]|[^\x20-\x7e]/g, "").trim() || "Ohm's Law";
-    return ["Version 4", `SHEET 1 ${loadX + box.width / 2 + 128} ${railBottom + 96 + directives.length * 32}`,
-      ...wires, ...flags, ...symbols, `TEXT 64 32 Left 2 ;${title}`,
-      ...directives.map((line, index) => `TEXT 64 ${railBottom + 64 + index * 32} Left 2 !${line}`), ""].join("\r\n");
+    return LTspiceExport.schematic({ calculator: "Ohm's Law", page: "ohms_law", build,
+      width: loadX + box.width / 2 + 128, height: railBottom + 96 + directives.length * 32 },
+      [...wires, ...flags, ...symbols, `TEXT 64 192 Left 2 ;${title}`,
+        ...directives.map((line, index) => `TEXT 64 ${railBottom + 64 + index * 32} Left 2 !${line}`)]);
   }
 
   function markdownReport(model) {

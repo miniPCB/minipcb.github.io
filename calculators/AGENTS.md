@@ -21,7 +21,7 @@ with a ready URL. Give icon-only actions accessible names and visible focus.
 | --- | --- | --- |
 | **Download circuit** | Top right inside the schematic frame, opposite the logo. Follow [Ohm’s Law](ohms_law.html) and [Voltage Divider](voltage_divider.html). Use a download icon and label in a 178 × 36 px desktop control, and a named 44 × 44 px icon on phones. | Open the branded format chooser for the circuit or selected preview displayed when activated. Offer SVG, PNG, JPEG and BMP and focus SVG initially. Name files from the committed title with `_circuit` and the format extension (`.svg`, `.png`, `.jpg`, `.bmp`). Close after a successful download. Close or Escape dismisses the picker, cancels pending generation and returns focus to the trigger. Show failures in the picker and let the user retry. |
 | **Download SVG ↓** / **SVG ↓** | Toolbar, where a direct SVG export is provided. | Immediately download the existing SVG with its established scope and filename. Preserve this action when adding Download circuit. |
-| **LTspice ↓** | Toolbar. | Directly download the current nominal circuit as a standalone LTspice `.asc` schematic. Include actual schematic symbols and connections, all required model and simulation directives, and an `.op` analysis with `.meas op` results so the file opens ready to run and report its operating point. Do not substitute a `.cir` text netlist. Keep the title, nominal values, topology and selected parts consistent with the displayed circuit; keep tolerance analysis in the calculator/report rather than implying it is simulated by `.op`. Where readable, frame and label the circuit and simulation directives to help orient first-time users. Give the button an accessible name that identifies the schematic file type. |
+| **LTspice ↓** | Toolbar. | Directly download the current nominal circuit as a standalone LTspice `.asc` schematic with the [source and download box](#exports-traceability-and-verification). Include actual schematic symbols and connections, all required model and simulation directives, and an `.op` analysis with `.meas op` results so the file opens ready to run and report its operating point. Do not substitute a `.cir` text netlist. Keep the title, nominal values, topology and selected parts consistent with the displayed circuit. Keep tolerance analysis in the calculator and report. Where readable, frame and label the circuit and simulation directives to help orient first-time users. Give the button an accessible name that identifies the schematic file type. |
 | **Markdown ↓** | Toolbar. | Directly download a `.md` report for the current circuit, including its title, calculated results, applicable tolerance ranges and source attribution. |
 | **Copy BOM** | In or next to the parts list. | Copy the displayed BOM as tab-separated text and show the manual-copy fallback when clipboard access fails. Follow the BOM conventions below. |
 | **Memory** | Left edge of the page, or bottom left on phones, with an entry count. | Open or close the saved calculation drawer. The drawer’s **×** and Escape close it and return focus to the tab. |
@@ -395,6 +395,18 @@ editing controls, drawers and parts reports outside the image. Use the shared
   timestamp and revision for the build stamp. Label local previews and
   unavailable metadata as unpublished, with analysis time shown separately
   from build time.
+- For every calculator, including new ones, use [LTspiceExport.schematic](../js/ltspice-export.js)
+  for the standalone source and download box at the top of each `.asc` file.
+  Pass the calculator name, page filename stem and the page's validated build.
+  Include miniPCB.com, the public calculator URL, the same UTC build time and
+  short commit shown on the page, and the full GitHub commit URL. Without a
+  verified build, show **Unpublished source** and the repository URL.
+  Capture the browser's UTC date and time on each download activation,
+  independently of build and analysis times. Refresh prebuilt links on use.
+  Keep the box in ASCII `TEXT` comments and a graphical `RECTANGLE`. Start the
+  title and drawing at y ≥ 176 so the box clears the circuit and directives.
+  Check [repeated downloads and both build states](tests/ltspice_export.html)
+  and verify that LTspice still reports the operating-point measurements.
 - Retain the stamp and full commit metadata in both full-workspace and framed
   SVGs, and the visible timestamp and short commit in PNG, JPEG and BMP where
   supported. Reserve header space for the logo, stamp and editable title,

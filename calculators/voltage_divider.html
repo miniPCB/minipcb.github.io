@@ -1071,6 +1071,7 @@
   <script src="../js/resistor-environment.js"></script>
   <script src="../js/divider-current-load.js"></script>
   <script src="../js/circuit-image-export.js"></script>
+  <script src="../js/ltspice-export.js"></script>
   <script src="../js/calculator-memory.js?v=20261204-size-units"></script>
   <script>
     "use strict";
@@ -3221,10 +3222,10 @@
       return { rows, measurements };
     }
 
-    function circuitLtspice(model) {
+    function circuitLtspice(model, downloadedAt) {
       const { state, trees, edges } = model, wires = [], flags = [], symbols = [], texts = [], points = new Map(), parts = new Map(edges.map(edge => [edge.part.id, edge]));
       const wire = (x1, y1, x2, y2) => { if (x1 !== x2 || y1 !== y2) wires.push(`WIRE ${x2} ${y2} ${x1} ${y1}`); };
-      const text = (x, y, value, directive = false) => texts.push(`TEXT ${x} ${y} Left 2 ${directive ? "!" : ";"}${String(value).replaceAll("°", "").replaceAll("±", "+/-").replace(/[\r\n]/g, " ")}`);
+      const text = (x, y, value, directive = false) => texts.push(`TEXT ${x} ${y} Left 2 ${directive ? "!" : ";"}${String(value).replaceAll("°", "").replaceAll("±", "+/-").replaceAll("·", "-").replace(/[\r\n]/g, " ")}`);
       const measure = node => {
         if (typeof node === "string") return { width: 256, height: 160 };
         const children = node.children.map(measure);
@@ -3251,13 +3252,14 @@
           wire(centers[0], y, centers.at(-1), y); wire(centers[0], y + height, centers.at(-1), y + height);
         }
       };
-      const top = measure(trees.r1), bot = measure(trees.r2), width = Math.max(top.width, bot.width), center = 256 + width / 2, middle = 96 + top.height + 32, bottom = middle + 32 + bot.height;
-      draw(trees.r1, 256 + (width - top.width) / 2, 96, top.width, top.height);
+      const top = measure(trees.r1), bot = measure(trees.r2), width = Math.max(top.width, bot.width), center = 256 + width / 2;
+      const railTop = 256, middle = railTop + top.height + 32, bottom = middle + 32 + bot.height;
+      draw(trees.r1, 256 + (width - top.width) / 2, railTop, top.width, top.height);
       draw(trees.r2, 256 + (width - bot.width) / 2, middle + 32, bot.width, bot.height);
-      wire(96, 96, center, 96); wire(96, 96, 96, 208); wire(96, 288, 96, bottom);
+      wire(96, railTop, center, railTop); wire(96, railTop, 96, railTop + 112); wire(96, railTop + 192, 96, bottom);
       wire(center, middle - 32, center, middle + 32);
-      symbols.unshift("SYMBOL voltage 96 192 R0", "WINDOW 123 0 0 Left 0", "WINDOW 39 0 0 Left 0", "SYMATTR InstName V1", `SYMATTR Value ${state.circuit.vin}`);
-      flags.push("FLAG 96 96 VTOP", `FLAG ${center} ${middle} VMID`, `FLAG 96 ${bottom} 0`, `FLAG ${center} ${bottom} 0`);
+      symbols.unshift(`SYMBOL voltage 96 ${railTop + 96} R0`, "WINDOW 123 0 0 Left 0", "WINDOW 39 0 0 Left 0", "SYMATTR InstName V1", `SYMATTR Value ${state.circuit.vin}`);
+      flags.push(`FLAG 96 ${railTop} VTOP`, `FLAG ${center} ${middle} VMID`, `FLAG 96 ${bottom} 0`, `FLAG ${center} ${bottom} 0`);
       for (const [name, [x, y]] of points) if (name.startsWith("N_")) flags.push(`FLAG ${x} ${y} ${name}`);
       if (state.circuit.rl !== null) { const loadX = 256 + width + 192; wire(center, middle, loadX, middle); resistor("RL", state.circuit.rl, loadX, middle, 160); flags.push(`FLAG ${loadX} ${middle + 160} 0`); }
       if (DividerCurrentLoad.enabled(state.circuit)) {
@@ -3265,8 +3267,9 @@
         const loadX = 256 + width + 192; wire(center, middle, loadX, middle); wire(loadX, middle, loadX, middle + 32); wire(loadX, middle + 112, loadX, middle + 160);
         symbols.push(`SYMBOL current ${loadX} ${middle + 32} R0`, "SYMATTR InstName ILOAD", `SYMATTR Value ${state.circuit.iload}`); flags.push(`FLAG ${loadX} ${middle + 160} 0`);
       }
-      text(48, 16, "miniPCB - " + (state.pair ? "selected combination preview (not applied)" : "displayed circuit"));
-      text(48, 48, "Analyzed: " + state.analyzedAt + " | https://www.minipcb.com/calculators/voltage_divider.html");
+      const title = byId("circuitTitle").value.normalize("NFKD").replace(/[^\x20-\x7e]|\\/g, "").trim() || "Voltage Divider";
+      text(64, 176, title + " - " + (state.pair ? "selected combination preview (not applied)" : "displayed circuit"));
+      text(64, 208, "Analyzed: " + state.analyzedAt);
       let y = bottom + 64; text(64, y, ".op", true);
       const report = circuitLtspiceReport(model);
       text(64, y += 32, "Operating Point Report - nominal exported design");
@@ -3286,7 +3289,8 @@
       }
       text(64, y += 32, ".options numdgt=15", true);
       for (const measurement of report.measurements) text(64, y += 32, measurement, true);
-      return ["Version 4", `SHEET 1 ${Math.max(1280, 256 + width + 512)} ${y + 96}`, ...wires, ...flags, ...symbols, ...texts, ""].join("\r\n");
+      return LTspiceExport.schematic({ calculator: "Voltage Divider", page: "voltage_divider", build: calculatorBuild,
+        downloadedAt, width: 256 + width + 512, height: y + 96 }, [...wires, ...flags, ...symbols, ...texts]);
     }
 
     function circuitMarkdown(model) {
@@ -3309,11 +3313,27 @@
       const files = [["ltspiceDownload", "text/plain;charset=utf-8", circuitLtspice], ["markdownDownload", "text/markdown;charset=utf-8", circuitMarkdown]];
       let model = null; try { model = circuitExportModel(state, mode); } catch (_) { /* Incomplete displayed circuits have no matching export. */ }
       for (const [id, type, generate] of files) {
-        const link = byId(id), previous = circuitDownloads.get(id);
-        let content = ""; try { if (model) content = generate(model); } catch (_) { /* Never offer a stale or partial file. */ }
-        if (!content) { link.hidden = true; link.removeAttribute("href"); if (previous) URL.revokeObjectURL(previous.url); circuitDownloads.delete(id); continue; }
-        if (content !== previous?.content) { const url = URL.createObjectURL(new Blob([content], { type })); link.href = url; circuitDownloads.set(id, { content, url }); if (previous) URL.revokeObjectURL(previous.url); }
-        link.hidden = false; link.title = state.pair ? "Download the selected combination preview shown in the SVG" : "Download the circuit shown in the SVG";
+        const link = byId(id);
+        function prepare(downloadedAt = new Date().toISOString()) {
+          const previous = circuitDownloads.get(id);
+          let content = ""; try { if (model) content = generate(model, downloadedAt); } catch (_) { /* Never offer a stale or partial file. */ }
+          if (!content) {
+            link.hidden = true; link.removeAttribute("href");
+            if (previous) URL.revokeObjectURL(previous.url);
+            circuitDownloads.delete(id);
+            return;
+          }
+          if (content !== previous?.content) {
+            const url = URL.createObjectURL(new Blob([content], { type }));
+            link.href = url; circuitDownloads.set(id, { content, url, downloadedAt });
+            if (previous) URL.revokeObjectURL(previous.url);
+          }
+          link.hidden = false;
+          link.title = state.pair ? "Download the selected combination preview shown in the SVG" : "Download the circuit shown in the SVG";
+        }
+        // Keep ready links stable across redraws, but stamp each activation (including Save link as).
+        prepare(circuitDownloads.get(id)?.downloadedAt);
+        if (id === "ltspiceDownload") link.onclick = link.oncontextmenu = model ? () => prepare() : null;
       }
     }
 

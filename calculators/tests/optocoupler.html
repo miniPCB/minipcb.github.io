@@ -109,6 +109,8 @@
       check(filename.endsWith(".asc") && asc.startsWith("Version 4\r\n")
         && asc.includes("SYMBOL npn ") && asc.includes("SYMBOL bi ") && asc.includes(".func PHOTO(ILED,VCE)")
         && asc.includes(".op") && asc.includes(".meas op Collector_current_A PARAM I(RC)")
+        && asc.includes(".meas op Collector_emitter_V PARAM V(OUT)\r\n")
+        && asc.includes(".meas op Base_emitter_V PARAM V(BASE)\r\n")
         && asc.includes("R1 430 ohm +/-1%") && asc.includes("VDRIVER 3.3 V +/-0%")
         && asc.includes("RECTANGLE Normal") && !asc.includes(".end"),
         "LTspice downloads a complete schematic with a nominal operating-point report");
@@ -118,6 +120,9 @@
         && asc.includes(".meas op Collector_emitter_V PARAM V(VPULLUP,OUT)")
         && asc.includes(".meas op Base_emitter_V PARAM V(BASE,OUT)"),
         "the non-inverting LTspice schematic follows the emitter output and base shunt");
+      check(asc.includes("FLAG 704 496 BASE") && asc.includes("WIRE 800 576 704 576")
+        && asc.includes("WIRE 800 544 800 576") && asc.includes("FLAG 960 544 OUT"),
+        "the shunt returns to the emitter without contacting the grounded supply lead");
       mode("inverting").click(); change("baseShunt", false); change("optocouplerPart", "pc817");
     } finally {
       doc.removeEventListener("click", captureSchematic);
@@ -500,7 +505,7 @@
       && schematic.includes(".op") && schematic.includes(".meas op Collector_current_A PARAM I(RC)")
       && schematic.includes(".meas op Output_V PARAM V(OUT)") && !schematic.includes(".end"),
       "LTspice downloads a runnable schematic with its device model and operating-point report");
-    const opticalGain = Number(schematic.match(/^TEXT \d+ \d+ Left 2 !\.func PHOTO\(ILED,VCE\) \{([^*]+)/m)?.[1]);
+    const opticalGain = Number(schematic.match(/^TEXT \d+ \d+ Left \d !\.func PHOTO\(ILED,VCE\) \{([^*]+)/m)?.[1]);
     check(closeTo(opticalGain, (27.5 / 109) * 1.08 * (1 + 1 / 1.3) * 1.0002, 1e-9)
       && closeTo(opticalGain * .01 * (10 / 10.08) / (1 + 10 / 1.3) / 1.0002 * 15 / 27.5, .0003, .003),
       "the LTspice optical source follows the catalog ratio and the OLS449 lower photocurrent anchor");

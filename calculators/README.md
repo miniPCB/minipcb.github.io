@@ -18,6 +18,7 @@ Paths are relative to the repository root. Copy the shared files once, then add 
 | [js/calculator-memory.js](../js/calculator-memory.js) | Memory drawer, autosave, and saved calculation recall. Use the version from the same checkout as the pages. |
 | [calculators/calculator-memory.css](calculator-memory.css) | Shared Memory drawer layout, menu, and resize controls. |
 | [js/circuit-image-export.js](../js/circuit-image-export.js) | Framed image exports for all four calculators. |
+| [js/ltspice-export.js](../js/ltspice-export.js) | LTspice sheet formatting, source attribution and download time for all four calculators. |
 | [calculators/circuit-image-export.css](circuit-image-export.css) | Framed download button and format chooser styling for LED Current and Optocoupler. |
 | [js/resistor-parts.js](../js/resistor-parts.js) | Local resistor catalog loader for part selection, footprint ratings, or both, depending on the calculator. |
 | [parts/index.json](../parts/index.json) | Catalog manifest and preferred-value series. Copy every family file listed in `families[].file`, relative to `parts/`. |
@@ -80,10 +81,13 @@ All four calculators read `calculators/build.json` from beside their HTML. For a
 
 The build stamp stays fixed while the circuit changes. The Voltage Divider also shows a separate analysis timestamp. The calculators show **Unpublished source** in local previews without valid build metadata. A plain server will not expand the checked-in [Jekyll template](build.json).
 
+Each LTspice schematic includes a box above the circuit with the public calculator URL, the browser's UTC download time and the build stamp. Published builds include the full commit URL. Unpublished builds identify the repository only.
+
 For a fork, update the corresponding source links as well as the metadata.
 
 - In [voltage_divider.html](voltage_divider.html), replace the original public calculator URL used in reports and CSV exports. Set `calculatorRepository` to the repository being published and update its commit URL pattern and accessible label for the destination Git host.
 - In [js/ohms-law.js](../js/ohms-law.js), [js/led-current.js](../js/led-current.js), and [js/optocoupler.js](../js/optocoupler.js), update the commit URLs in the schematic stamp and Markdown report for each tool you publish.
+- In [js/ltspice-export.js](../js/ltspice-export.js), set the repository, commit path and public calculator directory to match the deployed pages.
 - Keep manufacturer evidence links intact. If the build points to an upstream revision, ensure the timestamp, revision, and commit link all describe the build being served.
 
 ## GitLab Pages example
@@ -147,7 +151,7 @@ deploy-calculators:
       catalog = json.loads(manifest.read_text(encoding="utf-8"))
       files = [
           "logo.png", "favicon.png", "calculators/calculator-memory.css",
-          "calculators/circuit-image-export.css", "js/circuit-image-export.js",
+          "calculators/circuit-image-export.css", "js/circuit-image-export.js", "js/ltspice-export.js",
           "js/calculator-memory.js", "js/resistor-parts.js", manifest,
           *(manifest.parent / family["file"] for family in catalog["families"]),
       ]
@@ -167,6 +171,11 @@ deploy-calculators:
       public_base = (os.getenv("CALCULATORS_PUBLIC_BASE_URL") or os.environ["CI_PAGES_URL"]).rstrip("/")
       upstream_repository = "https://github.com/miniPCB/minipcb.github.io"
       commit_path = "/-/commit/"
+      spice = output / "js/ltspice-export.js"
+      source = spice.read_text(encoding="utf-8").replace(json.dumps(upstream_repository), json.dumps(repository))
+      source = source.replace("${repository}/commit/", "${repository}" + commit_path)
+      source = source.replace("https://www.minipcb.com/calculators/", public_base + "/calculators/")
+      spice.write_text(source, encoding="utf-8")
       for name in selected:
           if name not in standalone_scripts:
               continue
@@ -231,6 +240,7 @@ Serve the prepared output itself with `python -m http.server 8000 --directory pu
 4. **LED Current.** Choose a manufacturer LED in the device list and add a second LED in series. Edit the forward-voltage variation and try a parallel resistor branch. Confirm that Copy BOM includes the selected LED part number. Download a circuit SVG and LTspice `.asc` schematic.
 5. **Optocoupler.** Select OLS449, enable the base-emitter shunt in U1, and switch between Inverting and Non-inverting. Confirm that the driven and dark output ranges update, and that R3 follows the emitter. Edit both supply tolerances and check the resistor ratings. Download a circuit SVG and LTspice `.asc` schematic.
 6. Try the direct editors, Memory recall, and Circuit Characteristics on desktop and at phone width. Reload and recall a saved circuit. Check the Markdown report and use the in-frame Download circuit button to check SVG, PNG, JPEG and BMP output for the title, values, units, and attribution. Verify the direct toolbar SVG on Voltage Divider, LED Current, and Optocoupler and the parts-list copy where available.
+7. Download the same LTspice schematic twice. Check that the download time advances, the source matches the page, and the circuit still runs with operating-point measurements. The [schematic source checks](tests/ltspice_export.html) cover published and unpublished builds.
 
 For browser regression checks, keep [calculators/tests/](tests/) in the development tree and serve it over HTTP. Start with the [Voltage Divider](tests/mode_interactions.html), [Ohm’s Law](tests/ohms_law.html), [LED Current](tests/led_current.html), and [Optocoupler](tests/optocoupler.html) checks. The [build stamp](tests/calculator_stamp.html), framed export ([Voltage Divider](tests/frame_export.html), [LED Current and Optocoupler](tests/standalone_frame_export.html)), and [Memory drawer](tests/memory_drawer.html) checks cover shared workflows.
 

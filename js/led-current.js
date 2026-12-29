@@ -2319,7 +2319,7 @@
   }
 
   function ltspiceSchematic({ network, leds, voltage, title, directives }) {
-    const sourceX = 96, top = 112, step = 160, columnWidth = 256;
+    const sourceX = 96, top = 272, step = 160, columnWidth = 256;
     const layout = resistorLayout(network, columnWidth, step, 32);
     const stringX = 352 + (layout.width - columnWidth) / 2;
     const ledTop = top + layout.height, bottom = ledTop + leds.length * step;
@@ -2328,7 +2328,7 @@
     const symbols = [`SYMBOL voltage ${sourceX} ${upper - 16} R0`, "WINDOW 123 0 0 Left 0", "WINDOW 39 0 0 Left 0",
       "SYMATTR InstName V1", `SYMATTR Value ${voltage}`];
     const ascii = value => value.normalize("NFKD").replace(/[^\x20-\x7e]|\\/g, "").trim();
-    const notes = [`TEXT 64 32 Left 2 ;${ascii(title) || titleDefault}`];
+    const notes = [`TEXT 64 192 Left 2 ;${ascii(title) || titleDefault}`];
     function wire(x1, y1, x2, y2) {
       if (x1 !== x2 || y1 !== y2) wires.push(`WIRE ${x2} ${y2} ${x1} ${y1}`);
     }
@@ -2348,13 +2348,15 @@
       wire(stringX, y, stringX, y + 48);
       wire(stringX, y + 112, stringX, y + step);
       if (led.to !== "0") labels.set(led.to, [stringX, y + step]);
-      symbols.push(`SYMBOL LED ${stringX - 16} ${y + 48} R0`, "WINDOW 3 0 0 Left 0",
+      symbols.push(`SYMBOL LED ${stringX - 16} ${y + 48} R0`, "WINDOW 3 112 64 Left 1",
         `SYMATTR InstName ${led.name}`, `SYMATTR Value ${led.model}`);
       notes.push(`TEXT ${stringX + 96} ${y + 80} Left 2 ;${ascii(led.catalog ? led.label : led.label + " LED")}`);
     }
     const flags = [...labels].map(([node, [x, y]]) => `FLAG ${x} ${y} ${node}`);
-    return ["Version 4", `SHEET 1 ${624 + layout.width} ${bottom + 80 + directives.length * 32}`, ...wires, ...flags, ...symbols, ...notes,
-      ...directives.map((line, index) => `TEXT 64 ${bottom + 48 + index * 32} Left 2 !${line}`), ""].join("\r\n");
+    return LTspiceExport.schematic({ calculator: titleDefault, page: "led_current", build,
+      width: 624 + layout.width, height: bottom + 80 + directives.length * 32 },
+      [...wires, ...flags, ...symbols, ...notes,
+        ...directives.map((line, index) => `TEXT 64 ${bottom + 48 + index * 32} Left 2 !${line}`)]);
   }
 
   const modeName = { current: "Find Current", voltage: "Find Voltage", resistance: "Find Resistance" };

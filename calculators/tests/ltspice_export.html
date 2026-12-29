@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>LTspice schematic source checks</title>
+<style>body{font:16px system-ui}iframe{display:block;height:1000px;border:0}pre{white-space:pre-wrap}</style>
+<h1>LTspice schematic source checks</h1>
+<pre id="results" role="status">RUNNING</pre>
+<script>
+"use strict";
+const checks = [], failures = [];
+const published = { commit: "0123456789ABCDEF0123456789ABCDEF01234567", builtAt: "2026-11-04T18:20:30-07:00" };
+const repository = "https://github.com/miniPCB/minipcb.github.io";
+
+async function testCalculator(page, name, build) {
+  const frame = document.createElement("iframe");
+  frame.width = build ? 1440 : 390;
+  frame.title = name;
+  const check = (ok, label) => {
+    checks.push(page + (build ? " published " : " local ") + label);
+    if (!ok) failures.push(checks.at(-1));
+  };
+  try {
+    // Supply build.json before the calculator's startup fetch, leaving all other assets unchanged.
+    const url = new URL("../" + page + ".html", location.href);
+    const source = await (await fetch(url)).text();
+    const fixture = `<base href="${url}"><script>
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = (url, options) => url === "build.json"
+        ? Promise.resolve(Response.json(${JSON.stringify(build || { commit: "invalid", builtAt: published.builtAt })}))
+        : originalFetch(url, options);
+    <\/script>`;
+    frame.srcdoc = source.replace("<head>", "<head>" + fixture);
+    await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
+    const w = frame.contentWindow, d = frame.contentDocument, button = d.getElementById("ltspiceDownload");
+    await Promise.all([w.calculatorBuildReady, w.resistorCatalogReady, w.ledCatalogReady, w.optocouplerReady]);
+    let file;
+    d.addEventListener("click", event => {
+      if (!event.target.download?.endsWith(".asc")) return;
+      event.preventDefault();
+      file = fetch(event.target.href).then(response => response.text());
+    });
+    async function capture() {
+      file = null;
+      const start = Date.now();
+      button.click();
+      const asc = await file;
+      const time = asc.match(/;Downloaded \(UTC\): (\S+)/)?.[1];
+      check(time?.endsWith("Z") && Date.parse(time) >= start && Date.parse(time) <= Date.now(), "download time matches activation");
+      return { asc, time };
+    }
+    const first = await capture();
+    await new Promise(resolve => setTimeout(resolve, 40));
+    const second = await capture();
+    check(second.time > first.time && second.asc.replace(second.time, first.time) === first.asc, "only the download time changes on repeat");
+    const rows = first.asc.split("\r\n"), header = rows.slice(3, 8);
+    check(rows[0] === "Version 4" && Number(rows[1].split(" ")[2]) >= 1200 && rows[2] === "RECTANGLE Normal 64 16 1200 144 2"
+      && header.every(line => /^TEXT \d+ \d+ Left \d ;[ -~]+$/.test(line) && Number(line.split(" ")[2]) < 144)
+      && rows.slice(8).every(line => !/^(WIRE|FLAG|TEXT|SYMBOL|RECTANGLE) /.test(line)
+        || Number(line.split(" ")[/^(SYMBOL|RECTANGLE) /.test(line) ? 3 : 2]) >= 176),
+      "the source box contains only ASCII comments and clears the circuit");
+    check(header.join("\n").includes("miniPCB.com  |  " + name + " Calculator")
+      && header.includes(`TEXT 88 68 Left 1 ;https://www.minipcb.com/calculators/${page}.html`), "calculator identity and public URL");
+    const stamp = d.querySelector("a[data-build-commit]");
+    if (build) {
+      const commit = build.commit.toLowerCase(), href = repository + "/commit/" + commit;
+      check(stamp?.getAttribute("href") === href && header.some(line => line.endsWith(";Source: " + href))
+        && header.some(line => line.includes("2026-11-05 01:20:30 UTC  |  Commit: 0123456")), "build and full commit match the page");
+    } else {
+      check(!stamp && first.asc.includes(";Build: Unpublished source") && first.asc.includes(";Source: " + repository + "\r\n")
+        && !first.asc.includes("/commit/"), "invalid metadata gives only the repository and an unpublished label");
+    }
+    check(first.asc.includes("!.op\r\n") && first.asc.includes("!.meas op "), "operating point and measurements remain directives");
+  } finally { frame.remove(); }
+}
+
+(async () => {
+  for (const [page, name] of [["voltage_divider", "Voltage Divider"], ["ohms_law", "Ohm's Law"],
+    ["led_current", "LED Current"], ["optocoupler", "Optocoupler"]]) {
+    for (const build of [published, null]) {
+      try { await testCalculator(page, name, build); }
+      catch (error) { failures.push(page + " " + error.stack); }
+    }
+  }
+  const status = failures.length ? "FAIL" : "PASS";
+  document.body.dataset.status = status;
+  document.getElementById("results").textContent = JSON.stringify({ status, count: checks.length, failures, checks }, null, 2);
+})();
+</script>
+</html>
