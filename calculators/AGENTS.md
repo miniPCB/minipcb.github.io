@@ -21,7 +21,7 @@ with a ready URL. Give icon-only actions accessible names and visible focus.
 | --- | --- | --- |
 | **Download circuit** | Top right inside the schematic frame, opposite the logo. Follow [Ohm’s Law](ohms_law.html) and [Voltage Divider](voltage_divider.html). Use a download icon and label in a 178 × 36 px desktop control, and a named 44 × 44 px icon on phones. | Open the branded format chooser for the circuit or selected preview displayed when activated. Offer SVG, PNG, JPEG and BMP and focus SVG initially. Name files from the committed title with `_circuit` and the format extension (`.svg`, `.png`, `.jpg`, `.bmp`). Close after a successful download. Close or Escape dismisses the picker, cancels pending generation and returns focus to the trigger. Show failures in the picker and let the user retry. |
 | **Download SVG ↓** / **SVG ↓** | Toolbar, where a direct SVG export is provided. | Immediately download the existing SVG with its established scope and filename. Preserve this action when adding Download circuit. |
-| **LTspice ↓** | Toolbar. | Directly download the current nominal circuit as a standalone LTspice `.asc` schematic with the [source and download box](#exports-traceability-and-verification). Include actual schematic symbols and connections, all required model and simulation directives, and an `.op` analysis with `.meas op` results so the file opens ready to run and report its operating point. Do not substitute a `.cir` text netlist. Keep the title, nominal values, topology and selected parts consistent with the displayed circuit. Keep tolerance analysis in the calculator and report. Where readable, frame and label the circuit and simulation directives to help orient first-time users. Give the button an accessible name that identifies the schematic file type. |
+| **LTspice ↓** | Toolbar. | Download the current nominal circuit as a standalone LTspice `.asc` schematic with the [source and download box](#exports-traceability-and-verification). Download directly for a single analysis. For multiple analyses, open one simulation chooser like [RC Timing](rc_timing.html) and focus the analysis that answers the calculator's main question. Give the button an accessible name that identifies the schematic file type. |
 | **Markdown ↓** | Toolbar. | Directly download a `.md` report for the current circuit, including its title, calculated results, applicable tolerance ranges and source attribution. |
 | **Copy BOM** | In or next to the parts list. | Copy the displayed BOM as tab-separated text and show the manual-copy fallback when clipboard access fails. Follow the BOM conventions below. |
 | **Memory** | Left edge of the page, or bottom left on phones, with an entry count. | Open or close the saved calculation drawer. The drawer’s **×** and Escape close it and return focus to the tab. |
@@ -472,6 +472,20 @@ interactive surfaces, chevrons, focus behavior and menus from the image.
 
 ### Exports, traceability and verification
 
+- Include actual LTspice schematic symbols and connections, required models,
+  the chosen simulation directive and its matching measurements. Provide
+  `.op` with `.meas op` for the operating point. Do not substitute a
+  `.cir` text netlist. Match the committed title, nominal values, topology
+  and selected parts. Keep tolerance analysis in the calculator and report.
+  Where readable, frame and label the circuit and simulation directives.
+- For multiple analyses, follow the branded Download circuit dialog with
+  one illustrated button per supported simulation. Include the circuit
+  title, plain-language descriptions and distinct filename suffixes.
+  Focus the primary choice on every open. Enter activates that choice,
+  and Tab reaches the alternatives. Generate the file when selected.
+  Close on success, keep failures retryable, and return focus to the
+  toolbar on download, Close or Escape. Opening or dismissing the chooser
+  alone must not download a file.
 - Use the repository's `logo.png`. Export the displayed circuit or selected
   preview with its committed title, real logo and build attribution. Embed
   assets for offline use and remove editing and action controls. Keep framed
@@ -497,7 +511,7 @@ interactive surfaces, chevrons, focus behavior and menus from the image.
   Keep the box in ASCII `TEXT` comments and a graphical `RECTANGLE`. Start the
   title and drawing at y ≥ 176 so the box clears the circuit and directives.
   Check [repeated downloads and both build states](tests/ltspice_export.html)
-  and verify that LTspice still reports the operating-point measurements.
+  and verify that LTspice reports the measurements for each analysis.
 - Retain the stamp and full commit metadata in both full-workspace and framed
   SVGs, and the visible timestamp and short commit in PNG, JPEG and BMP where
   supported. Reserve header space for the logo, stamp and editable title,
@@ -668,6 +682,14 @@ interactive surfaces, chevrons, focus behavior and menus from the image.
 
 ### RC Timing
 
+- Offer **Transient** first in the toolbar LTspice dialog. Show the
+  response direction and nominal delay, omitting the crossing marker when
+  there is no positive finite crossing. The `_transient.asc` file uses
+  VCAP(0) and measures the waveform with `.tran`. **Operating Point** shows
+  the final capacitor voltage. Its `_operating_point.asc` file solves the
+  settled DC circuit and evaluates the timing equations with `.meas op`.
+  Check the initial voltage, current sign and rising and falling delays in
+  LTspice. Keep both downloads in this one chooser.
 - [RC Timing](rc_timing.html) offers Find t, Find R and Find C for both
   Charging and Discharging. Find t reports the first time the selected
   threshold condition holds. In the inverse modes, size the nominal part

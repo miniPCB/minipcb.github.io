@@ -11,12 +11,12 @@ const checks = [], failures = [];
 const published = { commit: "0123456789ABCDEF0123456789ABCDEF01234567", builtAt: "2026-11-04T18:20:30-07:00" };
 const repository = "https://github.com/miniPCB/minipcb.github.io";
 
-async function testCalculator(page, name, build) {
+async function testCalculator(page, name, build, analysis = "op") {
   const frame = document.createElement("iframe");
   frame.width = build ? 1440 : 390;
   frame.title = name;
   const check = (ok, label) => {
-    checks.push(page + (build ? " published " : " local ") + label);
+    checks.push(page + " ." + analysis + (build ? " published " : " local ") + label);
     if (!ok) failures.push(checks.at(-1));
   };
   try {
@@ -41,8 +41,16 @@ async function testCalculator(page, name, build) {
     });
     async function capture() {
       file = null;
+      let action = button;
+      if (page === "rc_timing") {
+        button.click();
+        check(d.getElementById("ltspiceDialog").open && !file && d.activeElement.id === "transientDownload",
+          "opening the picker defaults to transient without downloading");
+        await new Promise(resolve => setTimeout(resolve, 40));
+        action = d.getElementById(analysis === "tran" ? "transientDownload" : "operatingPointDownload");
+      }
       const start = Date.now();
-      button.click();
+      action.click();
       const asc = await file;
       const time = asc.match(/;Downloaded \(UTC\): (\S+)/)?.[1];
       check(time?.endsWith("Z") && Date.parse(time) >= start && Date.parse(time) <= Date.now(), "download time matches activation");
@@ -69,7 +77,13 @@ async function testCalculator(page, name, build) {
       check(!stamp && first.asc.includes(";Build: Unpublished source") && first.asc.includes(";Source: " + repository + "\r\n")
         && !first.asc.includes("/commit/"), "invalid metadata gives only the repository and an unpublished label");
     }
-    check(first.asc.includes("!.op\r\n") && first.asc.includes("!.meas op "), "operating point and measurements remain directives");
+    if (analysis === "tran") {
+      check(first.asc.includes("!.tran ") && first.asc.includes("!.meas tran Delay_s WHEN") && !first.asc.includes("!.op\r\n"),
+        "transient simulation and crossing measurement remain directives");
+    } else {
+      check(first.asc.includes("!.op\r\n") && first.asc.includes("!.meas op ") && !first.asc.includes("!.tran "),
+        "operating point and measurements remain directives");
+    }
   } finally { frame.remove(); }
 }
 
@@ -77,8 +91,10 @@ async function testCalculator(page, name, build) {
   for (const [page, name] of [["voltage_divider", "Voltage Divider"], ["ohms_law", "Ohm's Law"],
     ["led_current", "LED Current"], ["optocoupler", "Optocoupler"], ["rc_timing", "RC Timing"]]) {
     for (const build of [published, null]) {
-      try { await testCalculator(page, name, build); }
-      catch (error) { failures.push(page + " " + error.stack); }
+      for (const analysis of page === "rc_timing" ? ["tran", "op"] : ["op"]) {
+        try { await testCalculator(page, name, build, analysis); }
+        catch (error) { failures.push(page + " " + analysis + " " + error.stack); }
+      }
     }
   }
   const status = failures.length ? "FAIL" : "PASS";

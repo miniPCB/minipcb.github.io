@@ -228,15 +228,44 @@ async function testPage() {
   check(Number(get("sampleTime").value) === 0 && d.activeElement === query("[data-plot-hit]"), "keyboard changes the sample and retains focus");
   key(query("[data-plot-hit]"), "ArrowRight");
   check(Number(get("sampleTime").value) > 0, "keyboard sample step");
-  let download;
-  w.HTMLAnchorElement.prototype.click = function () { download = w.fetch(this.href).then(response => response.text()); };
-  get("transientDownload").click();
+  let download, filename;
+  w.HTMLAnchorElement.prototype.click = function () {
+    filename = this.download;
+    download = w.fetch(this.href).then(response => response.text());
+  };
+  const spice = get("ltspiceDownload"), dialog = get("ltspiceDialog");
+  const transient = get("transientDownload"), dc = get("operatingPointDownload");
+  const closeSpice = async button => {
+    const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+    button.click();
+    await closed;
+    check(!dialog.open && d.activeElement === spice, "LTspice picker returns focus after " + button.id);
+  };
+  spice.click();
+  check(dialog.open && !download && d.activeElement === transient && dialog.contains(dc) && !get("frameExportDialog").open,
+    "one picker defaults to transient without downloading");
+  const wave = get("transientCurve").points;
+  check(wave[0].y < wave[wave.length - 1].y && get("transientResult").textContent.includes(delay())
+    && get("operatingPointResult").textContent === "VCAP 0 V", "falling preview shows current delay and DC voltage");
+  await closeSpice(get("ltspiceClose"));
+  check(!download, "dismiss without a file");
+  spice.click();
+  const createUrl = w.URL.createObjectURL;
+  w.URL.createObjectURL = () => { throw Error("Test URL failure"); };
+  transient.click();
+  w.URL.createObjectURL = createUrl;
+  check(dialog.open && !get("ltspiceError").hidden && d.activeElement === transient && !download, "failed LTspice export can retry");
+  await closeSpice(transient);
   const asc = await download;
-  check(asc.includes("G311P838ACX105K1R1"), "capacitor PN in schematic");
+  check(filename === "rc_timing_transient.asc" && asc.includes("G311P838ACX105K1R1"), "transient filename and capacitor PN");
   check(asc.includes("!.tran ") && asc.includes("FALL=1") && asc.includes("!.ic V(VCAP)") && asc.includes(";Downloaded (UTC)"), "falling transient export");
   query("[data-mode=charge]").click();
   change(get("threshold"), "3.3V");
   check(delay() === "Never" && !get("timingPrompt").hidden, "unreachable threshold");
+  spice.click();
+  check(get("ltspiceError").hidden && get("transientMarker").getAttribute("visibility") === "hidden"
+    && get("transientResult").textContent === "No crossing", "no stale error or fictitious crossing");
+  await closeSpice(get("ltspiceClose"));
   change(get("threshold"), "0V");
   check(delay() === "Already met", "already true");
   change(get("threshold"), "1.2V");
@@ -291,6 +320,14 @@ async function testPage() {
   get("titleInput").value = "Rail startup";
   get("titleEditor").requestSubmit();
   check(get("schematicTitle").textContent === "Rail startup" && d.activeElement === get("schematicTitle"), "title commit and focus");
+  spice.click();
+  check(get("ltspiceTitle").textContent === "Rail startup · Charging" && wave[0].y > wave[wave.length - 1].y
+    && get("transientMarker").getAttribute("visibility") === "visible" && get("transientResult").textContent === "Delay 7 ms",
+    "chooser reflects new title, direction and solution");
+  await closeSpice(dc);
+  const op = await download;
+  check(filename === "rail_startup_operating_point.asc" && op.includes(";Rail startup | Charging")
+    && op.includes("!.op\r\n") && op.includes("!.meas op Final_V") && !op.includes("!.tran "), "DC file uses current title and circuit");
   get("markdownDownload").click();
   const report = await download;
   check(report.includes("# Rail startup") && report.includes("±20 mV") && report.includes("Latest") && report.includes("Delay check") && report.includes("G311P838"), "timing report");
@@ -316,6 +353,11 @@ async function testPage() {
   for (const width of [1180, 780, 390, 320]) {
     frame.width = width;
     await sleep(120);
+    spice.click();
+    check(d.activeElement === transient && dialog.scrollWidth <= dialog.clientWidth && box(dialog).right <= width
+      && [transient, dc].every(choice => box(choice).height >= 44 && choice.scrollWidth <= choice.clientWidth),
+      width + " LTspice picker fits and resets to transient");
+    await closeSpice(get("ltspiceClose"));
     const frameBox = box(get("schematic"));
     check(d.documentElement.scrollWidth <= d.documentElement.clientWidth && frameBox.right <= width, width + " fits screen");
     check([...d.querySelectorAll("foreignObject")].every((node, i, list) => list.slice(i + 1).every(other => {

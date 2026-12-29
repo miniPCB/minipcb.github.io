@@ -6,7 +6,7 @@
   <meta name="description" content="Calculate startup delay, threshold crossing time, capacitor voltage and current for a charging or discharging RC network with tolerances.">
   <title>RC Timing Calculator | miniPCB</title>
   <link rel="icon" href="../favicon.png" type="image/png">
-  <link rel="stylesheet" href="rc_timing.css?v=20261229-placement">
+  <link rel="stylesheet" href="rc_timing.css?v=20261229-ltspice">
   <link rel="stylesheet" href="calculator-memory.css">
   <link rel="stylesheet" href="circuit-image-export.css">
   <script src="../js/calculator-memory.js?v=20261204-size-units" defer></script>
@@ -15,13 +15,13 @@
   <script src="../js/resistor-parts.js" defer></script>
   <script src="../js/capacitor-parts.js" defer></script>
   <script src="../js/rc-timing-model.js?v=20261229-solve" defer></script>
-  <script src="../js/rc-timing.js?v=20261229-placement" defer></script>
+  <script src="../js/rc-timing.js?v=20261229-ltspice" defer></script>
 </head>
 <body>
   <nav id="toolNav" class="tool-nav" aria-label="Tool navigation">
     <a href="../tools.html">Tools</a><span aria-hidden="true">/</span><span aria-current="page">RC Timing</span>
     <div class="exports">
-      <button id="ltspiceDownload" type="button" aria-label="Download LTspice operating point schematic (.asc)" disabled>LTspice ↓</button>
+      <button id="ltspiceDownload" type="button" aria-label="Download LTspice schematic (.asc)" aria-haspopup="dialog" aria-controls="ltspiceDialog" disabled>LTspice ↓</button>
       <button id="markdownDownload" type="button" aria-label="Download Markdown report" disabled>Markdown ↓</button>
       <button id="downloadCircuit" type="button" aria-label="Download circuit SVG" disabled>SVG ↓</button>
     </div>
@@ -86,10 +86,7 @@
         </div>
       </div>
       <p id="calculationStatus" class="notice" role="status" hidden></p>
-      <div class="plot-tools">
-        <p class="hint plot-help">Select the chart title to switch between voltage and current. Select a point to set the sample time.</p>
-        <button type="button" id="transientDownload" aria-label="Download LTspice transient schematic (.asc)">Transient .asc ↓</button>
-      </div>
+      <p class="hint plot-help">Select the chart title to switch between voltage and current. Select a point to set the sample time.</p>
       <details class="model-notes">
         <summary>How the timing model works</summary>
         <div id="modelNotes">
@@ -101,7 +98,8 @@
           <p>Ranges use independent input limits. Sample time uncertainty affects the sampled voltage and current. Time ranges exclude negative times. Choose Custom to enter a fixed voltage or time uncertainty, including for a nominal value of zero.</p>
           <p>Use effective capacitance at the operating bias and temperature. The model assumes an ideal step and a high-impedance enable input. Source rise time, leakage, ESR, input loading and device propagation delay are excluded.</p>
           <p>Capacitor choices follow the KYOCERA AVX <a href="https://datasheets.kyocera-avx.com/AutoMLCCKAM.pdf" target="_blank" rel="noopener">KAM automotive</a> and <a href="https://kyocera-avx.com/docs/Catalogs-Datasheets/Datasheets/AVX-S311P838.pdf" target="_blank" rel="noopener">G311P838 space</a> X7R tables. G311P838 has a lead-bearing finish. Ordering codes follow catalog rules and do not confirm stock or lot qualification. Check DC bias and temperature effects separately.</p>
-          <p>R1 stress compares the initial peak against continuous ratings. Check pulse capability separately. The toolbar LTspice file reports DC and calculated timing values. Use Transient .asc for a simulated waveform with the specified initial voltage.</p>
+          <p>R1 stress compares the initial peak against continuous ratings. Check pulse capability separately.</p>
+          <p>For startup delay, choose LTspice → Transient. It simulates the waveform from VCAP(0) and measures the threshold crossing. Operating Point solves the settled DC circuit and calculates timing from the RC equation. Both schematics use nominal values.</p>
         </div>
       </details>
       <details id="partsList" class="parts-list" open>
@@ -156,6 +154,43 @@
     <button type="button" role="menuitem" data-memory-action="delete">Delete calculation</button>
     <button id="memoryClear" type="button" role="menuitem" data-memory-action="clear">Clear memory</button>
   </div>
+
+  <dialog id="ltspiceDialog" class="frame-export-dialog" aria-labelledby="ltspiceHeading" aria-describedby="ltspiceTitle">
+    <div class="frame-export-header">
+      <img class="frame-export-brand" src="../logo.png" width="132" height="42" alt="miniPCB">
+      <button id="ltspiceClose" class="frame-export-close" type="button" aria-label="Close LTspice downloads">×</button>
+    </div>
+    <h2 id="ltspiceHeading">Download LTspice schematic</h2>
+    <p id="ltspiceTitle" class="frame-export-title"></p>
+    <div class="frame-export-formats" role="group" aria-label="Simulation type">
+      <button type="button" class="frame-export-format" id="transientDownload" style="--format-color:#54d2ff" autofocus>
+        <svg viewBox="0 0 80 48" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 4v39h69M6 23h69M29 4v39M52 4v39" stroke-width="1.5" opacity=".28"/>
+          <polyline id="transientCurve" stroke-width="3" stroke-linejoin="round"/>
+          <g id="transientMarker" stroke="#ffd083">
+            <path d="M6 0h69" stroke-width="1.5" stroke-dasharray="4 4"/>
+            <circle r="3.5" fill="#ffd083"/>
+          </g>
+        </svg>
+        <strong>Transient</strong>
+        <small>Waveform and threshold delay</small>
+        <span id="transientResult"></span>
+      </button>
+      <button type="button" class="frame-export-format" id="operatingPointDownload" style="--format-color:#6ee7ac">
+        <svg viewBox="0 0 80 48" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true">
+          <path d="M6 4v39h69M6 23h69M29 4v39M52 4v39" stroke-width="1.5" opacity=".28"/>
+          <path d="M6 20h68" stroke-width="3"/>
+          <path d="M46 5v38" stroke-width="1.5" stroke-dasharray="3 4"/>
+          <circle cx="46" cy="20" r="8" fill="#172a39" stroke-width="2"/>
+          <circle cx="46" cy="20" r="3" fill="currentColor"/>
+        </svg>
+        <strong>Operating Point</strong>
+        <small>Steady-state DC voltage and current</small>
+        <span id="operatingPointResult"></span>
+      </button>
+    </div>
+    <p id="ltspiceError" class="notice" role="alert" hidden></p>
+  </dialog>
 
   <dialog id="partSolve" class="component-dialog" aria-labelledby="partSolveTitle">
     <h2 id="partSolveTitle">Choose what to calculate</h2>

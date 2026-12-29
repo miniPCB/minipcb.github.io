@@ -1332,7 +1332,7 @@
     }
     get("partsListRows").hidden = get("characteristicsTable").hidden = invalid;
     schematic.toggleAttribute("data-invalid", invalid);
-    for (const id of ["ltspiceDownload", "transientDownload", "markdownDownload", "downloadCircuit", "schematicFrameDownload", "copyPartsList", "copyCharacteristics"]) {
+    for (const id of ["ltspiceDownload", "markdownDownload", "downloadCircuit", "schematicFrameDownload", "copyPartsList", "copyCharacteristics"]) {
       get(id).disabled = invalid;
     }
     if (save && !invalid && !drafts.size) memory?.schedule();
@@ -1478,13 +1478,61 @@
     anchor.href = url;
     anchor.download = `${stem}${suffix}.${extension}`;
     anchor.hidden = true;
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    try { anchor.click(); } finally {
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
   }
 
-  get("ltspiceDownload").addEventListener("click", () => download(ltspice(false), "asc", "text/plain"));
-  get("transientDownload").addEventListener("click", () => download(ltspice(true), "asc", "text/plain", "_transient"));
+  const spiceButton = get("ltspiceDownload"), spiceDialog = get("ltspiceDialog");
+  const transientButton = get("transientDownload"), spiceError = get("ltspiceError");
+  function previewSimulation() {
+    get("ltspiceTitle").textContent = title() + " · " + modesText[state.mode];
+    get("transientResult").textContent = result.delay === Infinity ? "No crossing"
+      : result.delay === 0 ? "Already met" : "Delay " + delayText(result.delay);
+    get("operatingPointResult").textContent = "VCAP " + format(state.source, "V");
+
+    // Normalize voltage to the icon height and time to RC, keeping late crossings in view.
+    const crossing = result.delay / result.tau, direction = Math.sign(state.source - state.initial);
+    const span = positive(crossing) ? Math.max(3.5, crossing * 1.2) : 3.5;
+    const y = t => 23 + direction * 15 * (2 * Math.exp(-t) - 1);
+    get("transientCurve").setAttribute("points", Array.from({ length: 69 }, (_, i) =>
+      `${6 + i},${y(span * i / 68).toFixed(2)}`).join(" "));
+    const marker = get("transientMarker");
+    marker.setAttribute("visibility", positive(crossing) ? "visible" : "hidden");
+    if (positive(crossing)) {
+      marker.setAttribute("transform", `translate(0 ${y(crossing)})`);
+      marker.querySelector("circle").setAttribute("cx", 6 + 68 * crossing / span);
+    }
+  }
+  spiceButton.addEventListener("click", () => {
+    if (spiceDialog.open) return;
+    previewSimulation();
+    spiceError.hidden = true;
+    spiceDialog.showModal();
+    transientButton.focus();
+  });
+  get("ltspiceClose").addEventListener("click", () => spiceDialog.close());
+  spiceDialog.addEventListener("keydown", event => {
+    if (event.key === "Escape") event.stopPropagation();
+  });
+  spiceDialog.addEventListener("close", () => {
+    if (!spiceDialog.open) spiceButton.focus({ preventScroll: true });
+  });
+  for (const choice of [transientButton, get("operatingPointDownload")]) {
+    choice.addEventListener("click", () => {
+      if (!spiceDialog.open || spiceButton.disabled) return;
+      const transient = choice === transientButton;
+      try {
+        download(ltspice(transient), "asc", "text/plain", transient ? "_transient" : "_operating_point");
+        spiceDialog.close();
+      } catch {
+        spiceError.textContent = "The LTspice schematic could not be downloaded. Try again.";
+        spiceError.hidden = false;
+        choice.focus();
+      }
+    });
+  }
   get("markdownDownload").addEventListener("click", () => download(markdownReport(), "md", "text/markdown;charset=utf-8"));
 
   const logoReady = fetch("../logo.png").then(response => {
