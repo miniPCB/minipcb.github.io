@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Calculate startup delay, threshold crossing time, capacitor voltage and current for a charging or discharging RC network with tolerances.">
+  <title>RC Timing Calculator | miniPCB</title>
+  <link rel="icon" href="../favicon.png" type="image/png">
+  <link rel="stylesheet" href="rc_timing.css">
+  <link rel="stylesheet" href="calculator-memory.css">
+  <link rel="stylesheet" href="circuit-image-export.css">
+  <script src="../js/calculator-memory.js?v=20261204-size-units" defer></script>
+  <script src="../js/circuit-image-export.js?v=20261209-frame-download" defer></script>
+  <script src="../js/ltspice-export.js" defer></script>
+  <script src="../js/resistor-parts.js" defer></script>
+  <script src="../js/rc-timing-model.js" defer></script>
+  <script src="../js/rc-timing.js" defer></script>
+</head>
+<body>
+  <nav id="toolNav" class="tool-nav" aria-label="Tool navigation">
+    <a href="../tools.html">Tools</a><span aria-hidden="true">/</span><span aria-current="page">RC Timing</span>
+    <div class="exports">
+      <button id="ltspiceDownload" type="button" aria-label="Download LTspice operating point schematic (.asc)" disabled>LTspice ↓</button>
+      <button id="markdownDownload" type="button" aria-label="Download Markdown report" disabled>Markdown ↓</button>
+      <button id="downloadCircuit" type="button" aria-label="Download circuit SVG" disabled>SVG ↓</button>
+    </div>
+  </nav>
+
+  <main id="calculatorWorkspace" class="workspace">
+    <div class="mode-rail">
+      <nav class="mode-picker" aria-label="Capacitor response">
+        <button class="mode-choice" type="button" data-mode="charge" aria-pressed="true" aria-controls="schematic"><strong>Charge</strong><span>Rising VCAP</span></button>
+        <button class="mode-choice" type="button" data-mode="discharge" aria-pressed="false" aria-controls="schematic"><strong>Discharge</strong><span>Falling VCAP</span></button>
+      </nav>
+      <section class="delay-summary" aria-label="Threshold delay" aria-live="polite">
+        <h2 id="delayLabel">Threshold delay</h2>
+        <strong id="delayResult"></strong>
+        <div id="delayLimits"></div>
+        <p id="sampleStatus"></p>
+      </section>
+      <aside id="timingPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
+      <aside id="ratingsPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
+      <aside id="resistorCatalogPrompt" class="design-prompt design-prompt-info" role="status" hidden><h2></h2><p></p></aside>
+      <details class="sizing" id="sizing">
+        <summary>Set a target delay</summary>
+        <label for="target">Target time</label>
+        <div id="targetControls"></div>
+        <p id="targetRange"></p>
+        <p id="targetStatus" role="status"></p>
+        <p class="hint">Change one part to meet the nominal delay.</p>
+        <button type="button" id="useR"></button>
+        <button type="button" id="useC"></button>
+      </details>
+    </div>
+
+    <section class="diagram" aria-label="RC timing workspace">
+      <button type="button" id="viewToggle" aria-controls="schematicViewport" aria-pressed="false" hidden>Desktop view</button>
+      <div class="diagram-scroll">
+        <div class="schematic-viewport" id="schematicViewport">
+          <button id="schematicFrameDownload" class="frame-download" type="button" aria-label="Download framed circuit" aria-haspopup="dialog" aria-controls="frameExportDialog" disabled>
+            <svg width="20" height="24" viewBox="0 0 20 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v13m-5-5 5 5 5-5m-12 7v4h14v-4"/></svg>
+            <span>Download circuit</span>
+          </button>
+          <svg id="schematic" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="RC timing circuit"></svg>
+          <form id="titleEditor" class="schematic-title-editor" aria-label="Edit circuit title" hidden>
+            <input id="titleInput" type="text" aria-label="Circuit title" maxlength="72" autocomplete="off">
+            <button type="submit" aria-label="Apply title">✓</button>
+          </form>
+          <div id="resistorOptions" class="schematic-nearby" hidden>
+            <div class="schematic-nearby-label">Nearest catalog values</div>
+            <div id="resistorSuggestions" role="listbox" aria-label="Nearest catalog resistances"></div>
+          </div>
+        </div>
+      </div>
+      <p id="calculationStatus" class="notice" role="status" hidden></p>
+      <div class="plot-tools">
+        <div role="group" aria-label="Plot quantity">
+          <button type="button" data-plot="voltage" aria-pressed="true">VCAP(t)</button>
+          <button type="button" data-plot="current" aria-pressed="false">I(t)</button>
+        </div>
+        <button type="button" id="transientDownload" aria-label="Download LTspice transient schematic (.asc)">Transient .asc ↓</button>
+      </div>
+      <p class="hint plot-help">Select a point on the plot to set the sample time. Shading follows the response range, the amber threshold range and the violet sample window. Positive current flows into C1.</p>
+      <details class="model-notes">
+        <summary>How the timing model works</summary>
+        <div id="modelNotes">
+          <p>At t = 0, the source steps to VSOURCE and stays there. VCAP(0) is the capacitor voltage just before the step. Switching direction exchanges the two voltages and their tolerances when needed.</p>
+          <p>Charge measures the first time VCAP ≥ threshold. Discharge measures the first time VCAP ≤ threshold. A condition already met takes zero time. Approaching the threshold only as time tends to infinity counts as never reaching it.</p>
+          <p>τ = R1 × C1. VCAP(t) = VSOURCE + (VCAP(0) − VSOURCE) × exp(−t/τ). I(t) = (VSOURCE − VCAP(t)) / R1.</p>
+          <p>Ranges use independent input limits. Sample time uncertainty affects the sampled voltage and current. The target window is a separate design requirement. Time ranges exclude negative times. Choose Custom to enter a fixed voltage or time uncertainty, including for a nominal value of zero.</p>
+          <p>Use effective capacitance at the operating bias and temperature. The model assumes an ideal step and a high-impedance enable input. Source rise time, leakage, ESR, input loading and device propagation delay are excluded.</p>
+          <p>R1 stress compares the initial peak against continuous ratings. Check pulse capability separately. The toolbar LTspice file reports DC and calculated timing values. Use Transient .asc for a simulated waveform with the specified initial voltage.</p>
+        </div>
+      </details>
+      <details id="partsList" class="parts-list" open>
+        <summary id="partsListTitle">Parts list</summary>
+        <table aria-labelledby="partsListTitle">
+          <thead><tr><th scope="col">Ref Des</th><th scope="col">PN</th><th scope="col">Description</th><th scope="col">Pstress</th><th scope="col">Vstress</th></tr></thead>
+          <tbody id="partsListRows"></tbody>
+        </table>
+        <button id="copyPartsList" type="button" disabled>Copy BOM</button>
+        <p id="partsListStatus" class="hint" role="status" hidden></p>
+        <textarea id="partsListCopyFallback" rows="5" readonly spellcheck="false" aria-label="Parts list text to copy" hidden></textarea>
+      </details>
+    </section>
+
+    <details id="calculatorMemory" class="calculator-memory" hidden>
+      <summary class="edge-tab" aria-controls="memoryBody" aria-haspopup="menu" title="Memory actions: right-click, Shift+F10 or long press">
+        <svg class="memory-chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <span>Memory</span><span id="memoryCount">0</span>
+      </summary>
+      <div id="memoryBody" class="memory-body" role="region" aria-labelledby="memoryHeading">
+        <header class="drawer-header"><h2 id="memoryHeading">Memory</h2><button id="memoryClose" class="close" type="button" aria-label="Close calculation memory">×</button></header>
+        <p id="memoryStatus" class="memory-status" role="status"></p>
+        <ol id="memoryList" class="memory-list" aria-label="Saved calculations"></ol>
+      </div>
+      <div id="memoryResize" role="separator" tabindex="0" aria-label="Memory pane width" aria-orientation="vertical" aria-controls="calculatorMemory" aria-valuemin="220" aria-valuemax="520" aria-valuenow="300"></div>
+    </details>
+  </main>
+
+  <button id="characteristicsToggle" class="edge-tab characteristics-tab" type="button" aria-expanded="false" aria-controls="characteristicsDrawer">
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    <span>Circuit characteristics</span>
+  </button>
+  <aside id="characteristicsDrawer" class="characteristics-drawer" aria-labelledby="characteristicsHeading" aria-hidden="true" inert>
+    <header class="drawer-header">
+      <h2 id="characteristicsHeading">Circuit characteristics</h2>
+      <button id="copyCharacteristics" type="button" aria-label="Copy circuit characteristics">Copy</button>
+      <button id="characteristicsClose" class="close" type="button" aria-label="Close circuit characteristics">×</button>
+    </header>
+    <div class="characteristics-scroll" tabindex="0" aria-label="Circuit measurements">
+      <table id="characteristicsTable" aria-label="Circuit measurements"><tbody></tbody></table>
+      <p id="characteristicsStatus" class="hint" role="status" hidden></p>
+      <textarea id="characteristicsFallback" rows="8" readonly hidden aria-label="Circuit characteristics text to copy"></textarea>
+    </div>
+  </aside>
+
+  <div id="memoryMenu" class="memory-menu" role="menu" aria-label="Memory actions" hidden>
+    <p id="memoryMenuInfo" hidden></p>
+    <button type="button" role="menuitem" data-memory-action="restore">Restore calculation</button>
+    <button type="button" role="menuitem" data-memory-action="rename">Rename</button>
+    <button id="memorySave" type="button" role="menuitem" data-memory-action="save">Save now</button>
+    <button id="memoryAuto" type="button" role="menuitemcheckbox" aria-checked="true" data-memory-action="auto">Autosave</button>
+    <button type="button" role="menuitem" data-memory-action="delete">Delete calculation</button>
+    <button id="memoryClear" type="button" role="menuitem" data-memory-action="clear">Clear memory</button>
+  </div>
+
+  <dialog id="resistorRatings" class="component-dialog" aria-labelledby="resistorRatingsTitle">
+    <form id="resistorRatingsForm">
+      <h2 id="resistorRatingsTitle">Resistor ratings</h2>
+      <p id="resistorRatingsPart" class="hint"></p>
+      <div class="rating-fields">
+        <label>Power limit<select id="resistorPowerLimit"></select></label>
+        <label>Voltage limit<select id="resistorVoltageLimit"></select></label>
+      </div>
+      <p class="hint">R1 stress uses the peak at the start of the step. Check the resistor’s pulse rating separately.</p>
+      <table class="resistor-rating-table"><thead><tr><th scope="col">Quantity</th><th scope="col">Part rating</th><th scope="col">Design limit</th></tr></thead><tbody id="resistorRatingLimits"></tbody></table>
+      <details id="resistorRatingReference">
+        <summary>Ratings by footprint</summary>
+        <table class="resistor-rating-table"><thead><tr><th scope="col">Footprint</th><th scope="col">Rated power</th><th scope="col">Working voltage</th></tr></thead><tbody id="resistorReferenceRows"></tbody></table>
+        <a id="resistorRatingSource" target="_blank" rel="noopener" hidden>Manufacturer datasheet</a>
+      </details>
+      <div class="part-actions"><button type="submit">Apply</button><button id="resistorRatingsCancel" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="customTolerance" class="component-dialog" aria-labelledby="customToleranceTitle">
+    <form id="customToleranceForm">
+      <h2 id="customToleranceTitle">Custom tolerance</h2>
+      <label>Tolerance<input id="customToleranceInput" type="number" min="0" step="any" required autofocus></label>
+      <label>Unit<select id="customToleranceUnit"></select></label>
+      <div class="part-actions"><button type="submit">Apply</button><button id="cancelTolerance" type="button">Cancel</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

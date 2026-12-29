@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>RC Timing checks</title>
+<style>iframe { display: block; height: 1000px; border: 0; } pre { white-space: pre-wrap; }</style>
+<h1>RC Timing checks</h1>
+<pre id="results" role="status">RUNNING</pre>
+<script src="../../js/rc-timing-model.js"></script>
+<script>
+"use strict";
+let count = 0;
+const failures = [];
+function check(ok, label) { count++; if (!ok) failures.push(label); }
+function near(actual, expected, label) {
+  check(Math.abs(actual - expected) <= Math.max(1e-20, Math.abs(expected) * 1e-10), label + " (" + actual + " vs " + expected + ")");
+}
+const base = {
+  mode: "charge", source: 5, initial: 1, threshold: 3, sampleTime: 0.01, target: 0.02, capacitance: 1e-6,
+  sourceTolerance: 0, initialTolerance: 0, thresholdTolerance: 0, sampleTimeTolerance: 0, targetTolerance: 0,
+  capacitanceTolerance: 0, absolute: {}, resistors: [{ value: 10000, tolerance: 0 }]
+};
+function checkModel() {
+  const solve = changes => RCTiming.solve({ ...base, ...changes });
+  const rising = solve({}), falling = solve({ mode: "discharge", initial: 5, source: 1 });
+  near(rising.delay, 0.01 * Math.LN2, "halfway up");
+  near(falling.delay, rising.delay, "halfway down");
+  near(rising.voltage, 5 - 4 / Math.E, "sampled voltage");
+  near(falling.voltage, 1 + 4 / Math.E, "decaying voltage");
+  near(falling.current, -0.0004 / Math.E, "signed current");
+  near(rising.initialCurrent, 0.0004, "initial current");
+  near(solve({ capacitance: rising.targetC }).delay, base.target, "inverse C");
+  near(solve({ resistors: [{ value: rising.targetR, tolerance: 0 }] }).delay, base.target, "inverse R");
+  check(solve({ threshold: 1 }).delay === 0 && solve({ threshold: 0 }).delay === 0, "already at or above threshold");
+  check(solve({ threshold: 5, sampleTime: 10 }).sampleState === "missed", "rounded endpoint cannot trip");
+  check(solve({ threshold: 5 }).delay === Infinity && solve({ threshold: 6 }).delay === Infinity, "at or beyond asymptote");
+  check(solve({ source: 1 }).delay === Infinity && solve({ initial: 5 }).delay === 0, "zero step");
+  check(solve({ source: 0, initial: 5, mode: "discharge", threshold: 0 }).delay === Infinity, "falling asymptote");
+  check(solve({ initial: 4, source: 0 }).sampleState === "missed", "initially met then reversed");
+  const partial = solve({ source: 3.1, sourceTolerance: 5 });
+  check(partial.ranges.delay[0] > 0 && partial.ranges.delay[1] === Infinity, "partial reachability");
+  const varied = solve({ resistors: [{ value: 10000, tolerance: 10 }], capacitanceTolerance: 20,
+    sourceTolerance: 10, initialTolerance: 20, thresholdTolerance: 10, sampleTimeTolerance: 50, targetTolerance: 25 });
+  near(varied.ranges.delay[0], 0.0072 * Math.log((5.5 - 1.2) / (5.5 - 2.7)), "earliest trip");
+  near(varied.ranges.delay[1], 0.0132 * Math.log((4.5 - 0.8) / (4.5 - 3.3)), "latest trip");
+  near(varied.ranges.voltage[0], 4.5 - 3.7 * Math.exp(-0.005 / 0.0132), "low V with time tolerance");
+  near(varied.ranges.voltage[1], 5.5 - 4.3 * Math.exp(-0.015 / 0.0072), "high V with time tolerance");
+  check(varied.sampleState === "uncertain" && rising.sampleState === "met", "sample guarantee");
+  near(varied.ranges.target[0], 0.015, "target window");
+  const peak = solve({ resistors: [{ value: 10000, tolerance: 30 }] });
+  near(peak.ranges.current[1], 0.0004 / Math.E, "interior peak at R = t/C");
+  const zero = solve({ initial: 0, sampleTime: 0, absolute: { initial: 0.04, sampleTime: 0.001, target: 0.03 } });
+  check(zero.ranges.sampleTime[0] === 0 && zero.ranges.target[0] === 0, "nonnegative time bounds");
+  near(zero.ranges.voltage[0], -0.04, "absolute error around zero volts");
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function waitFor(test) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (test()) return;
+    await sleep(25);
+  }
+  throw Error("Timed out waiting for " + test);
+}
+async function testPage() {
+  const frame = document.createElement("iframe");
+  const url = new URL("../rc_timing.html", location.href);
+  const source = await (await fetch(url)).text();
+  // Exercise the production Memory adapter without touching the user's history.
+  const fixture = `<base href="${url}"><script>
+    const storage = new Map();
+    Object.defineProperty(window, "localStorage", { value: {
+      getItem(key) { return storage.get(key) ?? null; }, setItem(key, value) { storage.set(key, value); }
+    }});
+    Object.defineProperty(navigator, "clipboard", { value: null });
+  <\/script>`;
+  frame.width = 1440;
+  frame.srcdoc = source.replace("<head>", "<head>" + fixture);
+  await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
+  const w = frame.contentWindow, d = frame.contentDocument;
+  const get = id => d.getElementById(id), query = selector => d.querySelector(selector);
+  const change = (el, value) => {
+    el.value = value;
+    if (el.tagName === "INPUT") el.dispatchEvent(new w.Event("input", { bubbles: true }));
+    el.dispatchEvent(new w.Event("change", { bubbles: true }));
+  };
+  const key = (el, name) => el.dispatchEvent(new w.KeyboardEvent("keydown", { key: name, bubbles: true }));
+  const box = el => el.getBoundingClientRect();
+  await w.rcTimingReady;
+  const delay = () => get("delayResult").textContent;
+  check(delay() === "4.5199 ms" && get("delayLimits").textContent.includes("5.7108 ms"), "default startup interval");
+  check(query("[data-resistor-symbol]").getAttribute("width") === "52" && query("[data-resistor-symbol]").getAttribute("height") === "20", "full IEC symbol");
+  check(query("[data-capacitor-symbol]").querySelectorAll("line").length === 4 && query("[data-output] circle").getAttribute("r") === "5", "capacitor plates, leads and junction");
+  check(d.querySelectorAll("[data-operating-point]").length === 4 && query("[data-curve=voltage] polygon"), "four tiles and curve envelope");
+  check(box(query("[data-sample-window]")).width > 0 && box(query("[data-threshold-window]")).height > 0, "sample and threshold bands");
+  const resistance = get("resistance-1"), card = query(".resistor-card"), stress = query(".part-stress");
+  // A fractional workspace width can scale the SVG by a fraction of a CSS pixel.
+  const offset = el => Math.round(box(el).top - box(card).top);
+  check(card.offsetWidth === 252 && card.offsetHeight === 156 && offset(resistance) === 34, "full resistor card geometry");
+  check(offset(get("resistanceTolerance")) === 82 && offset(stress) === 126, "ratings and tolerance offsets");
+  check(get("source").offsetHeight === 34 && get("sourceTolerance").offsetHeight === 34, "voltage dimensions");
+  resistance.focus();
+  const panel = get("resistorOptions"), row = resistance.parentNode, choices = get("resistorSuggestions");
+  check(!panel.hidden && choices.childElementCount === 6 && choices.firstChild.lastChild.textContent === "exact", "six distinct recommendations and exact match");
+  check(Math.abs(box(panel).top - box(row).bottom - 4) < 1 && Math.abs(box(panel).width - box(row).width) < 1, "panel matches value and unit row");
+  resistance.value = "4.71k";
+  resistance.dispatchEvent(new w.Event("input"));
+  check(choices.firstChild.firstChild.textContent === "4.7 kΩ", "nearest suggestion follows typed suffix");
+  key(resistance, "ArrowDown");
+  check(d.activeElement === choices.firstChild, "suggestion keyboard focus");
+  choices.firstChild.click();
+  check(panel.hidden && resistance.value === "4.7" && get("resistance-1Unit").value === "kΩ", "apply suggestion and units");
+  const footprint = query('[aria-label="R1 footprint"]'), oldStress = stress.textContent;
+  change(footprint, "0402");
+  check(stress.textContent !== oldStress && resistance.value === "4.7", "package updates only ratings");
+  change(footprint, "0805");
+  check(stress.textContent === oldStress, "round trip package");
+  stress.focus();
+  stress.click();
+  check(get("resistorRatings").open && d.activeElement === get("resistorPowerLimit"), "ratings dialog focus");
+  change(get("resistorPowerLimit"), "25");
+  const ratingsClosed = new Promise(resolve => get("resistorRatings").addEventListener("close", resolve, { once: true }));
+  get("resistorRatingsCancel").click();
+  await ratingsClosed;
+  check(stress.textContent === oldStress && d.activeElement === stress, "cancel ratings preview");
+  change(resistance, "10kΩ");
+  change(get("capacitance"), "1000nF");
+  check(delay() === "4.5199 ms" && get("capacitanceUnit").value === "nF", "engineering suffixes");
+  change(get("sampleTime"), "0s");
+  check(query('[data-operating-value="voltage"]').textContent === "0 V", "zero sample");
+  change(get("initialTolerance"), "custom");
+  change(get("customToleranceUnit"), "mV");
+  get("customToleranceInput").value = 20;
+  const toleranceClosed = new Promise(resolve => get("customTolerance").addEventListener("close", resolve, { once: true }));
+  get("customToleranceForm").requestSubmit();
+  await toleranceClosed;
+  check(get("initialTolerance").selectedOptions[0].textContent === "±20 mV", "absolute tolerance at zero");
+  query("[data-mode=discharge]").click();
+  check(delay() === "10.116 ms" && get("source").value === "0" && get("sourceTolerance").value === "absolute", "swap both voltages and tolerances");
+  check(query('[data-operating-value="current"]').textContent.startsWith("-"), "negative discharge current");
+  query("[data-plot=current]").click();
+  check(query("[data-curve=current] polyline"), "current plot");
+  const hit = query("[data-plot-hit]");
+  hit.dispatchEvent(new w.MouseEvent("click", { clientX: box(hit).left + box(hit).width / 2 }));
+  check(Number(get("sampleTime").value) > 0, "curve updates sample time");
+  key(query("[data-plot-hit]"), "Home");
+  check(Number(get("sampleTime").value) === 0 && d.activeElement === query("[data-plot-hit]"), "keyboard changes the sample and retains focus");
+  key(query("[data-plot-hit]"), "ArrowRight");
+  check(Number(get("sampleTime").value) > 0, "keyboard sample step");
+  let download;
+  w.HTMLAnchorElement.prototype.click = function () { download = w.fetch(this.href).then(response => response.text()); };
+  get("transientDownload").click();
+  const asc = await download;
+  check(asc.includes("!.tran ") && asc.includes("FALL=1") && asc.includes("!.ic V(VCAP)") && asc.includes(";Downloaded (UTC)"), "falling transient export");
+  query("[data-mode=charge]").click();
+  change(get("threshold"), "3.3V");
+  check(delay() === "Never" && get("useR").disabled && !get("timingPrompt").hidden, "unreachable threshold");
+  change(get("threshold"), "0V");
+  check(delay() === "Already met" && get("useC").disabled, "already true");
+  change(get("threshold"), "1.2V");
+  get("sizing").open = true;
+  get("useR").click();
+  check(delay() === "5 ms", "size R");
+  change(get("target"), "7ms");
+  get("useC").click();
+  check(delay() === "7 ms", "size C");
+  change(get("capacitance"), "-1uF");
+  check(get("ltspiceDownload").disabled && get("capacitance").getAttribute("aria-invalid") === "true", "block invalid export");
+  key(get("capacitance"), "Escape");
+  check(!get("ltspiceDownload").disabled && delay() === "7 ms", "cancel invalid input");
+  key(get("schematicTitle"), "Enter");
+  get("titleInput").value = "Rail startup";
+  get("titleEditor").requestSubmit();
+  check(get("schematicTitle").textContent === "Rail startup" && d.activeElement === get("schematicTitle"), "title commit and focus");
+  get("markdownDownload").click();
+  const report = await download;
+  check(report.includes("# Rail startup") && report.includes("±20 mV") && report.includes("Latest") && report.includes("Target check"), "timing report");
+  get("copyPartsList").click();
+  const bom = get("partsListCopyFallback").value;
+  check(bom.startsWith("REF DES\t") && bom.includes("\tR0805\t") && bom.includes("\nC1\t1\t"), "BOM clipboard fallback");
+  get("characteristicsToggle").click();
+  get("copyCharacteristics").click();
+  check(get("characteristicsFallback").value.includes("Threshold delay\t7 ms"), "characteristics clipboard fallback");
+  key(get("characteristicsClose"), "Escape");
+  check(d.activeElement === get("characteristicsToggle"), "drawer Escape");
+  await waitFor(() => d.querySelectorAll(".memory-restore").length >= 2 && query(".memory-entry[aria-current=true]"));
+  const saved = d.querySelectorAll(".memory-restore");
+  check(saved.length >= 2, "autosave");
+  const savedId = saved[0].dataset.memoryRestore;
+  change(get("target"), "2ms");
+  query("[data-mode=discharge]").click();
+  query(`[data-memory-restore="${savedId}"]`).click();
+  await waitFor(() => delay() === "7 ms");
+  check(delay() === "7 ms" && get("target").value === "7" && get("initialTolerance").value === "absolute", "recall recalculates and restores inputs");
+  get("calculatorMemory").open = false;
+  for (const width of [1180, 780, 390, 320]) {
+    frame.width = width;
+    await sleep(120);
+    const frameBox = box(get("schematic"));
+    check(d.documentElement.scrollWidth <= d.documentElement.clientWidth && frameBox.right <= width, width + " fits screen");
+    check([...d.querySelectorAll("foreignObject")].every((node, i, list) => list.slice(i + 1).every(other => {
+      const a = box(node), b = box(other);
+      return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+    })), width + " editors do not overlap");
+    if (width > 780) continue;
+    check(box(resistance).height >= 44 && box(card).height === 198 && box(stress).height >= 44, width + " compact controls");
+    check(query("[data-resistor-symbol]").getAttribute("width") === "38" && query("[data-output] circle").getAttribute("r") === "4", width + " compact symbols");
+    resistance.focus();
+    check(Math.abs(box(panel).left - frameBox.left - 12) < 1 && Math.abs(box(panel).width - frameBox.width + 24) < 1
+      && box(choices.firstChild).height >= 44, width + " touch suggestions");
+    key(resistance, "Escape");
+    resistance.blur();
+  }
+  get("viewToggle").click();
+  check(!get("schematic").hasAttribute("data-compact") && delay() === "7 ms", "full schematic on phone");
+  get("viewToggle").click();
+  check(get("schematic").hasAttribute("data-compact") && delay() === "7 ms", "fit to screen preserves settings");
+  frame.remove();
+}
+(async () => {
+  try { checkModel(); await testPage(); } catch (e) { failures.push(e.stack || String(e)); }
+  document.getElementById("results").textContent = JSON.stringify({ status: failures.length ? "FAIL" : "PASS", count, failures });
+})();
+</script>
+</html>

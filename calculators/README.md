@@ -1,6 +1,6 @@
 # Moving the calculators to another website
 
-Voltage Divider, Ohm’s Law, LED Current, and Optocoupler run in the browser. You can publish any one or any combination on a static web host. Their calculations, catalogs, Memory, and downloads use local assets and browser APIs. The [GitLab Pages example](#gitlab-pages-example) automates the same copy steps.
+Voltage Divider, Ohm’s Law, LED Current, Optocoupler, and RC Timing run in the browser. You can publish any one or any combination on a static web host. Their calculations, catalogs, Memory, and downloads use local assets and browser APIs. The [GitLab Pages example](#gitlab-pages-example) automates the same copy steps.
 
 ## Files to copy
 
@@ -12,14 +12,15 @@ Paths are relative to the repository root. Copy the shared files once, then add 
 | Ohm’s Law | [calculators/ohms_law.html](ohms_law.html) | [calculators/ohms_law.css](ohms_law.css) and [js/ohms-law.js](../js/ohms-law.js). |
 | LED Current | [calculators/led_current.html](led_current.html) | [calculators/led_current.css](led_current.css), [js/led-current.js](../js/led-current.js), and [parts/LEDs/index.json](../parts/LEDs/index.json) with every file in its `files` list. Retain the uppercase `LEDs` directory name. |
 | Optocoupler | [calculators/optocoupler.html](optocoupler.html) | [calculators/optocoupler.css](optocoupler.css), [js/optocoupler.js](../js/optocoupler.js), and [parts/optocouplers/index.json](../parts/optocouplers/index.json) with every file in its `files` list. Each device file defines its package, pinout, electrical limits, model parameters, and datasheet source. |
+| RC Timing | [calculators/rc_timing.html](rc_timing.html) | [calculators/rc_timing.css](rc_timing.css), [js/rc-timing-model.js](../js/rc-timing-model.js), and [js/rc-timing.js](../js/rc-timing.js). Load the model before the page script. |
 
 | Shared file | Purpose |
 | --- | --- |
 | [js/calculator-memory.js](../js/calculator-memory.js) | Memory drawer, autosave, and saved calculation recall. Use the version from the same checkout as the pages. |
 | [calculators/calculator-memory.css](calculator-memory.css) | Shared Memory drawer layout, menu, and resize controls. |
-| [js/circuit-image-export.js](../js/circuit-image-export.js) | Framed image exports for all four calculators. |
-| [js/ltspice-export.js](../js/ltspice-export.js) | LTspice sheet formatting, source attribution and download time for all four calculators. |
-| [calculators/circuit-image-export.css](circuit-image-export.css) | Framed download button and format chooser styling for LED Current and Optocoupler. |
+| [js/circuit-image-export.js](../js/circuit-image-export.js) | Framed image exports for all calculators. |
+| [js/ltspice-export.js](../js/ltspice-export.js) | LTspice sheet formatting, source attribution and download time for all calculators. |
+| [calculators/circuit-image-export.css](circuit-image-export.css) | Framed download button and format chooser styling for LED Current, Optocoupler, and RC Timing. |
 | [js/resistor-parts.js](../js/resistor-parts.js) | Local resistor catalog loader for part selection, footprint ratings, or both, depending on the calculator. |
 | [parts/index.json](../parts/index.json) | Catalog manifest and preferred-value series. Copy every family file listed in `families[].file`, relative to `parts/`. |
 | [parts/resistors/vishay-tnpw-e3.json](../parts/resistors/vishay-tnpw-e3.json) and [parts/resistors/vishay-eh-m55342.json](../parts/resistors/vishay-eh-m55342.json) | The two families in the current manifest. Retain their source and revision fields. |
@@ -67,12 +68,13 @@ Memory is local to the browser profile and origin. A new path on the same origin
 | Ohm’s Law | `minipcb-ohms-law-memory-v1` |
 | LED Current | `minipcb-led-current-memory-v1` |
 | Optocoupler | `minipcb-optocoupler-memory-v1` |
+| RC Timing | `minipcb-rc-timing-memory-v1` |
 
 To keep editable snapshots across origins, save the current calculation and copy the complete JSON value for that key from the old origin’s Local Storage viewer in browser developer tools. On the new origin, close any open calculator tabs and use the landing page’s storage viewer to add the same key and value. Back up an existing destination value before replacing it. This copies one complete history. Open the calculator and confirm it can recall a saved circuit. Download Markdown or schematic reports separately when you only need a record of the circuit.
 
 ## Build and source attribution
 
-All four calculators read `calculators/build.json` from beside their HTML. For a published build, write plain JSON with these fields.
+All calculators read `calculators/build.json` from beside their HTML. For a published build, write plain JSON with these fields.
 
 | Field | Value |
 | --- | --- |
@@ -86,7 +88,7 @@ Each LTspice schematic includes a box above the circuit with the public calculat
 For a fork, update the corresponding source links as well as the metadata.
 
 - In [voltage_divider.html](voltage_divider.html), replace the original public calculator URL used in reports and CSV exports. Set `calculatorRepository` to the repository being published and update its commit URL pattern and accessible label for the destination Git host.
-- In [js/ohms-law.js](../js/ohms-law.js), [js/led-current.js](../js/led-current.js), and [js/optocoupler.js](../js/optocoupler.js), update the commit URLs in the schematic stamp and Markdown report for each tool you publish.
+- In [js/ohms-law.js](../js/ohms-law.js), [js/led-current.js](../js/led-current.js), [js/optocoupler.js](../js/optocoupler.js), and [js/rc-timing.js](../js/rc-timing.js), update the commit URLs in the schematic stamp and Markdown report for each tool you publish.
 - In [js/ltspice-export.js](../js/ltspice-export.js), set the repository, commit path and public calculator directory to match the deployed pages.
 - Keep manufacturer evidence links intact. If the build points to an upstream revision, ensure the timestamp, revision, and commit link all describe the build being served.
 
@@ -94,7 +96,7 @@ For a fork, update the corresponding source links as well as the metadata.
 
 This job packages the selected calculators, generates a landing page, rewrites navigation and attribution, and versions scripts and stylesheets by content. Use it in a dedicated calculator repository or incorporate the copy steps into your existing build. GitLab Pages serves the output from `public/`. [GitLab Pages guide](https://docs.gitlab.com/user/project/pages/) · [GitLab CI publish syntax](https://docs.gitlab.com/ci/yaml/#pagespublish)
 
-Put this in `.gitlab-ci.yml` on GitLab 17.10 or later. It publishes all four calculators by default. To publish a subset, set `CALCULATORS` to one or more comma-separated entry names. The valid names are `voltage_divider`, `ohms_law`, `led_current`, and `optocoupler`. For example, `CALCULATORS=led_current,optocoupler` publishes the two LED-based tools.
+Put this in `.gitlab-ci.yml` on GitLab 17.10 or later. It publishes all five calculators by default. To publish a subset, set `CALCULATORS` to one or more comma-separated entry names. The valid names are `voltage_divider`, `ohms_law`, `led_current`, `optocoupler`, and `rc_timing`. For example, `CALCULATORS=led_current,optocoupler` publishes the two LED-based tools.
 
 ```yaml
 deploy-calculators:
@@ -131,6 +133,10 @@ deploy-calculators:
               "Optocoupler Calculator",
               ["calculators/optocoupler.css", "js/optocoupler.js"],
           ),
+          "rc_timing": (
+              "RC Timing Calculator",
+              ["calculators/rc_timing.css", "js/rc-timing-model.js", "js/rc-timing.js"],
+          ),
       }
       device_indexes = {
           "led_current": Path("parts/LEDs/index.json"),
@@ -140,6 +146,7 @@ deploy-calculators:
           "ohms_law": "js/ohms-law.js",
           "led_current": "js/led-current.js",
           "optocoupler": "js/optocoupler.js",
+          "rc_timing": "js/rc-timing.js",
       }
       requested = os.getenv("CALCULATORS", ",".join(tools))
       selected = list(dict.fromkeys(name.strip() for name in requested.split(",") if name.strip()))
@@ -239,10 +246,11 @@ Serve the prepared output itself with `python -m http.server 8000 --directory pu
 3. **Ohm’s Law.** Confirm that 12 V across 1 kΩ produces 12 mA. Add series and parallel resistors, edit their values, tolerances, and footprints, and check dissipation and stress. Switch to a current source and verify the calculated load voltage and tolerance range.
 4. **LED Current.** Choose a manufacturer LED in the device list and add a second LED in series. Edit the forward-voltage variation and try a parallel resistor branch. Confirm that Copy BOM includes the selected LED part number. Download a circuit SVG and LTspice `.asc` schematic.
 5. **Optocoupler.** Select OLS449, enable the base-emitter shunt in U1, and switch between Inverting and Non-inverting. Confirm that the driven and dark output ranges update, and that R3 follows the emitter. Edit both supply tolerances and check the resistor ratings. Download a circuit SVG and LTspice `.asc` schematic.
-6. Try the direct editors, Memory recall, and Circuit Characteristics on desktop and at phone width. Reload and recall a saved circuit. Check the Markdown report and use the in-frame Download circuit button to check SVG, PNG, JPEG and BMP output for the title, values, units, and attribution. Verify the direct toolbar SVG on Voltage Divider, LED Current, and Optocoupler and the parts-list copy where available.
-7. Download the same LTspice schematic twice. Check that the download time advances, the source matches the page, and the circuit still runs with operating-point measurements. The [schematic source checks](tests/ltspice_export.html) cover published and unpublished builds.
+6. **RC Timing.** Check that the default rise reaches 1.2 V in about 4.52 ms. Switch to Discharge and verify that current becomes negative. Edit the threshold and sample tolerances, size a part for a target delay, and compare the transient LTspice result with the nominal crossing time.
+7. Try the direct editors, Memory recall, and Circuit Characteristics on desktop and at phone width. Reload and recall a saved circuit. Check the Markdown report and use the in-frame Download circuit button to check SVG, PNG, JPEG and BMP output for the title, values, units, and attribution. Verify the direct toolbar SVG on Voltage Divider, LED Current, Optocoupler, and RC Timing and the parts-list copy where available.
+8. Download the same LTspice schematic twice. Check that the download time advances, the source matches the page, and the circuit still runs with operating-point measurements. The [schematic source checks](tests/ltspice_export.html) cover published and unpublished builds.
 
-For browser regression checks, keep [calculators/tests/](tests/) in the development tree and serve it over HTTP. Start with the [Voltage Divider](tests/mode_interactions.html), [Ohm’s Law](tests/ohms_law.html), [LED Current](tests/led_current.html), and [Optocoupler](tests/optocoupler.html) checks. The [build stamp](tests/calculator_stamp.html), framed export ([Voltage Divider](tests/frame_export.html), [LED Current and Optocoupler](tests/standalone_frame_export.html)), and [Memory drawer](tests/memory_drawer.html) checks cover shared workflows.
+For browser regression checks, keep [calculators/tests/](tests/) in the development tree and serve it over HTTP. Start with the [Voltage Divider](tests/mode_interactions.html), [Ohm’s Law](tests/ohms_law.html), [LED Current](tests/led_current.html), [Optocoupler](tests/optocoupler.html), and [RC Timing](tests/rc_timing.html) checks. The [build stamp](tests/calculator_stamp.html), framed export ([Voltage Divider](tests/frame_export.html), [standalone calculators](tests/standalone_frame_export.html)), and [Memory drawer](tests/memory_drawer.html) checks cover shared workflows.
 
 Some integration checks expect the original site navigation, page markup, or GitHub attribution. The [broader divider suite](tests/voltage_divider.html) fetches [tools.html](../tools.html) and still expects the retired `.live-tag` heading. The [catalog integration test](tests/resistor_parts.html) loads [Part Number Radar](../part_number_radar.html). Copy the fixtures or adapt the assertions for the destination. The test pages can stay out of production.
 

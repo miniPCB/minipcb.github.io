@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>LED Current and Optocoupler frame export checks</title>
+<title>Standalone calculator frame export checks</title>
 <style>iframe { display: block; width: 1440px; height: 900px; border: 0; }</style>
-<h1>LED Current and Optocoupler frame export checks</h1>
+<h1>Standalone calculator frame export checks</h1>
 <pre id="results" role="status">RUNNING</pre>
 <script>
 "use strict";
@@ -27,7 +27,7 @@ async function testCalculator(page, directFilename, framedStem, drawingSelector)
   frame.title = page;
   await new Promise(resolve => { frame.onload = resolve; document.body.append(frame); });
   const w = frame.contentWindow, d = frame.contentDocument, get = id => d.getElementById(id);
-  await (w.optocouplerReady ?? w.ledCatalogReady);
+  await (w.rcTimingReady ?? w.optocouplerReady ?? w.ledCatalogReady);
   const direct = get("downloadCircuit"), trigger = get("schematicFrameDownload"), dialog = get("frameExportDialog");
   const schematic = get("schematic"), downloads = [];
   w.HTMLAnchorElement.prototype.click = function () {
@@ -103,6 +103,7 @@ async function testCalculator(page, directFilename, framedStem, drawingSelector)
   try {
     await testCalculator("led_current", "LED-Current.svg", "led_current", "[data-led]");
     await testCalculator("optocoupler", "optocoupler_calculator.svg", "optocoupler_calculator", "[data-optocoupler]");
+    await testCalculator("rc_timing", "rc_timing.svg", "rc_timing", "[data-capacitor-symbol]");
     results.textContent = `PASS ${checks} checks`;
   } catch (error) {
     results.textContent = `FAIL ${error.stack || error}`;

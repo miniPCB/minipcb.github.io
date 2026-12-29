@@ -1,0 +1,1314 @@
+(() => {
+  "use strict";
+  const titleDefault = "RC Timing";
+  const modesText = { charge: "Charge", discharge: "Discharge" };
+  const starts = {
+    version: 1, title: "", mode: "charge", source: 3.3, sourceTolerance: 5, initial: 0, initialTolerance: 0,
+    threshold: 1.2, thresholdTolerance: 5, sampleTime: 0.005, sampleTimeTolerance: 2,
+    capacitance: 1e-6, capacitanceTolerance: 10, target: 0.005, targetTolerance: 20, absolute: {},
+    resistors: [{ value: 10000, tolerance: 1, footprint: "0805" }], powerLimit: 100, voltageLimit: 100
+  };
+  const lead = 20;
+  const toleranceChoices = [0, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20];
+  const supplyToleranceChoices = [0, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20];
+  const ratingPercentages = [100, 90, 80, 75, 60, 50, 40, 25, 20, 10, 5, 1];
+  const stressMetrics = [["p", "Pstress"], ["v", "Vstress"]];
+  const tnpwId = "vishay-tnpw-e3";
+  const net = "#54d2ff", known = "#6ee7ac", calculated = "#ff8e8e", muted = "#a8bece";
+  const positive = value => Number.isFinite(value) && value > 0;
+  let state = structuredClone(starts), result, resistorCatalog, memory, logo, build;
+  let plot = "voltage", desktop = false;
+  const phone = matchMedia("(max-width: 780px)");
+  const get = id => document.getElementById(id);
+  const schematic = get("schematic"), viewport = schematic.parentElement;
+  const modes = Array.from(document.querySelectorAll(".mode-choice[data-mode]"));
+  const artwork = svg(schematic, "g"), editors = svg(schematic, "g", { "data-schematic-editors": "" });
+  const drafts = new Set();
+  const titleEditor = get("titleEditor"), titleInput = get("titleInput");
+  const title = (snapshot = state) => snapshot.title || titleDefault;
+  const format = (value, unit) => {
+    if (!Number.isFinite(value)) return "—";
+    if (!value) return `0 ${unit}`;
+    const scaled = [[1e9, "G"], [1e6, "M"], [1e3, "k"], [1, ""], [1e-3, "m"], [1e-6, "µ"], [1e-9, "n"], [1e-12, "p"], [1e-15, "f"]]
+      .find(([factor]) => Math.abs(value) >= factor);
+    return scaled ? `${Number((value / scaled[0]).toPrecision(5))} ${scaled[1]}${unit}` : `${value.toExponential(3)} ${unit}`;
+  };
+  const formatRange = (bounds, unit) => bounds?.every(Number.isFinite)
+    ? `${format(bounds[0], unit)} to ${format(bounds[1], unit)}` : "—";
+  const percent = value => Number.isFinite(value) ? `${value.toFixed(2)}%` : "—";
+  const scales = { "µV": 1e-6, mV: 1e-3, V: 1, "Ω": 1, "kΩ": 1e3, "MΩ": 1e6,
+    pF: 1e-12, nF: 1e-9, "µF": 1e-6, mF: 1e-3, F: 1, ns: 1e-9, "µs": 1e-6, ms: 1e-3, s: 1 };
+  const volts = ["µV", "mV", "V"], seconds = ["ns", "µs", "ms", "s"];
+  const fields = {
+    source: ["VSOURCE", "Final source voltage", volts],
+    initial: ["VCAP(0)", "Initial capacitor voltage", volts],
+    threshold: ["Threshold", "Enable voltage threshold", volts],
+    sampleTime: ["Sample time", "Sample time", seconds],
+    capacitance: ["C1", "C1 capacitance", ["pF", "nF", "µF", "mF", "F"]],
+    target: ["Target time", "Target delay", seconds]
+  };
+  const validValue = (id, value) => {
+    if (!Number.isFinite(value)) return false;
+    if (id === "resistance-1") return value >= 1e-6 && value <= 1e12;
+    if (id === "capacitance") return value >= 1e-15 && value <= 1e6;
+    if (id === "sampleTime" || id === "target") return (id === "target" ? value > 0 : value >= 0) && value <= 1e12;
+    return Math.abs(value) <= 1e6;
+  };
+  const delayText = value => value === Infinity ? "Never" : format(value, "s");
+  function delayRange([low, high]) {
+    if (low === Infinity) return "Never reached";
+    return high === Infinity ? `From ${delayText(low)} · no guarantee` : formatRange([low, high], "s");
+  }
+  const toleranceText = (key, snapshot = state) => snapshot.absolute[key] === undefined
+    ? `±${snapshot[key + "Tolerance"]}%` : "±" + format(snapshot.absolute[key], fields[key][2].at(-1));
+
+  function svg(host, name, attrs = {}, content) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (content !== undefined) node.textContent = content;
+    host.append(node);
+    return node;
+  }
+
+  function put(host, name, className, content) {
+    const node = document.createElement(name);
+    if (className) node.className = className;
+    if (content !== undefined) node.textContent = content;
+    host.append(node);
+    return node;
+  }
+
+  function options(select, values, labels = values) {
+    select.replaceChildren(...values.map((value, index) => new Option(labels[index], value)));
+  }
+
+  function card() {
+    const host = svg(editors, "foreignObject");
+    return { host, body: put(host, "div", "schematic-card") };
+  }
+
+  function position(node, x, y, width, height) {
+    for (const [key, value] of Object.entries({ x, y, width, height })) node.setAttribute(key, value);
+  }
+
+  function parseValue(text, unit, units) {
+    const match = text.trim().replace(/[μu]/g, "µ").replace(/ohms?$/i, "Ω")
+      .match(/^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(\S*)$/i);
+    if (!match) return { value: NaN };
+    const suffix = match[2];
+    if (suffix) {
+      unit = units.find(choice => choice === suffix || (choice.length > 1 && choice.slice(0, -1) === suffix))
+        ?? units.find(choice => choice.toLowerCase() === suffix.toLowerCase() && !/^mΩ?$/u.test(suffix));
+    }
+    return { unit, value: Number((Number(match[1]) * scales[unit]).toPrecision(14)) };
+  }
+
+  function quantity(body, id, label, units, read, write, resistorIndex) {
+    const row = put(body, "div", "quantity"), input = put(row, "input"), select = put(row, "select");
+    input.id = id;
+    input.type = "text";
+    input.inputMode = "decimal";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.setAttribute("aria-label", label);
+    select.id = id + "Unit";
+    select.setAttribute("aria-label", label + " unit");
+    options(select, units);
+    const parse = () => parseValue(input.value, select.value, units);
+    const readInput = () => parse().value;
+    let shown, original;
+    function update() {
+      if (drafts.has(input)) return;
+      const value = read();
+      if (shown !== value) select.value = value === 0 ? units.at(-1)
+        : units.findLast(unit => Math.abs(value) >= scales[unit]) ?? units[0];
+      shown = value;
+      input.value = Number((value / scales[select.value]).toPrecision(10));
+      input.removeAttribute("aria-invalid");
+    }
+    function commit() {
+      const { value, unit } = parse();
+      if (!validValue(id, value)) {
+        drafts.add(input);
+        input.setAttribute("aria-invalid", "true");
+        get("calculationStatus").textContent = label + " needs a valid " +
+          (id === "sampleTime" ? "nonnegative time." : units === volts ? "voltage." : "positive value.");
+        refresh(false);
+        return false;
+      }
+      drafts.delete(input);
+      select.value = unit;
+      shown = value;
+      write(value);
+      refresh();
+      return true;
+    }
+    input.addEventListener("focus", () => { original = select.value; });
+    input.addEventListener("input", () => {
+      drafts.add(input);
+      if (validValue(id, readInput())) input.removeAttribute("aria-invalid");
+      else input.setAttribute("aria-invalid", "true");
+      if (resistorIndex !== undefined) showSuggestions(resistorIndex);
+    });
+    input.addEventListener("change", commit);
+    input.addEventListener("blur", () => {
+      // Returning to the original input text can suppress the native change event.
+      if (drafts.has(input) && !input.hasAttribute("aria-invalid")) commit();
+    });
+    input.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        drafts.delete(input);
+        if (original) select.value = original;
+        refresh(false);
+        hideSuggestions();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        if (commit()) hideSuggestions();
+      }
+    });
+    select.addEventListener("change", () => {
+      if (commit() && resistorIndex !== undefined) showSuggestions(resistorIndex);
+    });
+    if (resistorIndex !== undefined) {
+      input.setAttribute("aria-controls", "resistorSuggestions");
+      input.addEventListener("focus", () => showSuggestions(resistorIndex));
+      input.addEventListener("keydown", event => {
+        if (event.key !== "ArrowDown") return;
+        event.preventDefault();
+        showSuggestions(resistorIndex);
+        get("resistorSuggestions").firstElementChild?.focus();
+      });
+    }
+    return { row, input, select, update, readInput };
+  }
+
+  const toleranceDialog = get("customTolerance"), toleranceInput = get("customToleranceInput");
+  const toleranceUnit = get("customToleranceUnit");
+  let toleranceTarget;
+  function toleranceControl(body, key, caption, presets, index) {
+    const select = put(body, "select", index === undefined ? "supply-tolerance" : "");
+    select.id = key + "Tolerance";
+    select.setAttribute("aria-label", caption + " tolerance");
+    const isR = index !== undefined;
+    const read = () => isR ? state.resistors[index].tolerance : state[key + "Tolerance"];
+    const update = () => {
+      const values = [...new Set([...presets, read()])].sort((a, b) => a - b);
+      options(select, values, values.map(v => `±${v}%`));
+      if (state.absolute[key] !== undefined) select.add(new Option(toleranceText(key), "absolute"));
+      select.add(new Option("Custom…", "custom"));
+      select.value = state.absolute[key] === undefined ? read() : "absolute";
+    };
+    function apply(value, unit = "%") {
+      if (isR) updateResistor(index, { tolerance: value });
+      else if (unit === "%") { delete state.absolute[key]; state[key + "Tolerance"] = value; }
+      else state.absolute[key] = value * scales[unit];
+      refresh();
+      if (isR && suggestionFor === index) showSuggestions(index);
+    }
+    select.addEventListener("change", () => {
+      if (select.value !== "custom") { if (select.value !== "absolute") apply(Number(select.value)); return; }
+      update();
+      toleranceTarget = { select, apply, key };
+      const units = isR || key === "capacitance" ? [] : fields[key][2];
+      options(toleranceUnit, ["%", ...units]);
+      const absolute = state.absolute[key];
+      toleranceUnit.value = absolute === undefined ? "%" : units.findLast(u => absolute >= scales[u]) ?? units[0];
+      toleranceInput.value = absolute === undefined ? read() : Number((absolute / scales[toleranceUnit.value]).toPrecision(12));
+      get("customToleranceTitle").textContent = caption + " tolerance";
+      toleranceInput.setCustomValidity("");
+      toleranceDialog.showModal();
+      toleranceInput.select();
+    });
+    return { select, update };
+  }
+
+  const cards = {};
+  for (const [key, [name, caption, units]] of Object.entries(fields)) {
+    const field = key === "target" ? { body: get("targetControls") } : card();
+    if (field.host) {
+      field.body.classList.add("supply-card");
+      put(field.body, "label", "component-header", name).htmlFor = key;
+    }
+    const q = quantity(field.body, key, caption, units, () => state[key], value => { state[key] = value; });
+    const tolerance = toleranceControl(field.body, key, caption, supplyToleranceChoices);
+    cards[key] = { ...field, q, update() { q.update(); tolerance.update(); } };
+  }
+  for (const control of [toleranceInput, toleranceUnit]) control.addEventListener("input", () => toleranceInput.setCustomValidity(""));
+  get("cancelTolerance").addEventListener("click", () => toleranceDialog.close());
+  toleranceDialog.addEventListener("close", () => {
+    if (toleranceDialog.open) return;
+    toleranceTarget?.select.focus({ preventScroll: true });
+    toleranceTarget = undefined;
+  });
+  get("customToleranceForm").addEventListener("submit", event => {
+    event.preventDefault();
+    if (!toleranceTarget) return;
+    const value = toleranceInput.valueAsNumber;
+    if (!Number.isFinite(value) || value < 0 || value > 1e12 || (toleranceUnit.value === "%" && value >= 100)) {
+      toleranceInput.setCustomValidity("Use a nonnegative tolerance below 100% or a valid absolute amount.");
+      toleranceInput.reportValidity();
+      return;
+    }
+    toleranceTarget.apply(value, toleranceUnit.value);
+    toleranceDialog.close();
+  });
+  const resistorCards = state.resistors.map((_, index) => {
+    const field = card(), id = `R${index + 1}`;
+    field.body.classList.add("resistor-card");
+    put(field.body, "div", "component-header", id);
+    const failure = put(field.body, "span", "resistor-failure", "FAIL");
+    failure.hidden = true;
+    failure.title = "Nominal resistor stress exceeds the design limit";
+    const q = quantity(field.body, `resistance-${index + 1}`, `${id} resistance`, ["Ω", "kΩ", "MΩ"],
+      () => state.resistors[index].value, value => updateResistor(index, { value }), index);
+    const meta = put(field.body, "div", "resistor-meta");
+    const tolerance = toleranceControl(meta, "resistance", id, toleranceChoices, index);
+    const footprint = put(meta, "select");
+    footprint.setAttribute("aria-label", id + " footprint");
+    options(footprint, ["0805"]);
+    footprint.addEventListener("change", () => {
+      updateResistor(index, { footprint: footprint.value });
+      refresh();
+      if (suggestionFor === index) showSuggestions(index);
+    });
+    const ratingButton = put(field.body, "button", "part-stress");
+    ratingButton.type = "button";
+    ratingButton.setAttribute("aria-label", `${id} Pstress and Vstress ratings and design limits`);
+    ratingButton.setAttribute("aria-haspopup", "dialog");
+    ratingButton.setAttribute("aria-controls", "resistorRatings");
+    ratingButton.addEventListener("click", event => openRatings(index, event.target.closest("[data-stress-metric]")?.dataset.stressMetric));
+    const stats = stressMetrics.map(([key, label]) => {
+      const cell = put(ratingButton, "span", "stress-cell");
+      cell.dataset.stressMetric = key;
+      put(cell, "span", "stress-label", label);
+      return put(cell, "span", "stress-value", "—");
+    });
+    return { ...field, id, q, tolerance, footprint, stats, failure, ratingButton };
+  });
+  function updateResistor(index, changes, catalogPart) {
+    const part = state.resistors[index];
+    if (Object.entries(changes).some(([key, value]) => part[key] !== value)) {
+      delete part.mpn;
+      delete part.tcrPpm;
+    }
+    Object.assign(part, changes);
+    if (catalogPart) {
+      part.mpn = catalogPart.mpn;
+      part.tcrPpm = catalogPart.tcrPpm;
+    }
+  }
+
+  function family() {
+    return resistorCatalog?.families.find(entry => entry.id === tnpwId);
+  }
+
+  function resistorCatalogOptions(footprint) {
+    const catalogFamily = family(), pkg = catalogFamily?.packages.find(entry => entry.case === footprint);
+    if (!pkg) return null;
+    const { defaults } = catalogFamily;
+    const tcrCode = pkg.limits.some(limit => limit.tcrCodes.includes(defaults.tcrCode))
+      ? defaults.tcrCode : pkg.limits[0]?.tcrCodes[0];
+    const packaging = catalogFamily.packaging.filter(entry =>
+      pkg.packagingCodes.includes(entry.code) && (!entry.tcrCodes || entry.tcrCodes.includes(tcrCode)));
+    const packing = packaging.find(entry => entry.code === defaults.packaging) ?? packaging[0];
+    return packing && tcrCode ? { package: pkg.code, tcrCode, packaging: packing.code } : null;
+  }
+
+  function exactResistorPart(part, footprint = part.footprint) {
+    const options = resistorCatalogOptions(footprint);
+    if (!options) return null;
+    try {
+      return ResistorParts.evaluate(resistorCatalog, tnpwId, { ...options, resistanceOhms: part.value, tolerancePct: part.tolerance });
+    } catch (_) { return null; }
+  }
+
+  function partRating(index) {
+    const part = state.resistors[index], catalogFamily = family();
+    if (part.mpn && catalogFamily) {
+      try {
+        const decoded = ResistorParts.decode(resistorCatalog, tnpwId, part.mpn);
+        if (decoded.case === part.footprint && decoded.resistanceOhms === part.value && decoded.tolerancePct === part.tolerance) {
+          return { power: decoded.powerW, voltage: decoded.workingVoltageV, mpn: decoded.mpn, tcrPpm: decoded.tcrPpm };
+        }
+      } catch (_) { /* Older saved ordering codes fall back to the package rating. */ }
+    }
+    const pkg = catalogFamily?.packages.find(entry => entry.case === part.footprint);
+    return { power: pkg?.powerW[catalogFamily.defaults.mode], voltage: pkg?.workingVoltageV };
+  }
+
+  let suggestionFor = null, ratingIndex;
+  const suggestionPools = new Map();
+  const suggestionPanel = get("resistorOptions"), suggestionList = get("resistorSuggestions");
+
+  function hideSuggestions() {
+    suggestionPanel.hidden = true;
+    suggestionFor = null;
+  }
+
+  function nearestResistorParts(part, value) {
+    const options = resistorCatalogOptions(part.footprint);
+    if (!options || !positive(value)) return [];
+    const tolerances = family().toleranceCodes.map(entry => entry.pct)
+      .filter(tolerance => tolerance <= part.tolerance).sort((a, b) => b - a);
+    const poolKey = `${options.package}/${tolerances.join(",")}`;
+    if (!suggestionPools.has(poolKey)) {
+      const distinct = new Map();
+      for (const tolerancePct of tolerances) {
+        const matches = ResistorParts.enumerate(resistorCatalog, tnpwId, { ...options, tolerancePct, minOhms: 1e-6, maxOhms: 1e12 });
+        for (const match of matches) {
+          if (!distinct.has(match.resistanceOhms)) distinct.set(match.resistanceOhms, match);
+        }
+      }
+      suggestionPools.set(poolKey, [...distinct.values()]);
+    }
+    return [...suggestionPools.get(poolKey)].sort((a, b) =>
+      Math.abs(a.resistanceOhms - value) - Math.abs(b.resistanceOhms - value) || a.resistanceOhms - b.resistanceOhms).slice(0, 6);
+  }
+
+  function showSuggestions(index) {
+    const field = resistorCards[index], part = state.resistors[index];
+    const value = field.q.readInput();
+    suggestionFor = index;
+    suggestionList.replaceChildren();
+    const choices = nearestResistorParts(part, value);
+    if (!choices.length) { hideSuggestions(); return; }
+    for (const choice of choices) {
+      const button = put(suggestionList, "button");
+      button.type = "button";
+      button.setAttribute("role", "option");
+      button.addEventListener("focus", () => button.setAttribute("aria-selected", "true"));
+      button.addEventListener("blur", () => button.removeAttribute("aria-selected"));
+      button.title = choice.mpn;
+      put(button, "span", "", format(choice.resistanceOhms, "Ω"));
+      const difference = (choice.resistanceOhms / value - 1) * 100;
+      put(button, "small", "", Math.abs(difference) < 1e-9 ? "exact"
+        : `${difference > 0 ? "+" : "−"}${Number(Math.abs(difference).toFixed(2))}%`);
+      button.addEventListener("pointerdown", event => event.preventDefault());
+      button.addEventListener("click", () => {
+        drafts.delete(field.q.input);
+        updateResistor(index, { value: choice.resistanceOhms, tolerance: choice.tolerancePct }, choice);
+        refresh();
+        field.q.input.focus({ preventScroll: true });
+        hideSuggestions();
+      });
+    }
+    const target = field.q.row.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
+    const compact = schematic.hasAttribute("data-compact");
+    const width = compact ? frame.width - 24 : Math.min(Math.max(180, target.width), frame.width - 16);
+    const left = compact ? 12 : Math.min(target.left - frame.left, frame.width - width - 8);
+    suggestionPanel.style.width = `${width}px`;
+    suggestionPanel.style.left = `${left}px`;
+    suggestionPanel.style.top = `${target.bottom - frame.top + 4}px`;
+    suggestionPanel.hidden = false;
+  }
+  document.addEventListener("pointerdown", event => {
+    if (suggestionFor !== null && !resistorCards[suggestionFor].host.contains(event.target) && !suggestionPanel.contains(event.target)) hideSuggestions();
+  });
+  document.addEventListener("focusin", event => {
+    if (suggestionFor !== null && !resistorCards[suggestionFor].host.contains(event.target) && !suggestionPanel.contains(event.target)) hideSuggestions();
+  });
+  suggestionList.addEventListener("keydown", event => {
+    if (suggestionFor === null) return;
+    if (event.key === "Escape") {
+      const input = resistorCards[suggestionFor].q.input;
+      input.focus();
+      hideSuggestions();
+    } else if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+      (event.key === "ArrowUp" ? event.target.previousElementSibling : event.target.nextElementSibling)?.focus();
+    } else return;
+    event.preventDefault();
+  });
+
+  const ratingsDialog = get("resistorRatings");
+  const powerLimit = get("resistorPowerLimit"), voltageLimit = get("resistorVoltageLimit");
+  function ratingRow(table, heading, power, voltage) {
+    const row = table.insertRow();
+    put(row, "th", "", heading).scope = "row";
+    row.insertCell().textContent = power;
+    row.insertCell().textContent = voltage;
+    return row;
+  }
+
+  function updateRatingLimits() {
+    const { power, voltage } = partRating(ratingIndex), table = get("resistorRatingLimits");
+    table.replaceChildren();
+    ratingRow(table, "Power", format(power, "W"), format(power * Number(powerLimit.value) / 100, "W"));
+    ratingRow(table, "Working voltage", format(voltage, "V"), format(voltage * Number(voltageLimit.value) / 100, "V"));
+  }
+
+  function openRatings(index, metric = "p") {
+    hideSuggestions();
+    ratingIndex = index;
+    const field = resistorCards[index], rating = partRating(index);
+    const { footprint } = state.resistors[index], catalogFamily = family();
+    get("resistorRatingsTitle").textContent = `${field.id} ${footprint} ratings`;
+    get("resistorRatingsPart").textContent = rating.mpn ?? (catalogFamily ? `TNPW ${footprint} package reference at 70 °C` : "Package ratings unavailable");
+    powerLimit.value = state.powerLimit;
+    voltageLimit.value = state.voltageLimit;
+    updateRatingLimits();
+    const reference = get("resistorRatingReference"), rows = get("resistorReferenceRows"), link = get("resistorRatingSource");
+    reference.open = false;
+    reference.hidden = !catalogFamily;
+    rows.replaceChildren();
+    for (const pkg of catalogFamily?.packages ?? []) {
+      const row = ratingRow(rows, pkg.case, format(pkg.powerW[catalogFamily.defaults.mode], "W"), format(pkg.workingVoltageV, "V"));
+      if (pkg.case === footprint) row.setAttribute("aria-current", "true");
+    }
+    const source = catalogFamily?.sources.find(entry => entry.category === "datasheet");
+    link.hidden = !source;
+    if (source) link.href = source.url;
+    ratingsDialog.showModal();
+    (metric === "v" ? voltageLimit : powerLimit).focus();
+  }
+  for (const select of [powerLimit, voltageLimit]) {
+    options(select, ratingPercentages, ratingPercentages.map(value => `${value}% of rating`));
+    select.addEventListener("change", updateRatingLimits);
+  }
+  get("resistorRatingsCancel").addEventListener("click", () => ratingsDialog.close());
+  ratingsDialog.addEventListener("close", () => {
+    if (ratingsDialog.open) return;
+    resistorCards[ratingIndex]?.ratingButton.focus({ preventScroll: true });
+    ratingIndex = undefined;
+  });
+  get("resistorRatingsForm").addEventListener("submit", event => {
+    event.preventDefault();
+    state.powerLimit = Number(powerLimit.value);
+    state.voltageLimit = Number(voltageLimit.value);
+    refresh();
+    ratingsDialog.close();
+  });
+
+  function label(host, x, y, content, size, fill = muted, attrs = {}) {
+    return svg(host, "text", { x, y, fill, "font-size": size, "font-family": "Consolas, monospace", ...attrs }, content);
+  }
+
+  function fit(text, width) {
+    const length = text.getComputedTextLength();
+    if (length > width) text.setAttribute("font-size", Number(text.getAttribute("font-size")) * width / length);
+  }
+
+  function wire(host, x1, y1, x2, y2, stroke = net) {
+    svg(host, "line", { x1, y1, x2, y2, stroke });
+  }
+
+  const resistorHalfLength = narrow => narrow ? 19 : 26;
+
+  const supplyHeadDepth = narrow => narrow ? 10 : 14;
+
+  function supplyNet(host, tipX, tipY, endX, endY, name, narrow) {
+    const dx = Math.sign(endX - tipX), dy = Math.sign(endY - tipY);
+    const depth = supplyHeadDepth(narrow), halfWidth = narrow ? 8 : 10;
+    const baseX = tipX + dx * depth, baseY = tipY + dy * depth;
+    const leadX = baseX + dx * lead, leadY = baseY + dy * lead;
+    const wingX = dy * halfWidth, wingY = dx * halfWidth;
+    const port = svg(host, "g", { "data-net-arrow": name, "stroke-width": narrow ? 2.5 : 3 });
+    const symbol = svg(port, "g", { "data-supply-symbol": "", stroke: known, fill: "none" });
+    svg(symbol, "line", { x1: baseX, y1: baseY, x2: tipX, y2: tipY });
+    svg(symbol, "path", { d: `M${baseX - wingX} ${baseY - wingY}L${tipX} ${tipY}L${baseX + wingX} ${baseY + wingY}` });
+    svg(symbol, "line", { x1: baseX, y1: baseY, x2: leadX, y2: leadY, "data-symbol-lead": "supply" });
+    wire(port, leadX, leadY, endX, endY);
+    label(port, tipX, tipY - (narrow ? 14 : 18), name, narrow ? 15 : 20, net, {
+      "text-anchor": dy ? "middle" : dx < 0 ? "end" : "start",
+      "font-family": "Consolas, 'Courier New', monospace", "data-net-label": name
+    });
+  }
+
+  function ground(host, x, y, name, narrow) {
+    wire(host, x, y, x, y + 15);
+    [13, 8, 3].forEach((half, index) => wire(host, x - half, y + 15 + index * 5, x + half, y + 15 + index * 5));
+    label(host, x, y + 42, name, narrow ? 11 : 14, net, { "text-anchor": "middle" });
+  }
+
+  function resistorCardLayout(width, narrow) {
+    const compact = narrow || width < 240;
+    const inset = compact ? 8 : 12, controlHeight = compact ? 44 : 36;
+    const valueTop = compact ? 44 : 34, metaGap = compact ? 5 : 12;
+    const metaTop = valueTop + controlHeight + (compact ? 8 : 12);
+    const stackedMeta = width < 172, stackedStress = width - 2 * inset < 180;
+    const extraRow = stackedMeta ? controlHeight + metaGap : 0;
+    const stressTop = metaTop + controlHeight + extraRow + 8;
+    const height = (compact ? 198 : 156) + extraRow;
+    return { compact, inset, controlHeight, valueTop, metaTop, metaGap, stackedMeta, stackedStress, stressTop, height };
+  }
+
+  function exportSupplyCard(name, value, tolerance, { x, y, width, height }, narrow) {
+    const group = svg(artwork, "g", { "data-export-card": "", "data-supply-card": name });
+    const inset = narrow ? 8 : 12, controlHeight = narrow ? 44 : 34;
+    svg(group, "rect", { x, y, width, height, rx: 10, fill: "#142535", stroke: "#39586f" });
+    label(group, x + 12, y + 28, name, 17, known, { "font-weight": 700 });
+    for (const [top, content, color, size] of [[narrow ? 44 : 40, value, known, 24],
+      [narrow ? 96 : 82, tolerance, "#c6d7e5", 20]]) {
+      svg(group, "rect", { x: x + inset, y: y + top, width: width - 2 * inset, height: controlHeight, rx: 6,
+        fill: "#1e3547", stroke: "#6a8ca5" });
+      fit(label(group, x + inset + 8, y + top + controlHeight / 2, content, narrow ? 16 : size, color,
+        { "dominant-baseline": "central" }), width - 2 * inset - 16);
+    }
+  }
+
+  function stressColor(value) {
+    if (!Number.isFinite(value)) return muted;
+    if (value > 100 * (1 + 1e-12)) return calculated;
+    return value >= 100 ? "#ffba52" : known;
+  }
+
+  function exportResistorCard(id, part, stress, box) {
+    const { x, y, width, height, compact, inset, controlHeight, valueTop, metaTop, metaGap, stackedMeta, stackedStress, stressTop } = box;
+    const group = svg(artwork, "g", { "data-export-card": "", "data-resistor-card": id });
+    svg(group, "rect", { x, y, width, height, rx: 10, fill: "#142535" });
+    label(group, x + 12, y + 24, id, 18, known);
+    if (stress.failed) {
+      svg(group, "rect", { x: x + width - 58, y: y + 6, width: 46, height: 22, rx: 6, fill: "#502b35", stroke: calculated });
+      label(group, x + width - 35, y + 21, "FAIL", 12, calculated, { "text-anchor": "middle" });
+    }
+    const left = x + inset, inner = width - 2 * inset, column = stackedMeta ? inner : (inner - metaGap) / 2;
+    const controls = [
+      [format(part.value, "Ω"), left, valueTop, inner, compact ? 18 : 24, known],
+      [`±${part.tolerance}%`, left, metaTop, column, compact ? 16 : 20, "#c6d7e5"],
+      [part.footprint, stackedMeta ? left : left + column + metaGap,
+        stackedMeta ? metaTop + controlHeight + metaGap : metaTop, column, compact ? 16 : 20, known]
+    ];
+    for (const [content, fieldX, top, fieldWidth, size, color] of controls) {
+      svg(group, "rect", { x: fieldX, y: y + top, width: fieldWidth, height: controlHeight, rx: 6, fill: "#1e3547", stroke: "#6a8ca5" });
+      fit(label(group, fieldX + 9, y + top + controlHeight / 2, content, size, color,
+        { "dominant-baseline": "central" }), fieldWidth - 18);
+    }
+    wire(group, left, y + stressTop, left + inner, y + stressTop, "#2b4152");
+    const cellWidth = stackedStress ? inner : (inner - 12) / 2;
+    stressMetrics.forEach(([key, name], index) => {
+      const cellX = left + (stackedStress ? 0 : index * (cellWidth + 12));
+      const baseline = y + stressTop + 17 + (stackedStress ? index * 23 : 0);
+      label(group, cellX, baseline, name, 10.5);
+      fit(label(group, cellX + cellWidth, baseline, percent(stress[key]), 16, stressColor(stress[key]),
+        { "text-anchor": "end" }), cellWidth - 47);
+    });
+  }
+
+  function drawCircuit(width, narrow, margin, branchX, failed) {
+    const host = svg(artwork, "g", { "stroke-width": narrow ? 2.5 : 3, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    const x = narrow ? Math.round(width * 0.4) : width / 2, y = narrow ? 176 : 338;
+    const half = resistorHalfLength(narrow), body = narrow ? 14 : 20;
+    supplyNet(host, margin + 6, y, x - half - lead, y, "VSOURCE", narrow);
+    wire(host, x - half - lead, y, x - half, y, known);
+    wire(host, x + half, y, x + half + lead, y, known);
+    svg(host, "rect", { x: x - half, y: y - body / 2, width: 2 * half, height: body, rx: 2,
+      fill: failed ? "#a32d3c" : "#13202c", stroke: known, "data-resistor-symbol": "R1" });
+    label(host, x, y + 28, "R1", 16, known, { "text-anchor": "middle" });
+
+    const terminal = width - margin - (narrow ? 10 : 82), radius = narrow ? 4 : 6;
+    const capY = y + (narrow ? 52 : 75), gap = narrow ? 4 : 5, plate = narrow ? 13 : 18;
+    const output = svg(host, "g", { "data-output": "VCAP", "stroke-width": narrow ? 2.5 : 4 });
+    wire(output, x + half + lead, y, terminal - radius, y, calculated);
+    wire(output, branchX, y, branchX, capY - gap - lead, calculated);
+    svg(output, "circle", { cx: branchX, cy: y, r: narrow ? 4 : 5, fill: calculated });
+    svg(output, "circle", { cx: terminal, cy: y, r: radius, fill: "#101823", stroke: calculated, "stroke-width": narrow ? 2.5 : 3 });
+    label(output, terminal + (narrow ? 0 : 16), y + (narrow ? -12 : 6), "VCAP", narrow ? 14 : 20, calculated,
+      { "text-anchor": narrow ? "end" : "start", "font-family": "Consolas, 'Courier New', monospace" });
+    const cap = svg(host, "g", { "data-capacitor-symbol": "C1" });
+    for (const sign of [-1, 1]) {
+      const edge = capY + sign * gap;
+      wire(cap, branchX - plate, edge, branchX + plate, edge, known);
+      wire(cap, branchX, edge, branchX, edge + sign * lead, known);
+    }
+    label(cap, branchX + plate + 6, capY + 5, "C1", 15, known);
+    ground(host, branchX, capY + gap + lead, "GND", narrow);
+  }
+
+  function drawPlot(width, top, margin) {
+    const isV = plot === "voltage", unit = isV ? "V" : "A", compact = width < 600;
+    const { ranges, tau, delay } = result;
+    const stop = Math.max(5 * tau, ranges.sampleTime[1] * 1.1, Number.isFinite(delay) ? delay * 1.2 : 0);
+    const lo = Math.min(0, ...(isV ? [...ranges.source, ...ranges.initial] : ranges.initialCurrent));
+    const hi = Math.max(0, ...(isV ? [...ranges.source, ...ranges.initial] : ranges.initialCurrent));
+    const left = margin + (compact ? 68 : 96), right = width - margin - 26;
+    const bottom = top + 209, h = 162, accent = isV ? net : known;
+    const x = t => left + (right - left) * (t / stop);
+    const y = v => bottom - h * ((v - lo) / (hi - lo || 1));
+    const host = svg(artwork, "g", { "data-curve": plot });
+    label(host, margin, top + 20, isV ? "VCAP(t)" : "I(t)", 17, accent, { "font-weight": 600 });
+    const sampleLabel = `Sample  ${format(state.sampleTime, "s")}`;
+    fit(label(host, width - margin, top + 20, sampleLabel, 14, "#d0acff", { "text-anchor": "end" }), width - 2 * margin - 92);
+    if (isV && !compact) label(host, left + 32, top + 20, "Threshold  " + format(state.threshold, "V"), 14, "#ffd083");
+    for (let i = 0; i <= 4; i++) {
+      const v = lo + (hi - lo || 1) * i / 4;
+      wire(host, left, y(v), right, y(v), "#2b4152");
+      fit(label(host, left - 8, y(v) + 4, format(v, unit), 12, muted, { "text-anchor": "end" }), left - margin - 9);
+    }
+    const ticks = compact ? 2 : 5;
+    for (let i = 0; i <= ticks; i++) {
+      const time = i * stop / ticks;
+      wire(host, x(time), top + 47, x(time), bottom, "#2b4152");
+      fit(label(host, x(time), bottom + 22, format(time, "s"), 12, muted,
+        { "text-anchor": i === ticks ? "end" : "middle" }), (right - left) / (ticks + 0.5));
+    }
+    const [earliest, latest] = ranges.sampleTime;
+    svg(host, "rect", { x: x(earliest), y: bottom - h, width: x(latest) - x(earliest), height: h,
+      fill: "#d0acff", opacity: 0.14, "data-sample-window": "" });
+    if (isV) {
+      const low = Math.max(lo, ranges.threshold[0]), high = Math.min(hi, ranges.threshold[1]);
+      if (high > low) svg(host, "rect", { x: left, y: y(high), width: right - left, height: y(low) - y(high),
+        fill: "#ffd083", opacity: 0.13, "data-threshold-window": "" });
+    }
+    // Add points close to t=0 even when the sample is many time constants away.
+    const times = new Set();
+    for (let i = 0; i <= 160; i++) {
+      times.add(stop * i / 160);
+      times.add(Math.min(stop, tau * i / 24));
+    }
+    const curve = [], upper = [], lower = [];
+    for (const time of [...times].sort((a, b) => a - b)) {
+      const value = RCTiming.sample(state.resistors[0].value, state.capacitance, state.source, state.initial, time)[plot];
+      const bounds = RCTiming.sampleBounds(ranges, [time])[plot];
+      const point = v => `${x(time).toFixed(2)},${y(v).toFixed(2)}`;
+      curve.push(point(value));
+      lower.push(point(bounds[0]));
+      upper.push(point(bounds[1]));
+    }
+    svg(host, "polygon", { points: [...upper, ...lower.reverse()].join(" "), fill: accent, opacity: 0.2 });
+    svg(host, "polyline", { points: curve.join(" "), stroke: accent, "stroke-width": 2.5, fill: "none" });
+    if (isV && state.threshold >= lo && state.threshold <= hi) {
+      svg(host, "line", { x1: left, x2: right, y1: y(state.threshold), y2: y(state.threshold), stroke: "#ffd083", "stroke-dasharray": "6 5" });
+      if (Number.isFinite(delay) && delay > 0) {
+        svg(host, "circle", { cx: x(delay), cy: y(state.threshold), r: 4, fill: "#ffd083" });
+      }
+    }
+    const sampleX = x(state.sampleTime);
+    wire(host, sampleX, top + 47, sampleX, bottom, "#d0acff");
+    svg(host, "circle", { cx: sampleX, cy: y(result[plot]), r: 5, fill: "#d0acff", stroke: "#101823" });
+    const hit = svg(host, "rect", { x: left, y: bottom - h, width: right - left, height: h, fill: "transparent",
+      "data-editor-only": "", "data-plot-hit": "", tabindex: 0, role: "slider", "aria-label": "Sample time",
+      "aria-valuemin": 0, "aria-valuemax": Math.min(stop, 1e12), "aria-valuenow": state.sampleTime,
+      "aria-valuetext": format(state.sampleTime, "s") });
+    function sampleAt(time) {
+      state.sampleTime = Number(Math.max(0, Math.min(1e12, stop, time)).toPrecision(5));
+      drafts.delete(cards.sampleTime.q.input);
+      refresh();
+    }
+    hit.addEventListener("click", event => {
+      const box = hit.getBoundingClientRect();
+      sampleAt(stop * (event.clientX - box.left) / box.width);
+    });
+    hit.addEventListener("keydown", event => {
+      const step = stop / (event.shiftKey ? 10 : 100);
+      const times = { ArrowLeft: state.sampleTime - step, ArrowDown: state.sampleTime - step,
+        ArrowRight: state.sampleTime + step, ArrowUp: state.sampleTime + step, Home: 0, End: stop };
+      if (!Object.hasOwn(times, event.key)) return;
+      event.preventDefault();
+      sampleAt(times[event.key]);
+      schematic.querySelector("[data-plot-hit]").focus({ preventScroll: true });
+    });
+  }
+
+  function draw(stresses) {
+    const width = Math.max(254, viewport.clientWidth), narrow = width < 830;
+    const margin = narrow ? 10 : Math.max(20, (width - 1120) / 2);
+    const inner = width - 2 * margin, gap = 10;
+    const boxes = {}, resistorBoxes = [];
+    function field(key, x, y, width) {
+      boxes[key] = { x, y, width, height: narrow ? 148 : 124 };
+    }
+    let tilesTop, branchX;
+    if (narrow) {
+      branchX = Math.round(width * 0.65);
+      const pairWidth = inner >= 290 ? (inner - gap) / 2 : inner;
+      let y = 316;
+      function pair(a, b) {
+        field(a, margin, y, pairWidth);
+        if (pairWidth === inner) y += 158;
+        field(b, width - margin - pairWidth, y, pairWidth);
+        y += 158;
+      }
+      pair("source", "initial");
+      const rWidth = inner >= 470 ? pairWidth : inner;
+      resistorBoxes.push({ x: margin, y, width: rWidth, ...resistorCardLayout(rWidth, true) });
+      if (rWidth === inner) y += 208;
+      field("capacitance", width - margin - rWidth, y, rWidth);
+      y += rWidth === inner ? 158 : 208;
+      pair("threshold", "sampleTime");
+      tilesTop = y + 4;
+    } else {
+      const right = width - margin - 232;
+      const sampleX = Math.min(width / 2 - 116, right - 312);
+      branchX = Math.round((sampleX + 232 + right) / 2) - 7;
+      field("source", margin, 164, 232);
+      field("initial", right, 164, 232);
+      resistorBoxes.push({ x: width / 2 - 126, y: 132, width: 252, ...resistorCardLayout(252, false) });
+      field("threshold", margin, 380, 232);
+      field("sampleTime", sampleX, 380, 232);
+      field("capacitance", right, 380, 232);
+      tilesTop = 526;
+    }
+    const tileColumns = inner >= 928 ? 4 : inner >= 432 ? 2 : 1;
+    const tileWidth = (inner - (tileColumns - 1) * gap) / tileColumns;
+    const tileStep = tileColumns === 1 ? 106 : 146, outputHeight = 136;
+    const plotTop = tilesTop + (4 / tileColumns - 1) * tileStep + outputHeight + 14;
+    const footer = plotTop + 254, height = footer + 44;
+    const focusedTitle = document.activeElement?.id === "schematicTitle";
+    artwork.replaceChildren();
+    schematic.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    schematic.setAttribute("width", width);
+    schematic.setAttribute("height", height);
+    schematic.toggleAttribute("data-compact", narrow);
+    schematic.setAttribute("aria-label", `${title()} · ${modesText[state.mode]} · threshold delay ${delayText(result.delay)}`);
+    svg(artwork, "rect", { x: 1, y: 1, width: width - 2, height: height - 2, rx: 12, fill: "#101823", stroke: "#39586f" });
+    svg(artwork, "image", { x: 16, y: 13, width: 112, height: 36, href: logo || "../logo.png", "data-circuit-logo": "" });
+    const stamp = build ? svg(artwork, "a", { href: `https://github.com/miniPCB/minipcb.github.io/commit/${build.commit}`,
+      target: "_blank", rel: "noopener", "data-build-commit": build.commit, "data-built-at": build.builtAt }) : artwork;
+    label(stamp, 16, 64, build ? `${build.builtAt.slice(0, 19).replace("T", " ")} UTC · ${build.commit.slice(0, 7)}` : "Unpublished source",
+      11, muted, { "data-circuit-build-label": "" });
+    const titleButton = svg(artwork, "g", { id: "schematicTitle", tabindex: 0, role: "button", "aria-label": "Edit circuit title",
+      "aria-controls": "titleEditor", "data-circuit-title": "" });
+    svg(titleButton, "rect", { x: 12, y: 80, width: width - 24, height: 48, rx: 8, fill: "transparent", "data-editor-only": "" });
+    fit(label(titleButton, width / 2, 112, title(), narrow ? 23 : 34, "#eaf6ff", { "text-anchor": "middle", "font-weight": 600 }), width - 44);
+    titleButton.addEventListener("click", openTitle);
+    titleButton.addEventListener("keydown", event => {
+      if (["Enter", " "].includes(event.key)) { event.preventDefault(); openTitle(); }
+    });
+    if (focusedTitle) titleButton.focus({ preventScroll: true });
+
+    for (const [key, box] of Object.entries(boxes)) {
+      const [name, , units] = fields[key];
+      position(cards[key].host, box.x, box.y, box.width, box.height);
+      exportSupplyCard(name, format(state[key], units.at(-1)), toleranceText(key), box, narrow);
+    }
+    resistorCards.forEach((field, index) => {
+      const box = resistorBoxes[index], part = state.resistors[index];
+      position(field.host, box.x, box.y, box.width, box.height);
+      field.body.toggleAttribute("data-compact-card", box.compact);
+      field.body.toggleAttribute("data-stacked-meta", box.stackedMeta);
+      field.body.toggleAttribute("data-stacked-stress", box.stackedStress);
+      for (const [name, property] of [["inset", "inset"], ["row-height", "controlHeight"], ["value-top", "valueTop"],
+        ["meta-top", "metaTop"], ["meta-gap", "metaGap"], ["stress-top", "stressTop"]]) {
+        field.body.style.setProperty(`--card-${name}`, `${box[property]}px`);
+      }
+      exportResistorCard(field.id, part, stresses[index], box);
+    });
+    drawCircuit(width, narrow, margin, branchX, stresses[0].failed);
+    const { ranges } = result;
+    const tiles = [
+      ["source", "VSOURCE", "#75d5ff", "#12354b", [{ key: "source", value: state.source, bounds: ranges.source, unit: "V" }]],
+      ["network", "RC NETWORK · τ", "#81e6b8", "#143d35", [{ key: "tau", value: result.tau, bounds: ranges.tau, unit: "s" }]],
+      ["timing", "THRESHOLD DELAY", "#ffd083", "#44331c", [{ key: "delay", value: result.delay, bounds: ranges.delay, unit: "s" }]],
+      ["sample", "AT SAMPLE", "#d0acff", "#2c2348", [
+        { key: "voltage", name: "VCAP", value: result.voltage, bounds: ranges.voltage, unit: "V" },
+        { key: "current", name: "I", value: result.current, bounds: ranges.current, unit: "A" }
+      ]]
+    ];
+    tiles.forEach(([key, caption, accent, fill, readings], index) => {
+      const column = index % tileColumns, row = Math.floor(index / tileColumns);
+      const x = margin + column * (tileWidth + gap), y = tilesTop + row * tileStep;
+      const height = row === 4 / tileColumns - 1 ? outputHeight : tileStep - gap;
+      const paired = readings.length > 1, start = x + 12, end = x + tileWidth - 12;
+      const tile = svg(artwork, "g", { "data-operating-point": key });
+      svg(tile, "rect", { x, y, width: tileWidth, height, rx: 8, fill });
+      svg(tile, "rect", { x, y: y + 8, width: 4, height: height - 16, rx: 2, fill: accent });
+      label(tile, start, y + 21, caption, 16, accent);
+      readings.forEach(({ key, name, value, bounds, unit }, index) => {
+        const valueY = y + (paired ? 48 + index * 53 : height / 2 + 8);
+        if (name) label(tile, start, valueY, name, 15, accent);
+        fit(label(tile, end, valueY, key === "delay" ? delayText(value) : format(value, unit), paired ? 22 : narrow ? 25 : 30, accent,
+          { "text-anchor": "end", "font-weight": 700, "data-operating-value": key }), end - start - (name ? 70 : 0));
+        const boundsY = valueY + (paired ? 20 : 24);
+        fit(label(tile, end, boundsY, key === "delay" ? delayRange(bounds) : formatRange(bounds, unit), 14, accent,
+          { "text-anchor": "end", "data-operating-range": key }), end - start);
+      });
+    });
+    drawPlot(width, plotTop, margin);
+    const direction = modesText[state.mode], relation = state.mode === "charge" ? "≥" : "≤";
+    const condition = inner < 432 ? direction : `${direction} · VCAP ${relation} ${format(state.threshold, "V")}`;
+    fit(label(artwork, width - margin, footer + 19, condition, 14, muted, { "text-anchor": "end" }), inner - 207);
+    for (const [x, width, text, color, fill] of [[margin, 79, "Known", known, "#173b31"], [margin + 87, 112, "Calculated", calculated, "#462b32"]]) {
+      svg(artwork, "rect", { x, y: footer, width, height: 28, rx: 8, fill });
+      label(artwork, x + 10, footer + 19, text, 14, color);
+    }
+    titleEditor.style.left = "12px";
+    titleEditor.style.top = "80px";
+    titleEditor.style.width = `${width - 24}px`;
+  }
+
+  function openTitle() {
+    hideSuggestions();
+    titleInput.value = title();
+    titleEditor.hidden = false;
+    titleInput.focus();
+    titleInput.select();
+  }
+
+  function closeTitle(refocus) {
+    titleEditor.hidden = true;
+    if (refocus) get("schematicTitle")?.focus({ preventScroll: true });
+  }
+  titleEditor.addEventListener("submit", event => {
+    event.preventDefault();
+    state.title = titleInput.value.trim();
+    closeTitle(false);
+    refresh();
+    get("schematicTitle")?.focus({ preventScroll: true });
+  });
+  titleEditor.addEventListener("keydown", event => {
+    if (event.key === "Escape") { event.preventDefault(); closeTitle(true); }
+  });
+  titleEditor.addEventListener("focusout", event => {
+    if (!titleEditor.contains(event.relatedTarget)) closeTitle(false);
+  });
+
+  const activeResistors = () => state.resistors;
+  function stressReadings() {
+    return activeResistors().map((part, index) => {
+      const rating = partRating(index), voltage = result.drop, power = voltage ** 2 / part.value;
+      const powerLimit = rating.power * state.powerLimit / 100, voltageLimit = rating.voltage * state.voltageLimit / 100;
+      const p = 100 * power / powerLimit, v = 100 * voltage / voltageLimit;
+      const catalogPart = rating.mpn ? rating : exactResistorPart(part);
+      return { voltage, power, powerLimit, voltageLimit, p, v, rating, catalogPart, failed: above(p, 100) || above(v, 100) };
+    });
+  }
+
+  function sampleStatus() {
+    const status = { met: "Threshold met", missed: "Threshold not met", uncertain: "Threshold uncertain" }[result.sampleState];
+    return status + " at " + format(state.sampleTime, "s") + " " + toleranceText("sampleTime") + ".";
+  }
+
+  function meetsTarget() {
+    const { delay, target } = result.ranges;
+    return Number.isFinite(delay[1]) && !below(delay[0], target[0]) && !above(delay[1], target[1]);
+  }
+
+  function targetStatus() {
+    const { delay, target } = result.ranges;
+    if (delay[0] === Infinity || above(delay[0], target[1]) || below(delay[1], target[0])) return "Outside target window.";
+    return meetsTarget() ? "Meets target across all tolerances." : "Only some combinations meet the target.";
+  }
+
+  function operatingRows(stress) {
+    const { ranges } = result, r = state.resistors[0];
+    const rows = [
+      ["Mode", modesText[state.mode]], ["Resistance", `${format(r.value, "Ω")} ±${r.tolerance}%`],
+      ["Resistance range", formatRange(ranges.r, "Ω")]
+    ];
+    for (const [key, [name, , units]] of Object.entries(fields)) {
+      const unit = units.at(-1);
+      rows.push([name, format(state[key], unit) + " " + toleranceText(key)], [name + " range", formatRange(ranges[key], unit)]);
+    }
+    rows.push(["Time constant τ", format(result.tau, "s")], ["τ range", formatRange(ranges.tau, "s")],
+      ["Threshold delay", delayText(result.delay)], ["Earliest", delayText(ranges.delay[0])],
+      ["Latest", delayText(ranges.delay[1])], ["At sample", sampleStatus()], ["Target check", targetStatus()]);
+    for (const [key, label, unit] of [["voltage", "VCAP(t)", "V"], ["current", "I(t)", "A"], ["initialCurrent", "I(0)", "A"]]) {
+      rows.push([label, format(result[key], unit)], [label + " range", formatRange(ranges[key], unit)]);
+    }
+    rows.push(["R1 reference", stress.rating.mpn || (family() ? "TNPW " + r.footprint : "Unassessed")],
+      ["Power rating", format(stress.rating.power, "W")], ["Power limit", format(stress.powerLimit, "W") + " (" + state.powerLimit + "%)"],
+      ["Voltage rating", format(stress.rating.voltage, "V")], ["Voltage limit", format(stress.voltageLimit, "V") + " (" + state.voltageLimit + "%)"],
+      ["R1 initial power", format(result.peakPower, "W")], ["R1 worst initial power", format(result.maxPower, "W")],
+      ["R1 initial drop", format(result.drop, "V")], ["R1 worst initial drop", format(result.maxDrop, "V")],
+      ["Nominal Pstress", percent(stress.p)], ["Nominal Vstress", percent(stress.v)],
+      ["Worst Pstress", percent(100 * result.maxPower / stress.powerLimit)], ["Worst Vstress", percent(100 * result.maxDrop / stress.voltageLimit)]);
+    return rows;
+  }
+
+  const bomHeader = ["REF DES", "QTY", "VALUE", "TOLERANCE", "FOOTPRINT", "PN", "DESCRIPTION", "PSTRESS", "VSTRESS", "PART STATUS"];
+  let bom = [];
+
+  function renderReports(stresses) {
+    const table = get("characteristicsTable").tBodies[0];
+    table.replaceChildren();
+    for (const [name, value] of operatingRows(stresses[0])) {
+      const row = table.insertRow(), heading = put(row, "th", "", name);
+      heading.scope = "row";
+      row.insertCell().textContent = value;
+    }
+    const data = activeResistors().map((part, index) => {
+      const { p, v, rating, catalogPart } = stresses[index], value = format(part.value, "Ω"), tol = `±${part.tolerance}%`;
+      const { mpn, tcrPpm } = catalogPart ?? {};
+      return [`R${index + 1}`, "1", value, tol, `R${part.footprint}`, mpn ?? "—",
+        `Resistor, ${value}, ${tol}, ${part.footprint}${Number.isFinite(tcrPpm) ? `, ${tcrPpm} ppm/C` : ""}`,
+        percent(p), percent(v), rating.mpn ? "Applied" : mpn ? "Exact-value match" : "Unassigned"];
+    });
+    const cap = format(state.capacitance, "F"), tol = toleranceText("capacitance");
+    data.push(["C1", "1", cap, tol, "—", "—", `Capacitor, ${cap}, ${tol}`, "—", "—", "Unassigned"]);
+    const body = get("partsListRows"), headers = ["PN", "Description", "Pstress", "Vstress"];
+    body.replaceChildren();
+    for (const part of data) {
+      const row = body.insertRow(), heading = put(row, "th", "", part[0]);
+      heading.scope = "row";
+      part.slice(5, 9).forEach((value, index) => {
+        const cell = row.insertCell();
+        cell.dataset.label = headers[index];
+        cell.textContent = value;
+      });
+    }
+    const nextBom = [bomHeader, ...data];
+    if (JSON.stringify(nextBom) !== JSON.stringify(bom)) {
+      get("partsListStatus").hidden = true;
+      get("partsListCopyFallback").hidden = true;
+    }
+    bom = nextBom;
+  }
+
+  const above = (value, limit) => value > limit * (1 + 1e-12);
+  const below = (value, limit) => value < limit * (1 - 1e-12);
+
+  function setPrompt(id, heading, message) {
+    const prompt = get(id), [title, body] = prompt.children;
+    prompt.hidden = !message;
+    if (!message) return false;
+    if (title.textContent !== heading) title.textContent = heading;
+    if (body.textContent !== message) body.textContent = message;
+    return true;
+  }
+
+  function catalogMismatch(part, index, packages) {
+    const options = resistorCatalogOptions(part.footprint);
+    const pkg = packages.find(entry => entry.case === part.footprint);
+    const limits = pkg?.limits.filter(limit =>
+      limit.tcrCodes.includes(options?.tcrCode) && limit.tolerancesPct.includes(part.tolerance)) ?? [];
+    const low = Math.min(...limits.map(limit => limit.minOhms)), high = Math.max(...limits.map(limit => limit.maxOhms));
+    const grade = `TNPW ${part.footprint} at ±${part.tolerance}%`;
+    let reason = `${grade} has no exact catalog value.`;
+    if (!limits.length) reason = `${grade} is unavailable in the catalog.`;
+    else if (part.value < low || part.value > high) reason = `${grade} supports ${formatRange([low, high], "Ω")}.`;
+
+    const actions = [];
+    const alternate = packages.filter(entry => entry.case !== part.footprint)
+      .sort((a, b) => a.case.localeCompare(b.case)).find(entry => exactResistorPart(part, entry.case));
+    if (alternate) {
+      const move = Number(alternate.case) > Number(part.footprint) ? "increase the footprint to" : "use footprint";
+      actions.push(`${move} ${alternate.case} to keep this value`);
+    }
+    const [nearby] = nearestResistorParts(part, part.value);
+    if (nearby?.resistanceOhms === part.value) actions.push(`change tolerance to ±${nearby.tolerancePct}%`);
+    else if (nearby) {
+      const change = nearby.resistanceOhms < part.value ? "decrease" : "increase";
+      const tolerance = nearby.tolerancePct === part.tolerance ? "" : ` at ±${nearby.tolerancePct}%`;
+      actions.push(`${change} resistance to ${format(nearby.resistanceOhms, "Ω")}${tolerance}`);
+    }
+    const guidance = actions.join(", or ");
+    return `R${index + 1} is ${format(part.value, "Ω")} in ${part.footprint}. ${reason}${guidance ? ` ${guidance[0].toUpperCase()}${guidance.slice(1)}.` : ""}`;
+  }
+
+  function updateResistorCatalogPrompt(stresses) {
+    const packages = family()?.packages;
+    const details = packages ? activeResistors().flatMap((part, index) =>
+      stresses[index].catalogPart ? [] : [catalogMismatch(part, index, packages)]) : [];
+    setPrompt("resistorCatalogPrompt", "No exact catalog match", details.join("\n\n"));
+  }
+
+  function updateSummary(stresses) {
+    const { ranges, delay } = result;
+    get("delayResult").textContent = delay === 0 ? "Already met" : delayText(delay);
+    get("delayLimits").textContent = delayRange(ranges.delay);
+    get("sampleStatus").textContent = sampleStatus();
+    get("targetRange").textContent = formatRange(ranges.target, "s");
+    get("targetStatus").textContent = targetStatus();
+    get("targetStatus").toggleAttribute("data-pass", meetsTarget());
+    for (const [id, key, value, unit] of [["useR", "resistance-1", result.targetR, "Ω"], ["useC", "capacitance", result.targetC, "F"]]) {
+      const button = get(id);
+      button.disabled = !validValue(key, value) || drafts.size > 0;
+      button.textContent = "Set " + id.at(-1) + "1 to " + (button.disabled ? "—" : format(value, unit));
+    }
+    let warning = "";
+    if (!result.directionValid) warning = "Switch mode or adjust VSOURCE and VCAP(0) to match the step direction.";
+    else if (ranges.delay[1] === Infinity) warning = state.mode === "charge"
+      ? "Keep the lowest VSOURCE above the highest threshold for a guaranteed rise."
+      : "Keep the highest VSOURCE below the lowest threshold for a guaranteed fall.";
+    setPrompt("timingPrompt", !result.directionValid ? "Check direction" : "No guaranteed crossing", warning);
+    const stress = stresses[0], issues = [];
+    if (above(result.maxPower, stress.powerLimit)) issues.push(`R1 can reach ${format(result.maxPower, "W")} at startup, above its ${format(stress.powerLimit, "W")} limit. Increase R1 or select a higher power rating. Check pulse capability.`);
+    if (above(result.maxDrop, stress.voltageLimit)) issues.push(`R1 can reach ${format(result.maxDrop, "V")}. Reduce the step or choose a higher rating than ${format(stress.voltageLimit, "V")}.`);
+    setPrompt("ratingsPrompt", stress.failed ? "DC limits exceeded" : "DC limits at risk", issues.join(" "));
+    updateResistorCatalogPrompt(stresses);
+  }
+
+  function refresh(save = true) {
+    result = RCTiming.solve(state);
+    const stresses = stressReadings(), invalid = [...drafts].some(input => input.hasAttribute("aria-invalid"));
+    get("calculationStatus").hidden = !invalid;
+    for (const button of modes) button.setAttribute("aria-pressed", String(state.mode === button.dataset.mode));
+    for (const card of Object.values(cards)) card.update();
+    resistorCards.forEach((field, index) => {
+      const part = state.resistors[index], stress = stresses[index];
+      field.q.update();
+      field.tolerance.update();
+      field.footprint.value = part.footprint;
+      field.failure.hidden = !stress?.failed;
+      stressMetrics.forEach(([key], at) => {
+        const value = stress?.[key], display = field.stats[at];
+        display.textContent = display.title = percent(value);
+        display.style.color = stressColor(value);
+      });
+    });
+    draw(stresses);
+    updateSummary(stresses);
+    renderReports(stresses);
+    get("characteristicsStatus").hidden = get("characteristicsFallback").hidden = true;
+    if (invalid) {
+      get("delayResult").textContent = "Check inputs";
+      get("delayLimits").textContent = get("calculationStatus").textContent;
+      get("sampleStatus").textContent = "Press Escape in the field to restore its last value.";
+      get("targetStatus").textContent = "";
+      get("targetRange").textContent = "";
+    }
+    get("partsListRows").hidden = get("characteristicsTable").hidden = invalid;
+    schematic.toggleAttribute("data-invalid", invalid);
+    for (const id of ["ltspiceDownload", "transientDownload", "markdownDownload", "downloadCircuit", "schematicFrameDownload", "copyPartsList", "copyCharacteristics"]) {
+      get(id).disabled = invalid;
+    }
+    if (save && !drafts.size) memory?.schedule();
+  }
+
+  get("useR").addEventListener("click", () => {
+    updateResistor(0, { value: result.targetR });
+    refresh();
+  });
+  get("useC").addEventListener("click", () => {
+    state.capacitance = result.targetC;
+    refresh();
+  });
+  for (const button of modes) button.addEventListener("click", () => {
+    if (state.mode === button.dataset.mode) return;
+    state.mode = button.dataset.mode;
+    if (state.mode === "charge" ? state.source < state.initial : state.source > state.initial) {
+      [state.source, state.initial] = [state.initial, state.source];
+      [state.sourceTolerance, state.initialTolerance] = [state.initialTolerance, state.sourceTolerance];
+      const { source, initial } = state.absolute;
+      delete state.absolute.initial;
+      delete state.absolute.source;
+      if (source !== undefined) state.absolute.initial = source;
+      if (initial !== undefined) state.absolute.source = initial;
+    }
+    refresh();
+  });
+  for (const button of document.querySelectorAll("[data-plot]")) button.addEventListener("click", () => {
+    plot = button.dataset.plot;
+    for (const item of document.querySelectorAll("[data-plot]")) item.setAttribute("aria-pressed", String(item === button));
+    draw(stressReadings());
+  });
+
+  function copyTable(button, read, status, fallback, name) {
+    get(button).addEventListener("click", async () => {
+      const content = read().map(row => row.map(value => String(value).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\r\n") + "\r\n";
+      try {
+        await navigator.clipboard.writeText(content);
+        get(status).textContent = name + " copied.";
+        get(fallback).hidden = true;
+      } catch (_) {
+        get(fallback).value = content;
+        get(fallback).hidden = false;
+        get(fallback).select();
+        get(status).textContent = "Copy the selected text.";
+      }
+      get(status).hidden = false;
+    });
+  }
+  copyTable("copyPartsList", () => bom, "partsListStatus", "partsListCopyFallback", "BOM");
+  copyTable("copyCharacteristics", () => operatingRows(stressReadings()[0]), "characteristicsStatus", "characteristicsFallback", "Characteristics");
+
+  const drawer = get("characteristicsDrawer"), drawerToggle = get("characteristicsToggle"), memoryPanel = get("calculatorMemory");
+  function showCharacteristics(open, focus = false) {
+    if (open && window.innerWidth < 1000 && memoryPanel.open) memoryPanel.open = false;
+    drawer.classList.toggle("is-open", open);
+    drawer.inert = !open;
+    drawer.setAttribute("aria-hidden", String(!open));
+    drawerToggle.setAttribute("aria-expanded", String(open));
+    if (focus) (open ? get("characteristicsClose") : drawerToggle).focus({ preventScroll: true });
+  }
+  drawerToggle.addEventListener("click", () => showCharacteristics(drawer.inert, true));
+  get("characteristicsClose").addEventListener("click", () => showCharacteristics(false, true));
+  drawer.addEventListener("keydown", event => {
+    if (event.key === "Escape") { event.preventDefault(); showCharacteristics(false, true); }
+  });
+  memoryPanel.addEventListener("toggle", () => {
+    if (memoryPanel.open && window.innerWidth < 1000) showCharacteristics(false);
+  });
+  function viewportChanged() {
+    hideSuggestions();
+    document.documentElement.style.setProperty("--nav-height", get("toolNav").offsetHeight + "px");
+    get("viewToggle").hidden = viewport.parentElement.clientWidth >= 830;
+    get("viewToggle").textContent = desktop ? "Fit to screen" : "Desktop view";
+    get("viewToggle").setAttribute("aria-pressed", String(desktop));
+    viewport.parentElement.classList.toggle("desktop-view", desktop);
+    if (result) draw(stressReadings());
+  }
+  get("viewToggle").addEventListener("click", () => { desktop = !desktop; viewportChanged(); });
+  let previousWidth;
+  new ResizeObserver(() => {
+    const width = viewport.parentElement.clientWidth;
+    if (width !== previousWidth) { previousWidth = width; viewportChanged(); }
+  }).observe(viewport.parentElement);
+
+  const mdEscape = value => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replaceAll("|", "\\|");
+  function markdownTable(headers, rows) {
+    return [headers, headers.map(() => "---"), ...rows].map(row => `| ${row.map(mdEscape).join(" | ")} |`).join("\n");
+  }
+
+  function markdownReport() {
+    const source = build ? `[${build.commit}](https://github.com/miniPCB/minipcb.github.io/commit/${build.commit}), built ${build.builtAt}` : "Unpublished source";
+    return [
+      "# " + mdEscape(title()), "", "miniPCB.com · RC Timing · " + source, "", "Analyzed " + new Date().toISOString(), "",
+      markdownTable(["Quantity", "Value"], operatingRows(stressReadings()[0])), "",
+      "## Parts list", "", markdownTable(bomHeader, bom.slice(1)), "",
+      ...[...document.querySelectorAll(".design-prompt:not([hidden])")].map(node => node.querySelector("p").textContent + "\n"),
+      "## Model", "", ...[...get("modelNotes").querySelectorAll("p")].map(p => p.textContent + "\n")
+    ].join("\n");
+  }
+
+  function ltspice(transient) {
+    const r = state.resistors[0], { delay, tau } = result;
+    const ascii = text => text.replace(/µ/g, "u").replace(/Ω/g, "ohm").replace(/±/g, "+/-").replace(/[^\x20-\x7e]|\\/g, " ");
+    const number = n => Number(n.toPrecision(14)).toString();
+    const drawing = [
+      "WIRE 128 320 128 272", "WIRE 224 272 128 272", "WIRE 416 272 304 272", "WIRE 416 336 416 272",
+      "WIRE 128 448 128 400", "WIRE 416 448 416 400", "WIRE 416 448 128 448",
+      "FLAG 128 448 0", "FLAG 128 272 VSOURCE", "FLAG 416 272 VCAP",
+      "SYMBOL voltage 128 304 R0", "WINDOW 123 0 0 Left 0", "WINDOW 39 0 0 Left 0", "SYMATTR InstName V1", "SYMATTR Value {Vfinal}",
+      "SYMBOL res 208 288 R270", "WINDOW 0 64 56 VBottom 2", "WINDOW 3 -32 56 VTop 2", "SYMATTR InstName R1", "SYMATTR Value {Rval}",
+      "SYMBOL cap 400 336 R0", "SYMATTR InstName C1", "SYMATTR Value {Cval}",
+      "RECTANGLE Normal 64 208 544 496 2", "RECTANGLE Normal 576 208 1200 496 2",
+      `TEXT 80 176 Left 2 ;${ascii(title())} | ${modesText[state.mode]}`,
+      `TEXT 592 240 Left 2 ;${transient ? "Transient response" : "DC operating point and step calculations"}`,
+      `TEXT 592 288 Left 1 !.param Vfinal=${number(state.source)} Vstart=${number(state.initial)}`,
+      `TEXT 592 328 Left 1 !.param Rval=${number(r.value)} Cval=${number(state.capacitance)}`,
+      `TEXT 592 368 Left 1 !.param Vtrip=${number(state.threshold)} Tsamp=${number(state.sampleTime)}`,
+      "TEXT 592 408 Left 1 !.param Tconst=Rval*Cval",
+      `TEXT 592 460 Left 1 ;Nominal threshold delay = ${ascii(delayText(delay))}`,
+      `TEXT 80 536 Left 1 ;R1 ${ascii(format(r.value, "Ω"))} +/-${r.tolerance}% ${r.footprint} ${ascii(r.mpn || "")}   C1 ${ascii(format(state.capacitance, "F"))} ${ascii(toleranceText("capacitance"))}`,
+      "TEXT 80 576 Left 1 ;Run and open the SPICE Error Log for results. Positive current charges C1."
+    ];
+    const directives = [];
+    if (transient) {
+      const stop = Math.max(6 * tau, state.sampleTime * 1.1, positive(delay) ? delay * 1.2 : 0);
+      directives.push(".options plotwinsize=0", ".ic V(VCAP)={Vstart}", `.tran 0 ${number(stop)} 0 ${number(stop / 4000)} uic`);
+      if (state.sampleTime > 0) directives.push(".meas tran Sample_V FIND V(VCAP) AT={Tsamp}", ".meas tran Sample_A FIND I(R1) AT={Tsamp}");
+      else directives.push(".meas tran Sample_V PARAM Vstart", ".meas tran Sample_A PARAM (Vfinal-Vstart)/Rval");
+      if (positive(delay)) directives.push(`.meas tran Delay_s WHEN V(VCAP)={Vtrip} ${state.mode === "charge" ? "RISE" : "FALL"}=1`);
+      if (delay === 0) directives.push(".meas tran Delay_s PARAM 0");
+    } else {
+      directives.push(".op", ".meas op Final_V PARAM V(VCAP)", ".meas op Final_A PARAM I(R1)",
+        ".meas op Tau_s PARAM Tconst", ".meas op Initial_A PARAM (Vfinal-Vstart)/Rval",
+        ".meas op Sample_V PARAM Vfinal+(Vstart-Vfinal)*exp(-Tsamp/Tconst)",
+        ".meas op Sample_A PARAM (Vfinal-Vstart)/Rval*exp(-Tsamp/Tconst)");
+      if (positive(delay)) directives.push(".meas op Delay_s PARAM Tconst*ln((Vfinal-Vstart)/(Vfinal-Vtrip))");
+      if (delay === 0) directives.push(".meas op Delay_s PARAM 0");
+    }
+    directives.forEach((line, i) => drawing.push(`TEXT 80 ${624 + i * 36} Left 1 !${line}`));
+    return LTspiceExport.schematic({ calculator: titleDefault, page: "rc_timing", build, width: 1280, height: 960 }, drawing);
+  }
+
+  function download(content, extension, type, suffix = "") {
+    const stem = title().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "rc_timing";
+    const url = URL.createObjectURL(new Blob([content], { type })), anchor = put(document.body, "a");
+    anchor.href = url;
+    anchor.download = `${stem}${suffix}.${extension}`;
+    anchor.hidden = true;
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  get("ltspiceDownload").addEventListener("click", () => download(ltspice(false), "asc", "text/plain"));
+  get("transientDownload").addEventListener("click", () => download(ltspice(true), "asc", "text/plain", "_transient"));
+  get("markdownDownload").addEventListener("click", () => download(markdownReport(), "md", "text/markdown;charset=utf-8"));
+
+  const logoReady = fetch("../logo.png").then(response => {
+    if (!response.ok) return null;
+    return response.blob().then(blob => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    }));
+  }).then(data => {
+    logo = data;
+    if (result) draw(stressReadings());
+    return data;
+  }).catch(() => null);
+
+  function captureCircuitImage(frameOnly = false) {
+    const copy = schematic.cloneNode(!frameOnly);
+    if (frameOnly) copy.append(artwork.cloneNode(true));
+    copy.removeAttribute("id");
+    copy.setAttribute("role", "img");
+    copy.querySelectorAll("[data-schematic-editors], [data-editor-only]").forEach(node => node.remove());
+    copy.querySelectorAll("[data-export-card]").forEach(node => node.removeAttribute("data-export-card"));
+    const heading = copy.querySelector("#schematicTitle");
+    for (const attribute of ["id", "role", "tabindex", "aria-controls", "aria-label", "data-circuit-title"]) heading.removeAttribute(attribute);
+    return copy;
+  }
+
+  get("downloadCircuit").addEventListener("click", async () => {
+    const copy = captureCircuitImage();
+    await logoReady;
+    if (!logo) {
+      get("calculationStatus").textContent = "The miniPCB logo could not be embedded in the export.";
+      get("calculationStatus").hidden = false;
+      return;
+    }
+    copy.querySelector("[data-circuit-logo]").setAttribute("href", logo);
+    download(new XMLSerializer().serializeToString(copy), "svg", "image/svg+xml;charset=utf-8");
+  });
+  CircuitImageExport.bindFrameDownload(get("schematicFrameDownload"), {
+    title, capture: () => captureCircuitImage(true), logoReady, fallback: "rc_timing"
+  });
+
+  function describe(snapshot) {
+    const inputs = [
+      { id: "title", label: "Circuit title", value: title(snapshot) },
+      { id: "mode", label: "Mode", value: modesText[snapshot.mode] },
+      { id: "powerLimit", label: "Resistor power limit", value: snapshot.powerLimit + "%" },
+      { id: "voltageLimit", label: "Resistor voltage limit", value: snapshot.voltageLimit + "%" }
+    ];
+    for (const [key, [, label, units]] of Object.entries(fields)) {
+      inputs.push({ id: key, label, value: format(snapshot[key], units.at(-1)) },
+        { id: key + "Tolerance", label: label + " tolerance", value: toleranceText(key, snapshot) });
+    }
+    const part = snapshot.resistors[0];
+    const parts = [{ name: "R1", summary: `${format(part.value, "Ω")}, ±${part.tolerance}%, ${part.footprint}`,
+      values: { resistance: { label: "resistance", value: format(part.value, "Ω") }, tolerance: { label: "tolerance", value: `±${part.tolerance}%` },
+        footprint: { label: "footprint", value: part.footprint }, pn: { label: "part number", value: part.mpn ?? "—" } }
+    }];
+    return { fields: inputs, parts };
+  }
+
+  function restore(snapshot) {
+    const part = snapshot.resistors?.[0];
+    const tolerance = v => Number.isFinite(v) && v >= 0 && v < 100;
+    if (snapshot.version !== 1 || !Object.hasOwn(modesText, snapshot.mode) || !part || snapshot.resistors.length !== 1
+      || !validValue("resistance-1", part.value) || !tolerance(part.tolerance) || !/^\d{4}$/.test(part.footprint)
+      || !ratingPercentages.includes(snapshot.powerLimit) || !ratingPercentages.includes(snapshot.voltageLimit)
+      || !Object.keys(fields).every(key => validValue(key, snapshot[key]) && tolerance(snapshot[key + "Tolerance"]))
+      || !Object.entries(snapshot.absolute ?? {}).every(([key, v]) => ["source", "initial", "sampleTime", "threshold", "target"].includes(key)
+        && Number.isFinite(v) && v >= 0 && v <= 1e12)) throw new Error("Invalid RC timing calculation.");
+    state = structuredClone(snapshot);
+    state.title = String(snapshot.title || "").slice(0, 72);
+    state.absolute ??= {};
+    drafts.clear();
+    hideSuggestions();
+    closeTitle(false);
+    setFootprints();
+    refresh(false);
+  }
+
+  function setFootprints() {
+    const cases = family()?.packages.map(pkg => pkg.case) ?? ["0805"];
+    resistorCards.forEach((field, index) => options(field.footprint, [...new Set([...cases, state.resistors[index].footprint])]));
+  }
+
+  refresh(false);
+  get("partsList").open = !phone.matches;
+  phone.addEventListener("change", () => { get("partsList").open = !phone.matches; });
+  window.rcTimingReady = ResistorParts.load().catch(() => null).then(catalog => {
+    resistorCatalog = catalog;
+    setFootprints();
+    viewportChanged();
+    refresh(false);
+    memory = CalculatorMemory.create({
+      storageKey: "minipcb-rc-timing-memory-v1", defaultTitle: titleDefault, circuitTitle: title, describe, restore,
+      capture: () => result && !drafts.size ? { title: title(), summary: `${modesText[state.mode]} · ${delayText(result.delay)}`, state } : null
+    });
+  });
+  fetch("build.json", { cache: "no-cache" }).then(response => response.ok ? response.json() : null).then(metadata => {
+    if (metadata && /^[a-f0-9]{40}$/i.test(metadata.commit) && typeof metadata.builtAt === "string" && Number.isFinite(Date.parse(metadata.builtAt))) {
+      build = { commit: metadata.commit.toLowerCase(), builtAt: new Date(metadata.builtAt).toISOString() };
+      if (result) draw(stressReadings());
+    }
+  }).catch(() => {});
+})();
