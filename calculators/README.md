@@ -12,7 +12,7 @@ Paths are relative to the repository root. Copy the shared files once, then add 
 | Ohm’s Law | [calculators/ohms_law.html](ohms_law.html) | [calculators/ohms_law.css](ohms_law.css) and [js/ohms-law.js](../js/ohms-law.js). |
 | LED Current | [calculators/led_current.html](led_current.html) | [calculators/led_current.css](led_current.css), [js/led-current.js](../js/led-current.js), and [parts/LEDs/index.json](../parts/LEDs/index.json) with every file in its `files` list. Retain the uppercase `LEDs` directory name. |
 | Optocoupler | [calculators/optocoupler.html](optocoupler.html) | [calculators/optocoupler.css](optocoupler.css), [js/optocoupler.js](../js/optocoupler.js), and [parts/optocouplers/index.json](../parts/optocouplers/index.json) with every file in its `files` list. Each device file defines its package, pinout, electrical limits, model parameters, and datasheet source. |
-| RC Timing | [calculators/rc_timing.html](rc_timing.html) | [calculators/rc_timing.css](rc_timing.css), [js/capacitor-parts.js](../js/capacitor-parts.js), [js/rc-timing-model.js](../js/rc-timing-model.js), [js/rc-timing.js](../js/rc-timing.js), and [parts/capacitors/index.json](../parts/capacitors/index.json) with every file in its `files` list. Load both the catalog module and model before the page script. |
+| RC Timing | [calculators/rc_timing.html](rc_timing.html) | [calculators/rc_timing.css](rc_timing.css), [js/resistor-environment.js](../js/resistor-environment.js), [js/capacitor-parts.js](../js/capacitor-parts.js), [js/rc-timing-model.js](../js/rc-timing-model.js), [js/rc-timing.js](../js/rc-timing.js), and [parts/capacitors/index.json](../parts/capacitors/index.json) with every file in its `files` list. Load the environment, catalog and model scripts before the page script. |
 
 | Shared file | Purpose |
 | --- | --- |
@@ -135,7 +135,7 @@ deploy-calculators:
           ),
           "rc_timing": (
               "RC Timing Calculator",
-              ["calculators/rc_timing.css", "js/capacitor-parts.js", "js/rc-timing-model.js", "js/rc-timing.js"],
+              ["calculators/rc_timing.css", "js/resistor-environment.js", "js/capacitor-parts.js", "js/rc-timing-model.js", "js/rc-timing.js"],
           ),
       }
       device_indexes = {

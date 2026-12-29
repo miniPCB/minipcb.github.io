@@ -6,16 +6,17 @@
   <meta name="description" content="Calculate startup delay, threshold crossing time, capacitor voltage and current for a charging or discharging RC network with tolerances.">
   <title>RC Timing Calculator | miniPCB</title>
   <link rel="icon" href="../favicon.png" type="image/png">
-  <link rel="stylesheet" href="rc_timing.css?v=20261229-derating">
+  <link rel="stylesheet" href="rc_timing.css?v=20261229-current">
   <link rel="stylesheet" href="calculator-memory.css">
   <link rel="stylesheet" href="circuit-image-export.css">
   <script src="../js/calculator-memory.js?v=20261204-size-units" defer></script>
   <script src="../js/circuit-image-export.js?v=20261209-frame-download" defer></script>
   <script src="../js/ltspice-export.js" defer></script>
   <script src="../js/resistor-parts.js" defer></script>
+  <script src="../js/resistor-environment.js" defer></script>
   <script src="../js/capacitor-parts.js" defer></script>
-  <script src="../js/rc-timing-model.js?v=20261229-solve" defer></script>
-  <script src="../js/rc-timing.js?v=20261229-derating" defer></script>
+  <script src="../js/rc-timing-model.js?v=20261229-current" defer></script>
+  <script src="../js/rc-timing.js?v=20261229-current" defer></script>
 </head>
 <body>
   <nav id="toolNav" class="tool-nav" aria-label="Tool navigation">
@@ -30,28 +31,44 @@
   <main id="calculatorWorkspace" class="workspace">
     <div class="mode-rail">
       <nav class="mode-picker" aria-label="Capacitor response">
-        <div class="mode-group" role="group" aria-label="Charging">
-          <h2>Charging</h2>
-          <button class="mode-choice" type="button" data-mode="charge" data-find="t" aria-pressed="true" aria-controls="schematic"><strong>Find t</strong><span>Threshold delay</span></button>
-          <button class="mode-choice" type="button" data-mode="charge" data-find="r" aria-pressed="false" aria-controls="schematic"><strong>Find R</strong><span>Resistance</span></button>
-          <button class="mode-choice" type="button" data-mode="charge" data-find="c" aria-pressed="false" aria-controls="schematic"><strong>Find C</strong><span>Capacitance</span></button>
+        <div class="mode-group" role="group" aria-label="Direction">
+          <button class="mode-choice" type="button" data-mode="charge" aria-pressed="true" aria-controls="schematic">Charging</button>
+          <button class="mode-choice" type="button" data-mode="discharge" aria-pressed="false" aria-controls="schematic">Discharging</button>
         </div>
-        <div class="mode-group" role="group" aria-label="Discharging">
-          <h2>Discharging</h2>
-          <button class="mode-choice" type="button" data-mode="discharge" data-find="t" aria-pressed="false" aria-controls="schematic"><strong>Find t</strong><span>Threshold delay</span></button>
-          <button class="mode-choice" type="button" data-mode="discharge" data-find="r" aria-pressed="false" aria-controls="schematic"><strong>Find R</strong><span>Resistance</span></button>
-          <button class="mode-choice" type="button" data-mode="discharge" data-find="c" aria-pressed="false" aria-controls="schematic"><strong>Find C</strong><span>Capacitance</span></button>
+        <div class="mode-group" role="group" aria-label="Solve for">
+          <button class="mode-choice" type="button" data-find="t" aria-pressed="true" aria-controls="schematic">Find t</button>
+          <button class="mode-choice" type="button" data-find="r" aria-pressed="false" aria-controls="schematic">Find R</button>
+          <button class="mode-choice" type="button" data-find="c" aria-pressed="false" aria-controls="schematic">Find C</button>
         </div>
       </nav>
-      <section class="delay-summary" aria-label="Threshold delay" aria-live="polite">
+      <section class="delay-summary" aria-label="Time delay" aria-live="polite">
         <p id="solution" hidden></p>
-        <h2 id="delayLabel">Threshold delay</h2>
+        <label id="branchLabel" hidden>R1 solutions<select id="resistanceBranch"></select></label>
+        <h2 id="delayLabel">Time delay</h2>
         <strong id="delayResult"></strong>
         <div id="delayLimits"></div>
         <p id="delayCheck" hidden></p>
         <p id="sampleStatus"></p>
       </section>
       <aside id="timingPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
+      <details id="conditions" class="conditions">
+        <summary>Operating conditions</summary>
+        <div class="conditions-grid">
+          <label>Ambient range<select id="ambient"></select></label>
+          <label>R1 TCR allowance<select id="tcr"></select></label>
+          <div id="thermalEstimate"></div>
+          <label>C1 temperature drift<select id="cTemperature"></select></label>
+          <fieldset><legend>Aging</legend>
+            <label>R1<select id="rAging" aria-label="R1 aging"></select></label>
+            <label>C1<select id="cAging" aria-label="C1 aging"></select></label>
+          </fieldset>
+          <fieldset><legend>Radiation</legend>
+            <label>R1<select id="rRadiation" aria-label="R1 radiation"></select></label>
+            <label>C1<select id="cRadiation" aria-label="C1 radiation"></select></label>
+          </fieldset>
+          <p>Drift widens the part ranges. Choose allowances for your application.</p>
+        </div>
+      </details>
       <aside id="ratingsPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
       <aside id="capacitorPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
       <aside id="resistorCatalogPrompt" class="design-prompt design-prompt-info" role="status" hidden><h2></h2><p></p></aside>
@@ -91,11 +108,13 @@
         <summary>How the timing model works</summary>
         <div id="modelNotes">
           <p>Find t calculates the threshold delay from R1 and C1. Find R and Find C use the specified delay to size one component. The delay tolerance sets the acceptable time window. Select the calculated component to try a nearby catalog value.</p>
-          <p>The amber threshold determines the crossing delay. The violet sample time independently selects when to read VCAP and current. Changing the sample time leaves the delay unchanged. The shaded curve covers the response at each instant. Positive current flows into C1.</p>
+          <p>The amber threshold sets the delay. Pick any time in the violet section to sample the waveform independently. The shaded curve covers the response at each instant. Positive current flows into C1. The voltage across R1 is VSOURCE − VCAP.</p>
           <p>At t = 0, the source steps to VSOURCE and stays there. VCAP(0) is the capacitor voltage just before the step. Switching direction exchanges the two voltages and their tolerances when needed.</p>
-          <p>Charge measures the first time VCAP ≥ threshold. Discharge measures the first time VCAP ≤ threshold. A condition already met takes zero time. Approaching the threshold only as time tends to infinity counts as never reaching it.</p>
+          <p>For voltage, charging measures the first time VCAP ≥ threshold and discharging measures the first time VCAP ≤ threshold. For current, enter a magnitude. Delay ends when |I| falls to or below it. The chart shows the signed current, which is negative during discharge. A condition already met takes zero time. An asymptotic limit takes infinite time.</p>
           <p>τ = R1 × C1. VCAP(t) = VSOURCE + (VCAP(0) − VSOURCE) × exp(−t/τ). I(t) = (VSOURCE − VCAP(t)) / R1.</p>
-          <p>Ranges use independent input limits. Sample time uncertainty affects the sampled voltage and current. Time ranges exclude negative times. Choose Custom to enter a fixed voltage or time uncertainty, including for a nominal value of zero.</p>
+          <p>For a positive current threshold below |I(0)|, delay = τ × ln(|I(0)| / threshold). Raising R1 slows the decay and lowers the initial current. Two resistance values can give the same delay. Choose either under R1 solutions.</p>
+          <p>Ranges use independent input limits. Sample time uncertainty affects only the sampled readings. Choose Custom for a fixed voltage, current or time uncertainty. Time and current magnitude limits stop at zero.</p>
+          <p>Operating conditions multiply the low and high part limits by each selected drift factor. R1 uses the largest temperature excursion from its reference with no added self-heating. Its assigned TCR sets a minimum allowance. The maximum ambient also limits continuous resistor power. Enter C1 temperature drift, aging and radiation as estimated percentage changes. Zero omits an effect. Check these assumptions against your parts and operating conditions.</p>
           <p>Use effective capacitance at the operating bias and temperature. The model assumes an ideal step and a high-impedance enable input. Source rise time, leakage, ESR, input loading and device propagation delay are excluded.</p>
           <p>Capacitor choices follow the KYOCERA AVX <a href="https://datasheets.kyocera-avx.com/AutoMLCCKAM.pdf" target="_blank" rel="noopener">KAM automotive</a> and <a href="https://kyocera-avx.com/docs/Catalogs-Datasheets/Datasheets/AVX-S311P838.pdf" target="_blank" rel="noopener">G311P838 space</a> X7R tables. G311P838 has a lead-bearing finish. Ordering codes follow catalog rules and do not confirm stock or lot qualification. Check DC bias and temperature effects separately.</p>
           <p>R1 stress compares the initial peak against continuous ratings. Check pulse capability separately. C1 Vstress uses the larger absolute voltage at the start or end of the step. Select Vstress to set the allowed percentage of C1’s rated voltage. This changes the design limit and stress checks only.</p>

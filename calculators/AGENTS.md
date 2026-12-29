@@ -796,26 +796,47 @@ an analysis. They do not need separate simulation buttons.
   settled DC circuit and evaluates the timing equations with `.meas op`.
   Check the initial voltage, current sign and rising and falling delays in
   LTspice. Keep both downloads in this one chooser.
-- [RC Timing](rc_timing.html) offers Find t, Find R and Find C for both
-  Charging and Discharging. Find t reports the first time the selected
+- [RC Timing](rc_timing.html) uses two independent rows of controls. Choose
+  Charging or Discharging above Find t, Find R and Find C. Changing one row
+  preserves the selection in the other. Find t reports the first time the selected
   threshold condition holds. In the inverse modes, size the nominal part
   from the required delay, then compare the actual delay range with the
   permitted time window. Keep the calculated part red and its nominal value
   read-only. When a catalog choice fixes it, ask which other quantity to solve.
-- Separate TIMING INPUTS from the circuit with a vertical rule on desktops
-  and a horizontal rule below the component editors on phones. Put the
-  shared initial condition VCAP(0) first. Group Threshold and any Required
-  delay under **THRESHOLD DELAY**. Put Sample time under **VCAP & I AT
-  SAMPLE**. Match the heading and rule colors to their chart guides and
-  result tiles. Sampling never sets the crossing delay. In Find t the
+- Separate the timing controls from the circuit with a vertical rule on
+  desktops and a horizontal rule below the component editors on phones.
+  Group the threshold selector and any required delay under **DELAY
+  VARIABLES**. Put Sample time under **RANDOM SAMPLE TIME**. Give each group
+  a short explanation of its purpose. Use amber and violet respectively
+  for the headings, rules, chart guides and result tiles. Sampling means
+  reading the waveform at a user-selected time. In Find t the
   threshold does not affect the sampled waveform. In Find R or Find C it
-  can affect the waveform through the solved component.
+  can affect the waveform through the solved component. Sampling never
+  sets the crossing delay.
+- Retain separate voltage and current thresholds and tolerances. Switching
+  thresholds selects the matching chart. Show guides on that axis only.
+  Use VCAP ≥ limit for charging and VCAP ≤ limit for discharging. Current
+  timing measures when |I| ≤ limit in both directions. Show negative
+  discharge current on the chart and in transient measurements. Check both
+  resistance solutions and the maximum delay at R = |VSOURCE − VCAP(0)| /
+  (e × limit), including interior maxima in tolerance bounds.
+- Show **VSOURCE**, **RC NETWORK** with R1 and C1 and their full ranges,
+  **TIME DELAY**, and **RANDOM SAMPLE** with VCAP and either I for voltage
+  timing or V(R1) = VSOURCE − VCAP for current timing. Carry temperature,
+  aging and radiation allowances through the response and delay bounds.
+  Use the shared resistor environment model and keep ordering tolerances
+  and nominal components unchanged. Default additional drift to zero and
+  preserve older voltage-only calculations in Memory.
 - Use the [vertical rail with a shared column](#component-card-placement).
   Draw VSOURCE pointing up, R1 vertical and C1 below the VCAP branch,
   with ground at the bottom. Branch right to the output. Place VSOURCE
   and C1 in the left column, 252 px wide with a 12 px vertical gap and
   the near edge 42 px from the rail. Center R1's card to the right, 24 px
   from its body. Place R1's reference on the left and C1's on the right.
+  VCAP is an ordinary blue measurement net in every mode. Its sampled value
+  is a reading, while the solve targets are t, R1 and C1. Place the 232 px
+  VCAP(0) card beneath the branch, right-aligned with R1 and bottom-aligned
+  with C1. Group it with VSOURCE in the compact editor layout.
   Preserve the vertical circuit in the fitted overview. Use equal parallel
   plates, 36 px long with a 10 px gap at full size or 26 px long with an
   8 px gap in compact view. Center both 20 px leads on the plate pair.

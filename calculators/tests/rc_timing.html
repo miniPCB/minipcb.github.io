@@ -51,6 +51,40 @@ function checkModel() {
   const zero = solve({ initial: 0, sampleTime: 0, absolute: { initial: 0.04, sampleTime: 0.001, target: 0.03 } });
   check(zero.ranges.sampleTime[0] === 0 && zero.ranges.target[0] === 0, "nonnegative time bounds");
   near(zero.ranges.voltage[0], -0.04, "absolute error around zero volts");
+
+  const current = { ...base, thresholdType: "current", currentThreshold: 0.0001, currentThresholdTolerance: 0, target: 0.005 };
+  const byCurrent = changes => RCTiming.solve({ ...current, ...changes });
+  for (const direction of [{ mode: "charge", source: 5, initial: 1 }, { mode: "discharge", source: 1, initial: 5 }]) {
+    const result = byCurrent(direction), sign = direction.mode === "charge" ? 1 : -1;
+    near(result.delay, 0.01 * Math.log(4), direction.mode + " current delay");
+    near(result.resistorVoltage, sign * 4 / Math.E, direction.mode + " signed resistor voltage");
+    near(result.ranges.resistorVoltage[0], result.resistorVoltage, "sample drop interval");
+    const c = RCTiming.size({ ...current, ...direction, find: "c" });
+    near(byCurrent({ ...direction, capacitance: c }).delay, current.target, "inverse C from current");
+    for (const resistanceBranch of ["lower", "upper"]) {
+      const value = RCTiming.size({ ...current, ...direction, resistanceBranch, find: "r" });
+      check((value < 40000 / Math.E) === (resistanceBranch === "lower"), direction.mode + " root " + resistanceBranch);
+      near(byCurrent({ ...direction, resistors: [{ value, tolerance: 0 }] }).delay, current.target, "inverse R from current");
+    }
+  }
+  const maxDelay = 0.04 / Math.E;
+  check(RCTiming.currentResistors({ ...current, target: maxDelay }).values.length === 1 &&
+    RCTiming.size({ ...current, target: maxDelay * 1.01, find: "r" }) === null, "single peak and impossible current delay");
+  check(byCurrent({ currentThreshold: 0 }).delay === Infinity && byCurrent({ currentThreshold: 0.0004 }).delay === 0
+    && byCurrent({ source: 1, currentThreshold: 0 }).delay === 0, "zero, already met and zero-step current thresholds");
+  check(byCurrent({}).sampleState === "missed" && byCurrent({ sampleTime: .02 }).sampleState === "met" &&
+    byCurrent({ sampleTimeTolerance: 50 }).sampleState === "uncertain", "sample status under current timing");
+  const spread = byCurrent({ resistors: [{ value: 15000, tolerance: 50 }], currentThresholdTolerance: 10,
+    sourceTolerance: 2, initialTolerance: 10, capacitanceTolerance: 10 });
+  near(spread.ranges.delay[1], 4.2 / (Math.E * 0.00009) * 1.1e-6, "current delay maximum inside R interval");
+  near(spread.ranges.delay[0], Math.min(...[7500, 22500].map(r => r * 0.9e-6 * Math.log(3.8 / (r * 0.00011)))),
+    "earliest current crossing at limiting endpoint");
+  const overlap = byCurrent({ absolute: { initial: 5, currentThreshold: 0.00015 } });
+  check(overlap.ranges.currentThreshold[0] === 0 && overlap.ranges.delay[0] === 0 && overlap.ranges.delay[1] === Infinity,
+    "overlapping endpoints can yield zero step and magnitude cannot be negative");
+  const drift = byCurrent({ capacitanceTolerance: 10, environment: { cTemperature: 15, cAging: 2, cRadiation: 1 } });
+  near(drift.ranges.capacitance[0], 1e-6 * 0.9 * 0.85 * 0.98 * 0.99, "lower capacitance with independent allowances");
+  near(drift.ranges.delay[1], 0.01 * Math.log(4) * 1.1 * 1.15 * 1.02 * 1.01, "upper current delay with capacitor drift");
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -87,7 +121,12 @@ async function testPage() {
   const box = el => el.getBoundingClientRect();
   await w.rcTimingReady;
   const delay = () => get("delayResult").textContent;
-  const choose = (mode, find) => query(`[data-mode="${mode}"][data-find="${find}"]`).click();
+  const choose = (mode, find) => {
+    query(`[data-mode="${mode}"]`).click();
+    query(`[data-find="${find}"]`).click();
+    check(query('[data-mode][aria-pressed=true]').dataset.mode === mode &&
+      query('[data-find][aria-pressed=true]').dataset.find === find, mode + " find " + find + " controls");
+  };
   const cap = get("capacitance"), family = query('[aria-label="C1 family"]'), rating = query('[aria-label="C1 rated voltage"]');
   const capList = get("capacitorSuggestions"), capSize = query('[aria-label="C1 footprint"]');
   const capRow = () => get("partsListRows").rows[1].textContent;
@@ -120,6 +159,11 @@ async function testPage() {
       label + " capacitor card beside plate midpoint");
     check(c.x === source.x && c.y === source.bottom + 12 && r.y < source.bottom, label + " staggered card columns");
     const junction = root.querySelector("[data-output] circle");
+    const initial = rect("initial", '[data-supply-card="VCAP(0)"]');
+    check(initial.right === r.right && initial.bottom === c.bottom && initial.y > attr(junction, "cy") + 12,
+      label + " initial condition aligned below VCAP");
+    check(root.querySelector("[data-output] text").getAttribute("fill") === "#54d2ff" &&
+      root.querySelector("[data-output] line").getAttribute("stroke") === "#54d2ff", label + " neutral VCAP net");
     check(attr(symbol, "x") + 10 === rail && attr(plates[0], "x1") + 18 === rail && attr(junction, "cx") === rail &&
       attr(junction, "cy") > r.bottom + 12 && attr(junction, "cy") < attr(plates[0], "y1") - 20,
       label + " aligned vertical rail with a clear output branch");
@@ -132,9 +176,10 @@ async function testPage() {
     }
   }
   placement(d, "charging find t");
-  check(d.querySelectorAll(".mode-choice").length === 6 && !get("sizing") && !box(get("target")).width, "six modes and no extra delay controls");
-  check(box(get("threshold")).left > box(get("capacitance")).right && box(get("initial")).left === box(get("threshold")).left,
-    "separate timing inputs");
+  check(d.querySelectorAll("[data-mode]").length === 2 && d.querySelectorAll("[data-find]").length === 3 &&
+    !box(get("target")).width, "independent direction and solve controls");
+  check(box(get("threshold")).left > box(get("initial")).right && box(get("initial")).left > box(get("capacitance")).right,
+    "initial voltage stays in the circuit");
   check(get("chartTitle").textContent.includes("Capacitor voltage") && query("[data-axis-label=time]").textContent === "Time (s)", "distinct chart labels");
   check(query("[data-curve] polyline").getAttribute("stroke") === "#54d2ff" && query("[data-curve] polygon").getAttribute("opacity") === "0.2"
     && query("[data-threshold-window]").getAttribute("opacity") === "0.13" && query("[data-sample-window]").getAttribute("opacity") === "0.14", "plot colors and bands");
@@ -403,7 +448,7 @@ async function testPage() {
     && bom.includes("25 V, X7R") && bom.includes("14.67%"), "BOM retains part rating and shows derated stress");
   get("characteristicsToggle").click();
   get("copyCharacteristics").click();
-  check(get("characteristicsFallback").value.includes("Threshold delay\t7 ms"), "characteristics clipboard fallback");
+  check(get("characteristicsFallback").value.includes("Time delay\t7 ms"), "characteristics clipboard fallback");
   key(get("characteristicsClose"), "Escape");
   check(d.activeElement === get("characteristicsToggle"), "drawer Escape");
   await waitFor(() => d.querySelectorAll(".memory-restore").length >= 2 && query(".memory-entry[aria-current=true]"));
@@ -455,6 +500,104 @@ async function testPage() {
   check(!get("schematic").hasAttribute("data-compact") && delay() === "7 ms", "full schematic on phone");
   get("viewToggle").click();
   check(get("schematic").hasAttribute("data-compact") && delay() === "7 ms", "fit to screen preserves settings");
+  choose("charge", "t");
+  change(resistance, "10k");
+  change(get("resistanceTolerance"), "1");
+  change(cap, "1uF");
+  change(get("capacitanceTolerance"), "10");
+  change(get("sampleTime"), "5ms");
+  const kind = get("thresholdType"), trip = get("currentThreshold"), branch = get("resistanceBranch");
+  const range = key => query(`[data-operating-range="${key}"]`).textContent;
+  const reading = key => query(`[data-operating-value="${key}"]`).textContent;
+  const grade = capRow(), limits = get("delayLimits").textContent;
+  check(reading("r") === "10 kΩ" && reading("capacitance") === "1 µF" &&
+    range("r") === "9.9 kΩ to 10.1 kΩ" && range("capacitance") === "900 nF to 1.1 µF", "component values and initial ranges");
+  get("conditions").open = true;
+  change(get("ambient"), "industrial");
+  change(get("tcr"), "10");
+  check(get("thermalEstimate").textContent.includes("0.1625%") && range("r") !== "9.9 kΩ to 10.1 kΩ",
+    "catalog TCR sets a floor on ambient drift");
+  const thermalRange = range("r"), thermalStress = stress.textContent;
+  change(get("rAging"), "1");
+  change(get("rRadiation"), "2");
+  change(get("cTemperature"), "15");
+  change(get("cAging"), "2");
+  change(get("cRadiation"), "1");
+  check(range("r") !== thermalRange && range("capacitance").includes("742.2") && delay() === "4.5199 ms"
+    && get("delayLimits").textContent !== limits && capRow() === grade, "drift affects timing ranges without changing parts or nominal delay");
+  change(get("ambient"), "full");
+  check(!get("ratingsPrompt").hidden && stress.textContent.includes("∞"), "zero continuous power at the top of the general curve");
+  change(get("ambient"), "industrial");
+  check(stress.textContent === thermalStress, "thermal power allowance recovers after cooling");
+  change(kind, "current");
+  check(delay() === "11.939 ms" && get("currentThresholdUnit").value === "µA" && !box(get("threshold")).width &&
+    box(kind).height >= 44 && query("[data-curve=current]") && query("[data-threshold-window]"), "phone current selection, units and band");
+  guideLabels("phone charging current");
+  check(reading("resistorVoltage") === "2.0016 V" && !query('[data-operating-value="current"]'), "sample switches to R1 voltage");
+  query("[data-mode=discharge]").click();
+  check(delay() === "11.939 ms" && reading("resistorVoltage") === "-2.0016 V" &&
+    query('[data-guide-label="threshold"]').textContent === "Threshold -100 µA", "signed current guide and drop during discharge");
+  guideLabels("phone discharging current");
+  change(trip, "0A");
+  check(delay() === "Never" && !get("timingPrompt").hidden, "asymptotic current warning");
+  change(trip, "-100uA");
+  check(trip.getAttribute("aria-invalid") === "true" && spice.disabled, "reject negative current magnitude");
+  change(trip, "100uA");
+  change(get("currentThresholdTolerance"), "custom");
+  change(get("customToleranceUnit"), "µA");
+  get("customToleranceInput").value = 8;
+  get("customToleranceForm").requestSubmit();
+  await waitFor(() => !get("customTolerance").open);
+  change(kind, "voltage");
+  check(delay() === "10.116 ms" && query("[data-curve=voltage]") && get("thresholdTolerance").value === "5",
+    "voltage settings preserved independently");
+  change(kind, "current");
+  check(get("currentThresholdTolerance").selectedOptions[0].textContent === "±8 µA", "absolute current tolerance preserved");
+  spice.click();
+  await closeSpice(transient);
+  const currentAsc = await download;
+  check(currentAsc.includes("Itrip=0.0001") && currentAsc.includes("WHEN I(R1)={-Itrip} RISE=1") &&
+    currentAsc.includes("Sample_R1_V") && !currentAsc.includes("Vtrip="), "signed current transient");
+  spice.click();
+  await closeSpice(dc);
+  check((await download).includes("ln(abs(Vfinal-Vstart)/(Rval*Itrip))"), "current operating point equation");
+  query("[data-find=c]").click();
+  check(cap.readOnly && delay() === "7 ms", "size C for current delay");
+  choose("charge", "r");
+  change(cap, "1uF");
+  change(get("target"), "13ms");
+  check(get("delayLimits").textContent.includes("Maximum delay") && resistance.value === "—" && spice.disabled, "impossible current solution");
+  change(get("target"), "5ms");
+  const low = reading("r");
+  check(branch.options.length === 2 && !get("branchLabel").hidden && delay() === "5 ms", "two selectable resistances");
+  change(branch, "upper");
+  query("[data-mode=discharge]").click();
+  check(reading("r") !== low && delay() === "5 ms" && resistance.readOnly && branch.value === "upper",
+    "selecting direction retains solve mode and resistance branch");
+  frame.width = 1440;
+  await sleep(150);
+  guideLabels("current high R");
+  get("markdownDownload").click();
+  const currentReport = await download;
+  check(currentReport.includes("Current threshold") && currentReport.includes("±8 µA") && currentReport.includes("V(R1) at sample")
+    && currentReport.includes("C1 temperature drift") && currentReport.includes("-40 to 85 °C"), "current and environment in report");
+  download = null;
+  get("downloadCircuit").click();
+  await waitFor(() => download);
+  const currentSvg = new DOMParser().parseFromString(await download, "image/svg+xml");
+  check(currentSvg.querySelector('[data-supply-card="Current threshold"]') &&
+    currentSvg.querySelector('[data-guide-label="threshold"]').textContent === "Threshold -100 µA" &&
+    currentSvg.querySelector('[data-operating-range="r"]').textContent === range("r"), "signed threshold and full component range in image");
+  await waitFor(() => query(".memory-entry[aria-current=true] .memory-restore")?.getAttribute("aria-label").includes("5 ms"));
+  const currentId = query(".memory-entry[aria-current=true] .memory-restore").dataset.memoryRestore;
+  change(branch, "lower");
+  change(kind, "voltage");
+  change(get("ambient"), "off");
+  change(get("cTemperature"), "0");
+  query(`[data-memory-restore="${currentId}"]`).click();
+  await waitFor(() => kind.value === "current");
+  check(branch.value === "upper" && get("ambient").value === "industrial" && get("cTemperature").value === "15" &&
+    get("currentThresholdTolerance").value === "absolute" && query("[data-curve=current]") && delay() === "5 ms", "recall current configuration");
   frame.remove();
 }
 (async () => {
