@@ -70,6 +70,7 @@
     return Math.abs(value) <= 1e6;
   };
   const delayText = value => value === Infinity ? "Never" : format(value, "s");
+  const thresholdSign = () => state.thresholdType === "current" && result.initialCurrent < 0 ? -1 : 1;
   function delayRange([low, high]) {
     if (low === Infinity) return "Never reached";
     return high === Infinity ? `From ${delayText(low)} · no guarantee` : formatRange([low, high], "s");
@@ -894,7 +895,7 @@
     const isV = plot === "voltage", unit = isV ? "V" : "A", compact = width < 600;
     const { ranges, tau, delay } = result;
     const showThreshold = plot === state.thresholdType;
-    const sign = !isV && result.initialCurrent < 0 ? -1 : 1;
+    const sign = thresholdSign();
     const threshold = sign * state[thresholdKey(state)];
     const stop = Math.max(5 * tau, ranges.sampleTime[1] * 1.1, Number.isFinite(delay) ? delay * 1.2 : 0);
     const lo = Math.min(0, ...(isV ? [...ranges.source, ...ranges.initial] : ranges.initialCurrent));
@@ -1034,6 +1035,19 @@
     });
   }
 
+  function drawDelayStatement(x, y, width, narrow) {
+    const current = state.thresholdType === "current", sign = thresholdSign();
+    const signal = current ? "I(R1)" : "V(C1)";
+    const threshold = format(sign * state[thresholdKey(state)], current ? "A" : "V");
+    // A condition can already hold at t = 0 without an equality crossing.
+    const rising = current ? sign < 0 : state.mode === "charge";
+    const comparison = result.delay === 0 ? (rising ? "≥" : "≤") : "=";
+    const statement = label(artwork, x, y, `t(${signal} ${comparison} ${threshold}) = `, narrow ? 15 : 18, calculated,
+      { "text-anchor": "middle", "data-delay-statement": "" });
+    svg(statement, "tspan", { "font-weight": 700 }, delayText(result.delay));
+    fit(statement, width);
+  }
+
   function draw(stresses) {
     const width = Math.max(254, viewport.clientWidth), narrow = width < 830;
     const margin = narrow ? 10 : Math.max(width < 900 ? 12 : 20, (width - 1120) / 2);
@@ -1057,9 +1071,10 @@
     }
     if (narrow) {
       const x = Math.round(width / 2) - Math.min(52, Math.round(inner * .15));
-      circuit = { x, tipY: 160, resistorY: 236, junctionY: 293, capY: 334, terminal: Math.min(x + 160, width - margin - 12) };
+      const tipY = inverse ? 160 : 190;
+      circuit = { x, tipY, resistorY: tipY + 76, junctionY: tipY + 133, capY: tipY + 174, terminal: Math.min(x + 160, width - margin - 12) };
       const pairWidth = inner >= 392 ? (inner - gap) / 2 : inner;
-      let y = 418;
+      let y = circuit.capY + 84;
       field("source", margin, y, pairWidth);
       if (pairWidth === inner) y += 148 + gap;
       field("initial", width - margin - pairWidth, y, pairWidth);
@@ -1132,6 +1147,10 @@
     });
     if (focusedTitle) titleButton.focus({ preventScroll: true });
 
+    if (!inverse) {
+      drawDelayStatement(narrow ? width / 2 : circuit.x, narrow ? 144 : 150,
+        narrow ? inner - 4 : divider - margin - 36, narrow);
+    }
     if (narrow) {
       wire(artwork, margin, divider, width - margin, divider, "#39586f");
     } else {

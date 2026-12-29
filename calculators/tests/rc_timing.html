@@ -180,6 +180,14 @@ async function testPage() {
     }
   }
   placement(d, "charging find t");
+  const statement = () => query("[data-delay-statement]");
+  function checkStatement(text) {
+    const node = statement(), bounds = box(node), frame = box(get("schematic"));
+    check(node.textContent === text && node.getAttribute("fill") === "#ff8e8e" &&
+      bounds.left > frame.left && bounds.right < frame.right && bounds.top > box(get("schematicTitle")).bottom &&
+      bounds.bottom < box(query('[data-net-label="VSOURCE"]')).top, "red delay statement clear of title and source for " + text);
+  }
+  checkStatement("t(V(C1) = 1.2 V) = 4.5199 ms");
   check(d.querySelectorAll("[data-mode]").length === 2 && d.querySelectorAll("[data-find]").length === 3 &&
     !box(get("target")).width, "independent direction and solve controls");
   check(box(get("threshold")).left > box(get("initial")).right && box(get("initial")).left > box(get("capacitance")).right,
@@ -303,6 +311,7 @@ async function testPage() {
   const sampled = () => query('[data-operating-value="voltage"]').textContent;
   const originalSample = sampled();
   change(get("threshold"), "3.46V");
+  checkStatement("t(V(C1) = 3.46 V) = Never");
   guideLabels("top of chart");
   check(sampled() === originalSample && delay() === "Never", "threshold changes leave sampled voltage alone in Find t");
   change(get("threshold"), "1.2V");
@@ -318,6 +327,7 @@ async function testPage() {
   check(get("initialTolerance").selectedOptions[0].textContent === "±20 mV", "absolute tolerance at zero");
   query("[data-mode=discharge]").click();
   placement(d, "discharging find t");
+  checkStatement("t(V(C1) = 1.2 V) = 10.116 ms");
   check(delay() === "10.116 ms" && get("source").value === "0" && get("sourceTolerance").value === "absolute", "swap both voltages and tolerances");
   check(query('[data-operating-value="current"]').textContent.startsWith("-"), "negative discharge current");
   key(get("chartTitle"), "Enter");
@@ -330,6 +340,7 @@ async function testPage() {
     "axis changes trace and restores focus");
   check(query("[data-curve=current] polyline"), "current plot");
   guideLabels("current", false);
+  checkStatement("t(V(C1) = 1.2 V) = 10.116 ms");
   const hit = query("[data-plot-hit]");
   hit.dispatchEvent(new w.MouseEvent("click", { clientX: box(hit).left + box(hit).width / 2 }));
   check(Number(get("sampleTime").value) > 0, "curve updates sample time");
@@ -378,9 +389,11 @@ async function testPage() {
   await closeSpice(get("ltspiceClose"));
   change(get("threshold"), "0V");
   check(delay() === "Already met", "already true");
+  checkStatement("t(V(C1) ≥ 0 V) = 0 s");
   change(get("threshold"), "1.2V");
   choose("charge", "r");
   placement(d, "charging find R");
+  check(!statement(), "no time annotation in Find R");
   check(box(get("target")).top < box(get("sampleTime")).top, "required delay stays with the threshold");
   check(delay() === "5 ms" && resistance.readOnly && !cap.readOnly && !get("delayCheck").hidden, "charge find R");
   check(query("[data-resistor-symbol]").getAttribute("stroke") === "#ff8e8e" && box(get("target")).width > 0, "calculated symbol and delay editor");
@@ -408,6 +421,7 @@ async function testPage() {
   check(delay() === "5 ms" && resistance.readOnly, "discharge find R");
   choose("discharge", "c");
   placement(d, "discharging find C");
+  check(!statement(), "no time annotation in Find C");
   change(get("target"), "9ms");
   check(delay() === "9 ms" && cap.readOnly && !resistance.readOnly, "discharge find C");
   choose("charge", "c");
@@ -545,14 +559,23 @@ async function testPage() {
   check(delay() === "11.939 ms" && get("currentThresholdUnit").value === "µA" && !box(get("threshold")).width &&
     box(kind).height >= 44 && query("[data-curve=current]") && query("[data-threshold-window]"), "phone current selection, units and band");
   guideLabels("phone charging current");
+  checkStatement("t(I(R1) = 100 µA) = 11.939 ms");
   check(reading("resistorVoltage") === "2.0016 V" && reading("current") === "I 200.16 µA", "charging sample includes signed R1 current");
   query("[data-mode=discharge]").click();
   check(delay() === "11.939 ms" && reading("resistorVoltage") === "-2.0016 V" && reading("current") === "I -200.16 µA" &&
     query('[data-guide-label="threshold"]').textContent === "Threshold -100 µA", "signed current guide and drop during discharge");
   guideLabels("phone discharging current");
+  checkStatement("t(I(R1) = -100 µA) = 11.939 ms");
+  download = null;
+  get("downloadCircuit").click();
+  await waitFor(() => download);
+  const timingImage = new DOMParser().parseFromString(await download, "image/svg+xml");
+  check(timingImage.querySelector("[data-delay-statement]").textContent === statement().textContent,
+    "signed current delay statement in exported schematic");
   change(trip, "0A");
   check(delay() === "Never" && !get("timingPrompt").hidden, "asymptotic current warning");
   change(trip, "-100uA");
+  check(w.getComputedStyle(statement()).visibility === "hidden", "invalid inputs hide stale time annotation");
   check(trip.getAttribute("aria-invalid") === "true" && spice.disabled, "reject negative current magnitude");
   change(trip, "100uA");
   change(get("currentThresholdTolerance"), "custom");

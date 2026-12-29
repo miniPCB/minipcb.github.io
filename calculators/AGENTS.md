@@ -804,9 +804,15 @@ an analysis. They do not need separate simulation buttons.
   to the sidebar. On phones, place the solve tabs side by side and continue
   the frame around the summary and schematic. Changing direction preserves
   the selected solve mode and vice versa.
-  Find t reports the first time the selected
-  threshold condition holds. In the inverse modes, size the nominal part
-  from the required delay, then compare the actual delay range with the
+  Find t reports the first time the selected threshold condition holds.
+- In Find t only, center one line of red text (`#ff8e8e`) between the title
+  and VSOURCE. Put the threshold inside the time expression, as in
+  `t(V(C1) = 1.2 V) = 4.5199 ms` or `t(I(R1) = -100 µA) = 11.939 ms`.
+  Bold just the delay. Use the applicable inequality for a condition
+  already met at zero and show Never for an unreachable threshold.
+  Preserve the line in circuit images and hide it for invalid inputs.
+- In the inverse modes, size the nominal part from the required delay,
+  then compare the actual delay range with the
   permitted time window. Keep the calculated part red and its nominal value
   read-only. When a catalog choice fixes it, ask which other quantity to solve.
 - Separate the timing controls from the circuit with a vertical rule on
