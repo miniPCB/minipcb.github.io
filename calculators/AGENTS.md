@@ -799,8 +799,11 @@ an analysis. They do not need separate simulation buttons.
 - [RC Timing](rc_timing.html) places Charging and Discharging tabs along the
   top border of the solve panel. Join the selected tab to the panel. Inside,
   use the [Ohm’s Law](ohms_law.html) mode tabs with a Find label and a Given
-  line. Stack them on desktop and place them side by side on phones. Changing
-  direction preserves the selected solve mode and vice versa.
+  line. On desktop, stack the solve tabs and extend them flush to the
+  schematic panel’s left edge. Keep the direction tabs and summary aligned
+  to the sidebar. On phones, place the solve tabs side by side and continue
+  the frame around the summary and schematic. Changing direction preserves
+  the selected solve mode and vice versa.
   Find t reports the first time the selected
   threshold condition holds. In the inverse modes, size the nominal part
   from the required delay, then compare the actual delay range with the
