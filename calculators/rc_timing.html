@@ -6,15 +6,16 @@
   <meta name="description" content="Calculate startup delay, threshold crossing time, capacitor voltage and current for a charging or discharging RC network with tolerances.">
   <title>RC Timing Calculator | miniPCB</title>
   <link rel="icon" href="../favicon.png" type="image/png">
-  <link rel="stylesheet" href="rc_timing.css">
+  <link rel="stylesheet" href="rc_timing.css?v=20261229-placement">
   <link rel="stylesheet" href="calculator-memory.css">
   <link rel="stylesheet" href="circuit-image-export.css">
   <script src="../js/calculator-memory.js?v=20261204-size-units" defer></script>
   <script src="../js/circuit-image-export.js?v=20261209-frame-download" defer></script>
   <script src="../js/ltspice-export.js" defer></script>
   <script src="../js/resistor-parts.js" defer></script>
-  <script src="../js/rc-timing-model.js" defer></script>
-  <script src="../js/rc-timing.js" defer></script>
+  <script src="../js/capacitor-parts.js" defer></script>
+  <script src="../js/rc-timing-model.js?v=20261229-solve" defer></script>
+  <script src="../js/rc-timing.js?v=20261229-placement" defer></script>
 </head>
 <body>
   <nav id="toolNav" class="tool-nav" aria-label="Tool navigation">
@@ -29,28 +30,32 @@
   <main id="calculatorWorkspace" class="workspace">
     <div class="mode-rail">
       <nav class="mode-picker" aria-label="Capacitor response">
-        <button class="mode-choice" type="button" data-mode="charge" aria-pressed="true" aria-controls="schematic"><strong>Charge</strong><span>Rising VCAP</span></button>
-        <button class="mode-choice" type="button" data-mode="discharge" aria-pressed="false" aria-controls="schematic"><strong>Discharge</strong><span>Falling VCAP</span></button>
+        <div class="mode-group" role="group" aria-label="Charging">
+          <h2>Charging</h2>
+          <button class="mode-choice" type="button" data-mode="charge" data-find="t" aria-pressed="true" aria-controls="schematic"><strong>Find t</strong><span>Threshold delay</span></button>
+          <button class="mode-choice" type="button" data-mode="charge" data-find="r" aria-pressed="false" aria-controls="schematic"><strong>Find R</strong><span>Resistance</span></button>
+          <button class="mode-choice" type="button" data-mode="charge" data-find="c" aria-pressed="false" aria-controls="schematic"><strong>Find C</strong><span>Capacitance</span></button>
+        </div>
+        <div class="mode-group" role="group" aria-label="Discharging">
+          <h2>Discharging</h2>
+          <button class="mode-choice" type="button" data-mode="discharge" data-find="t" aria-pressed="false" aria-controls="schematic"><strong>Find t</strong><span>Threshold delay</span></button>
+          <button class="mode-choice" type="button" data-mode="discharge" data-find="r" aria-pressed="false" aria-controls="schematic"><strong>Find R</strong><span>Resistance</span></button>
+          <button class="mode-choice" type="button" data-mode="discharge" data-find="c" aria-pressed="false" aria-controls="schematic"><strong>Find C</strong><span>Capacitance</span></button>
+        </div>
       </nav>
       <section class="delay-summary" aria-label="Threshold delay" aria-live="polite">
+        <p id="solution" hidden></p>
         <h2 id="delayLabel">Threshold delay</h2>
         <strong id="delayResult"></strong>
         <div id="delayLimits"></div>
         <p id="sampleStatus"></p>
+        <p id="delayCheck" hidden></p>
       </section>
       <aside id="timingPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
       <aside id="ratingsPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
+      <aside id="capacitorPrompt" class="design-prompt" role="status" hidden><h2></h2><p></p></aside>
       <aside id="resistorCatalogPrompt" class="design-prompt design-prompt-info" role="status" hidden><h2></h2><p></p></aside>
-      <details class="sizing" id="sizing">
-        <summary>Set a target delay</summary>
-        <label for="target">Target time</label>
-        <div id="targetControls"></div>
-        <p id="targetRange"></p>
-        <p id="targetStatus" role="status"></p>
-        <p class="hint">Change one part to meet the nominal delay.</p>
-        <button type="button" id="useR"></button>
-        <button type="button" id="useC"></button>
-      </details>
+      <aside id="capacitorCatalogPrompt" class="design-prompt design-prompt-info" role="status" hidden><h2></h2><p></p></aside>
     </div>
 
     <section class="diagram" aria-label="RC timing workspace">
@@ -66,6 +71,14 @@
             <input id="titleInput" type="text" aria-label="Circuit title" maxlength="72" autocomplete="off">
             <button type="submit" aria-label="Apply title">✓</button>
           </form>
+          <div id="plotMenu" role="menu" aria-label="Plot quantity" hidden>
+            <button type="button" role="menuitemradio" data-plot="voltage" aria-checked="true">Voltage · VCAP(t)</button>
+            <button type="button" role="menuitemradio" data-plot="current" aria-checked="false">Current · I(t)</button>
+          </div>
+          <div id="capacitorOptions" class="schematic-nearby" hidden>
+            <div class="schematic-nearby-label">Nearest catalog values</div>
+            <div id="capacitorSuggestions" role="listbox" aria-label="Nearest catalog capacitances"></div>
+          </div>
           <div id="resistorOptions" class="schematic-nearby" hidden>
             <div class="schematic-nearby-label">Nearest catalog values</div>
             <div id="resistorSuggestions" role="listbox" aria-label="Nearest catalog resistances"></div>
@@ -74,21 +87,20 @@
       </div>
       <p id="calculationStatus" class="notice" role="status" hidden></p>
       <div class="plot-tools">
-        <div role="group" aria-label="Plot quantity">
-          <button type="button" data-plot="voltage" aria-pressed="true">VCAP(t)</button>
-          <button type="button" data-plot="current" aria-pressed="false">I(t)</button>
-        </div>
+        <p class="hint plot-help">Select the chart title to switch between voltage and current. Select a point to set the sample time.</p>
         <button type="button" id="transientDownload" aria-label="Download LTspice transient schematic (.asc)">Transient .asc ↓</button>
       </div>
-      <p class="hint plot-help">Select a point on the plot to set the sample time. Shading follows the response range, the amber threshold range and the violet sample window. Positive current flows into C1.</p>
       <details class="model-notes">
         <summary>How the timing model works</summary>
         <div id="modelNotes">
+          <p>Find t calculates the threshold delay from R1 and C1. Find R and Find C use the specified delay to size one component. The delay tolerance sets the acceptable time window. Select the calculated component to try a nearby catalog value.</p>
+          <p>The shaded curve covers the response at each instant. Amber marks the threshold range and violet marks the sample window. Positive current flows into C1.</p>
           <p>At t = 0, the source steps to VSOURCE and stays there. VCAP(0) is the capacitor voltage just before the step. Switching direction exchanges the two voltages and their tolerances when needed.</p>
           <p>Charge measures the first time VCAP ≥ threshold. Discharge measures the first time VCAP ≤ threshold. A condition already met takes zero time. Approaching the threshold only as time tends to infinity counts as never reaching it.</p>
           <p>τ = R1 × C1. VCAP(t) = VSOURCE + (VCAP(0) − VSOURCE) × exp(−t/τ). I(t) = (VSOURCE − VCAP(t)) / R1.</p>
-          <p>Ranges use independent input limits. Sample time uncertainty affects the sampled voltage and current. The target window is a separate design requirement. Time ranges exclude negative times. Choose Custom to enter a fixed voltage or time uncertainty, including for a nominal value of zero.</p>
+          <p>Ranges use independent input limits. Sample time uncertainty affects the sampled voltage and current. Time ranges exclude negative times. Choose Custom to enter a fixed voltage or time uncertainty, including for a nominal value of zero.</p>
           <p>Use effective capacitance at the operating bias and temperature. The model assumes an ideal step and a high-impedance enable input. Source rise time, leakage, ESR, input loading and device propagation delay are excluded.</p>
+          <p>Capacitor choices follow the KYOCERA AVX <a href="https://datasheets.kyocera-avx.com/AutoMLCCKAM.pdf" target="_blank" rel="noopener">KAM automotive</a> and <a href="https://kyocera-avx.com/docs/Catalogs-Datasheets/Datasheets/AVX-S311P838.pdf" target="_blank" rel="noopener">G311P838 space</a> X7R tables. G311P838 has a lead-bearing finish. Ordering codes follow catalog rules and do not confirm stock or lot qualification. Check DC bias and temperature effects separately.</p>
           <p>R1 stress compares the initial peak against continuous ratings. Check pulse capability separately. The toolbar LTspice file reports DC and calculated timing values. Use Transient .asc for a simulated waveform with the specified initial voltage.</p>
         </div>
       </details>
@@ -144,6 +156,16 @@
     <button type="button" role="menuitem" data-memory-action="delete">Delete calculation</button>
     <button id="memoryClear" type="button" role="menuitem" data-memory-action="clear">Clear memory</button>
   </div>
+
+  <dialog id="partSolve" class="component-dialog" aria-labelledby="partSolveTitle">
+    <h2 id="partSolveTitle">Choose what to calculate</h2>
+    <p id="partSolveNote"></p>
+    <div class="part-actions">
+      <button type="button" id="solveTime">Find t</button>
+      <button type="button" id="solveOther"></button>
+      <button type="button" id="solveCancel">Cancel</button>
+    </div>
+  </dialog>
 
   <dialog id="resistorRatings" class="component-dialog" aria-labelledby="resistorRatingsTitle">
     <form id="resistorRatingsForm">

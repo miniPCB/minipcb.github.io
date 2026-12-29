@@ -12,7 +12,7 @@ Paths are relative to the repository root. Copy the shared files once, then add 
 | Ohm’s Law | [calculators/ohms_law.html](ohms_law.html) | [calculators/ohms_law.css](ohms_law.css) and [js/ohms-law.js](../js/ohms-law.js). |
 | LED Current | [calculators/led_current.html](led_current.html) | [calculators/led_current.css](led_current.css), [js/led-current.js](../js/led-current.js), and [parts/LEDs/index.json](../parts/LEDs/index.json) with every file in its `files` list. Retain the uppercase `LEDs` directory name. |
 | Optocoupler | [calculators/optocoupler.html](optocoupler.html) | [calculators/optocoupler.css](optocoupler.css), [js/optocoupler.js](../js/optocoupler.js), and [parts/optocouplers/index.json](../parts/optocouplers/index.json) with every file in its `files` list. Each device file defines its package, pinout, electrical limits, model parameters, and datasheet source. |
-| RC Timing | [calculators/rc_timing.html](rc_timing.html) | [calculators/rc_timing.css](rc_timing.css), [js/rc-timing-model.js](../js/rc-timing-model.js), and [js/rc-timing.js](../js/rc-timing.js). Load the model before the page script. |
+| RC Timing | [calculators/rc_timing.html](rc_timing.html) | [calculators/rc_timing.css](rc_timing.css), [js/capacitor-parts.js](../js/capacitor-parts.js), [js/rc-timing-model.js](../js/rc-timing-model.js), [js/rc-timing.js](../js/rc-timing.js), and [parts/capacitors/index.json](../parts/capacitors/index.json) with every file in its `files` list. Load both the catalog module and model before the page script. |
 
 | Shared file | Purpose |
 | --- | --- |
@@ -135,12 +135,13 @@ deploy-calculators:
           ),
           "rc_timing": (
               "RC Timing Calculator",
-              ["calculators/rc_timing.css", "js/rc-timing-model.js", "js/rc-timing.js"],
+              ["calculators/rc_timing.css", "js/capacitor-parts.js", "js/rc-timing-model.js", "js/rc-timing.js"],
           ),
       }
       device_indexes = {
           "led_current": Path("parts/LEDs/index.json"),
           "optocoupler": Path("parts/optocouplers/index.json"),
+          "rc_timing": Path("parts/capacitors/index.json"),
       }
       standalone_scripts = {
           "ohms_law": "js/ohms-law.js",
@@ -246,7 +247,7 @@ Serve the prepared output itself with `python -m http.server 8000 --directory pu
 3. **Ohm’s Law.** Confirm that 12 V across 1 kΩ produces 12 mA. Add series and parallel resistors, edit their values, tolerances, and footprints, and check dissipation and stress. Switch to a current source and verify the calculated load voltage and tolerance range.
 4. **LED Current.** Choose a manufacturer LED in the device list and add a second LED in series. Edit the forward-voltage variation and try a parallel resistor branch. Confirm that Copy BOM includes the selected LED part number. Download a circuit SVG and LTspice `.asc` schematic.
 5. **Optocoupler.** Select OLS449, enable the base-emitter shunt in U1, and switch between Inverting and Non-inverting. Confirm that the driven and dark output ranges update, and that R3 follows the emitter. Edit both supply tolerances and check the resistor ratings. Download a circuit SVG and LTspice `.asc` schematic.
-6. **RC Timing.** Check that the default rise reaches 1.2 V in about 4.52 ms. Switch to Discharge and verify that current becomes negative. Edit the threshold and sample tolerances, size a part for a target delay, and compare the transient LTspice result with the nominal crossing time.
+6. **RC Timing.** Check that the default rise reaches 1.2 V in about 4.52 ms. Try Find R, Find C and Find t for both directions. Check that current is negative during discharge. Change the capacitor family, apply a nearby value and verify its part number in the BOM. Change the plotted quantity from the chart title and compare the transient LTspice result with the nominal crossing time.
 7. Try the direct editors, Memory recall, and Circuit Characteristics on desktop and at phone width. Reload and recall a saved circuit. Check the Markdown report and use the in-frame Download circuit button to check SVG, PNG, JPEG and BMP output for the title, values, units, and attribution. Verify the direct toolbar SVG on Voltage Divider, LED Current, Optocoupler, and RC Timing and the parts-list copy where available.
 8. Download the same LTspice schematic twice. Check that the download time advances, the source matches the page, and the circuit still runs with operating-point measurements. The [schematic source checks](tests/ltspice_export.html) cover published and unpublished builds.
 

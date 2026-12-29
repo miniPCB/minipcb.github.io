@@ -1,4 +1,6 @@
-# Shared resistor parts
+# Shared component catalogs
+
+## Resistor catalog
 
 `index.json` lists the independently maintained family files and the supported
 preferred-value series. `schema.json` documents the version 1 JSON format.
@@ -135,3 +137,31 @@ From a local HTTP server rooted at the repository, open:
 The first suite tests source examples, numbering round trips, package/TCR/range
 exclusions, derating, malformed data, candidate application, multi-part networks,
 CSV/SVG output, Radar integration, responsive layout, and missing-module fallback.
+
+## Capacitor catalog
+
+[CapacitorParts](../js/capacitor-parts.js) loads [the capacitor manifest](capacitors/index.json)
+relative to its own script URL. Serve these files over HTTP. The first release
+covers two KYOCERA AVX X7R families. Each data file records its source and
+revision. The size and voltage tables were checked on 2026-12-29.
+
+| Family | Supported options | Manufacturer source |
+| --- | --- | --- |
+| [G311P838](capacitors/kyocera-avx-g311p838.json) | Shaded preferred cells for 0603 through 1812, 100% ultrasonic examination, Sn/Pb Flexiterm, unmarked tape and reel | [TDS-ESA-0002, rev. 1, pp. 8–9](https://kyocera-avx.com/docs/Catalogs-Datasheets/Datasheets/AVX-S311P838.pdf) |
+| [KAM automotive](capacitors/kyocera-avx-kam.json) | Listed X7R cells for 0201 through 2220 with the corresponding thickness and 7-inch reel code. Excludes cells identified as X7T. | [TDS-SMDMLCC-0033, rev. 20, pp. 3 and 8](https://datasheets.kyocera-avx.com/AutoMLCCKAM.pdf) |
+
+Each package row holds DC volts, the thickness letter (empty for G311P838)
+and space-separated capacitance codes. The first two digits are significant
+figures and the third is the count of appended zeros in pF. Keep the listed
+cells discrete when updating tables. Never fill gaps between published values.
+Both families use J, K and M for 5%, 10% and 20%. Part numbers are generated
+from these ordering rules. Verify availability, qualification, finish and
+effective capacitance under bias with the supplier before use.
+
+Call `await CapacitorParts.load()` to obtain the catalog. Pass an object with
+`family`, `footprint` and `voltage` to `enumerate`, `exact` or `nearest`.
+For the last two, also supply capacitance in farads and tolerance in percent.
+`nearest` returns up to six distinct values at the closest equal or tighter
+grade. `decode(mpn)` returns the matching record or null. The
+[RC Timing tests](../calculators/tests/rc_timing.html) exercise the supported
+combinations, exclusions, editor and export paths.

@@ -28,8 +28,8 @@ function checkModel() {
   near(falling.voltage, 1 + 4 / Math.E, "decaying voltage");
   near(falling.current, -0.0004 / Math.E, "signed current");
   near(rising.initialCurrent, 0.0004, "initial current");
-  near(solve({ capacitance: rising.targetC }).delay, base.target, "inverse C");
-  near(solve({ resistors: [{ value: rising.targetR, tolerance: 0 }] }).delay, base.target, "inverse R");
+  near(solve({ capacitance: RCTiming.size({ ...base, find: "c" }) }).delay, base.target, "inverse C");
+  near(solve({ resistors: [{ value: RCTiming.size({ ...base, find: "r" }), tolerance: 0 }] }).delay, base.target, "inverse R");
   check(solve({ threshold: 1 }).delay === 0 && solve({ threshold: 0 }).delay === 0, "already at or above threshold");
   check(solve({ threshold: 5, sampleTime: 10 }).sampleState === "missed", "rounded endpoint cannot trip");
   check(solve({ threshold: 5 }).delay === Infinity && solve({ threshold: 6 }).delay === Infinity, "at or beyond asymptote");
@@ -87,6 +87,80 @@ async function testPage() {
   const box = el => el.getBoundingClientRect();
   await w.rcTimingReady;
   const delay = () => get("delayResult").textContent;
+  const choose = (mode, find) => query(`[data-mode="${mode}"][data-find="${find}"]`).click();
+  const cap = get("capacitance"), family = query('[aria-label="C1 family"]'), rating = query('[aria-label="C1 rated voltage"]');
+  const capList = get("capacitorSuggestions"), capSize = query('[aria-label="C1 footprint"]');
+  const capRow = () => get("partsListRows").rows[1].textContent;
+  function placement(root, label, exported = false) {
+    const attr = (node, name) => Number(node.getAttribute(name));
+    const rect = (id, selector) => {
+      const node = exported ? root.querySelector(selector + " > rect") : get(id).closest(".schematic-card").parentNode;
+      const x = attr(node, "x"), y = attr(node, "y"), width = attr(node, "width"), height = attr(node, "height");
+      return { x, y, right: x + width, bottom: y + height, centerX: x + width / 2, centerY: y + height / 2 };
+    };
+    const r = rect("resistance-1", "[data-resistor-card]"), c = rect("capacitance", "[data-capacitor-card]");
+    const source = rect("source", '[data-supply-card="VSOURCE"]'), feed = root.querySelector("[data-supply-symbol] line");
+    const symbol = root.querySelector("[data-resistor-symbol]"), plates = root.querySelectorAll("[data-capacitor-symbol] line");
+    const wire = attr(feed, "y2");
+    check(source.x === attr(feed, "x2") && source.y === wire + 32, label + " feed card below and aligned to tip");
+    check(r.centerX === attr(symbol, "x") + 26 && r.bottom === wire - 48, label + " resistor card centered above wire");
+    check(c.x === attr(plates[0], "x2") + 24 && c.centerY === (attr(plates[0], "y1") + attr(plates[2], "y1")) / 2,
+      label + " capacitor card beside plate midpoint");
+    check(c.y === source.y && source.right <= attr(plates[0], "x1") - 32, label + " aligned card tops and clear capacitor label");
+    if (!exported) {
+      const edges = [...d.querySelectorAll("foreignObject")].filter(node => box(node).width > 0);
+      check(edges.every(node => [...node.querySelectorAll("input, select, button")].every(control => {
+        const a = box(node), b = box(control);
+        return b.left >= a.left - 1 && b.top >= a.top - 1 && b.right <= a.right + 1 && b.bottom <= a.bottom + 1;
+      })), label + " all controls inside their cards");
+    }
+  }
+  placement(d, "charging find t");
+  check(d.querySelectorAll(".mode-choice").length === 6 && !get("sizing") && !box(get("target")).width, "six modes and no extra delay controls");
+  check(box(get("threshold")).left > box(get("capacitance")).right && box(get("initial")).left === box(get("threshold")).left,
+    "separate timing inputs");
+  check(get("chartTitle").textContent.includes("Capacitor voltage") && query("[data-axis-label=time]").textContent === "Time (s)", "distinct chart labels");
+  check(query("[data-curve] polyline").getAttribute("stroke") === "#54d2ff" && query("[data-curve] polygon").getAttribute("opacity") === "0.2"
+    && query("[data-threshold-window]").getAttribute("opacity") === "0.13" && query("[data-sample-window]").getAttribute("opacity") === "0.14", "plot colors and bands");
+  const catalog = await w.CapacitorParts.load();
+  check(catalog.count === 4377, "all listed X7R combinations and grades");
+  const exampleK = catalog.decode("KAM31GR71H475KU"), exampleG = catalog.decode("G311P838AFX825J1R3");
+  check(exampleK?.value === 4.7e-6 && exampleK.voltage === 50 && exampleK.footprint === "1206", "KAM example");
+  check(!exampleG && catalog.decode("G311P838AFX825J1R1")?.value === 8.2e-6, "G311 preferred size and supported reel only");
+  check(!catalog.decode("KAM03AR70E224KH") && !catalog.decode("G311P838ACX105K3R1"), "reject X7T and unlisted voltage");
+  let roundTrip = true;
+  for (const f of catalog.families) for (const pkg of f.packages) for (const voltage of new Set(pkg.rows.map(row => row[0]))) {
+    const selection = { family: f.id, footprint: pkg.size, voltage };
+    for (const p of catalog.enumerate(selection)) {
+      if (catalog.decode(p.mpn) !== p || catalog.exact(selection, p.value, p.tolerance) !== p) roundTrip = false;
+    }
+  }
+  check(roundTrip, "every supported PN round trips");
+  check(capRow().includes("KAM21KR71E105KU") && capRow().includes("13.20%"), "default KAM ordering code and stress");
+  cap.focus();
+  check(!get("capacitorOptions").hidden && capList.childElementCount === 6 && capList.firstChild.lastChild.textContent === "exact", "six nearby capacitor values");
+  check(Math.abs(box(get("capacitorOptions")).top - box(cap).bottom - 4) < 1, "capacitor panel offset");
+  cap.value = "450nF";
+  cap.dispatchEvent(new w.Event("input"));
+  check(capList.firstChild.firstChild.textContent === "470 nF" && capList.firstChild.lastChild.textContent === "+4.44%", "suggestions while typing");
+  key(cap, "ArrowDown");
+  check(d.activeElement === capList.firstChild, "capacitor keyboard navigation");
+  capList.firstChild.click();
+  check(cap.value === "470" && capRow().includes("KAM21KR71E474KU"), "apply neighboring capacitance");
+  change(family, "g311p838");
+  check(capRow().includes("G311P838ACX474K1R1"), "family change replaces ordering code");
+  change(rating, "100");
+  check(!capRow().includes("G311P838A") && !get("capacitorCatalogPrompt").hidden, "unmatched code is cleared");
+  change(capSize, "1812");
+  check(capRow().includes("G311P838AFX474K3R1"), "footprint change rechecks matrix");
+  change(capSize, "0805");
+  change(rating, "25");
+  change(cap, "1uF");
+  change(get("capacitanceTolerance"), "2");
+  cap.click();
+  check(get("capacitorOptions").hidden, "unsupported tight capacitor grade offers no looser parts");
+  change(get("capacitanceTolerance"), "10");
+  check(capRow().includes("G311P838ACX105K1R1"), "restore exact match");
   check(delay() === "4.5199 ms" && get("delayLimits").textContent.includes("5.7108 ms"), "default startup interval");
   check(query("[data-resistor-symbol]").getAttribute("width") === "52" && query("[data-resistor-symbol]").getAttribute("height") === "20", "full IEC symbol");
   check(query("[data-capacitor-symbol]").querySelectorAll("line").length === 4 && query("[data-output] circle").getAttribute("r") === "5", "capacitor plates, leads and junction");
@@ -135,9 +209,17 @@ async function testPage() {
   await toleranceClosed;
   check(get("initialTolerance").selectedOptions[0].textContent === "±20 mV", "absolute tolerance at zero");
   query("[data-mode=discharge]").click();
+  placement(d, "discharging find t");
   check(delay() === "10.116 ms" && get("source").value === "0" && get("sourceTolerance").value === "absolute", "swap both voltages and tolerances");
   check(query('[data-operating-value="current"]').textContent.startsWith("-"), "negative discharge current");
+  key(get("chartTitle"), "Enter");
+  check(!get("plotMenu").hidden && d.activeElement.dataset.plot === "voltage", "chart menu opens from title");
+  key(d.activeElement, "Escape");
+  check(get("plotMenu").hidden && d.activeElement === get("chartTitle"), "chart title focus returns");
+  get("chartAxis").dispatchEvent(new w.MouseEvent("click"));
   query("[data-plot=current]").click();
+  check(get("plotMenu").hidden && d.activeElement === get("chartAxis") && query("[data-curve] polyline").getAttribute("stroke") === "#6ee7ac",
+    "axis changes trace and restores focus");
   check(query("[data-curve=current] polyline"), "current plot");
   const hit = query("[data-plot-hit]");
   hit.dispatchEvent(new w.MouseEvent("click", { clientX: box(hit).left + box(hit).width / 2 }));
@@ -150,19 +232,57 @@ async function testPage() {
   w.HTMLAnchorElement.prototype.click = function () { download = w.fetch(this.href).then(response => response.text()); };
   get("transientDownload").click();
   const asc = await download;
+  check(asc.includes("G311P838ACX105K1R1"), "capacitor PN in schematic");
   check(asc.includes("!.tran ") && asc.includes("FALL=1") && asc.includes("!.ic V(VCAP)") && asc.includes(";Downloaded (UTC)"), "falling transient export");
   query("[data-mode=charge]").click();
   change(get("threshold"), "3.3V");
-  check(delay() === "Never" && get("useR").disabled && !get("timingPrompt").hidden, "unreachable threshold");
+  check(delay() === "Never" && !get("timingPrompt").hidden, "unreachable threshold");
   change(get("threshold"), "0V");
-  check(delay() === "Already met" && get("useC").disabled, "already true");
+  check(delay() === "Already met", "already true");
   change(get("threshold"), "1.2V");
-  get("sizing").open = true;
-  get("useR").click();
-  check(delay() === "5 ms", "size R");
+  choose("charge", "r");
+  placement(d, "charging find R");
+  check(delay() === "5 ms" && resistance.readOnly && !cap.readOnly && !get("delayCheck").hidden, "charge find R");
+  check(query("[data-resistor-symbol]").getAttribute("stroke") === "#ff8e8e" && box(get("target")).width > 0, "calculated symbol and delay editor");
+  change(get("threshold"), "4V");
+  check(get("ltspiceDownload").disabled && resistance.value === "—", "no stale resistor at unreachable threshold");
+  change(get("threshold"), "1.2V");
+  resistance.focus();
+  choices.firstChild.click();
+  check(get("partSolve").open, "choosing a fixed R asks for a new unknown");
+  get("solveOther").click();
+  await waitFor(() => !get("partSolve").open && d.activeElement === resistance);
+  check(!resistance.readOnly && cap.readOnly && delay() === "5 ms", "keep chosen R and calculate C");
+  cap.focus();
+  capList.firstChild.click();
+  get("solveCancel").click();
+  await waitFor(() => !get("partSolve").open && d.activeElement === cap);
+  check(cap.readOnly && delay() === "5 ms", "cancel keeps calculated capacitor");
+  cap.click();
+  capList.firstChild.click();
+  get("solveTime").click();
+  await waitFor(() => !get("partSolve").open && d.activeElement === cap);
+  check(!cap.readOnly && !resistance.readOnly && !box(get("target")).width && capRow().includes("G311P838"), "fixed C switches to find t");
+  choose("discharge", "r");
+  placement(d, "discharging find R");
+  check(delay() === "5 ms" && resistance.readOnly, "discharge find R");
+  choose("discharge", "c");
+  placement(d, "discharging find C");
+  change(get("target"), "9ms");
+  check(delay() === "9 ms" && cap.readOnly && !resistance.readOnly, "discharge find C");
+  choose("charge", "c");
+  placement(d, "charging find C");
+  download = null;
+  get("downloadCircuit").click();
+  await waitFor(() => download);
+  const exported = new DOMParser().parseFromString(await download, "image/svg+xml");
+  placement(exported, "static SVG", true);
+  check(!exported.querySelector("[data-chart-control], [data-editor-only], foreignObject") &&
+    exported.querySelector("[data-chart-title]").textContent.includes("Capacitor current") &&
+    exported.querySelector("[data-capacitor-card]").textContent.includes("G311P838"), "static chart and capacitor settings");
   change(get("target"), "7ms");
-  get("useC").click();
-  check(delay() === "7 ms", "size C");
+  check(delay() === "7 ms" && cap.readOnly, "charge find C");
+  choose("charge", "r");
   change(get("capacitance"), "-1uF");
   check(get("ltspiceDownload").disabled && get("capacitance").getAttribute("aria-invalid") === "true", "block invalid export");
   key(get("capacitance"), "Escape");
@@ -173,10 +293,10 @@ async function testPage() {
   check(get("schematicTitle").textContent === "Rail startup" && d.activeElement === get("schematicTitle"), "title commit and focus");
   get("markdownDownload").click();
   const report = await download;
-  check(report.includes("# Rail startup") && report.includes("±20 mV") && report.includes("Latest") && report.includes("Target check"), "timing report");
+  check(report.includes("# Rail startup") && report.includes("±20 mV") && report.includes("Latest") && report.includes("Delay check") && report.includes("G311P838"), "timing report");
   get("copyPartsList").click();
   const bom = get("partsListCopyFallback").value;
-  check(bom.startsWith("REF DES\t") && bom.includes("\tR0805\t") && bom.includes("\nC1\t1\t"), "BOM clipboard fallback");
+  check(bom.startsWith("REF DES\t") && bom.includes("\tR0805\t") && bom.includes("\nC1\t1\t") && bom.includes("\tC0805\t"), "BOM clipboard fallback");
   get("characteristicsToggle").click();
   get("copyCharacteristics").click();
   check(get("characteristicsFallback").value.includes("Threshold delay\t7 ms"), "characteristics clipboard fallback");
@@ -186,11 +306,12 @@ async function testPage() {
   const saved = d.querySelectorAll(".memory-restore");
   check(saved.length >= 2, "autosave");
   const savedId = saved[0].dataset.memoryRestore;
+  change(family, "kam");
   change(get("target"), "2ms");
   query("[data-mode=discharge]").click();
   query(`[data-memory-restore="${savedId}"]`).click();
   await waitFor(() => delay() === "7 ms");
-  check(delay() === "7 ms" && get("target").value === "7" && get("initialTolerance").value === "absolute", "recall recalculates and restores inputs");
+  check(delay() === "7 ms" && get("target").value === "7" && resistance.readOnly && family.value === "g311p838" && get("initialTolerance").value === "absolute", "recall recalculates and restores inputs");
   get("calculatorMemory").open = false;
   for (const width of [1180, 780, 390, 320]) {
     frame.width = width;
@@ -201,9 +322,12 @@ async function testPage() {
       const a = box(node), b = box(other);
       return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
     })), width + " editors do not overlap");
-    if (width > 780) continue;
+    if (width > 780) { placement(d, "narrow desktop"); continue; }
     check(box(resistance).height >= 44 && box(card).height === 198 && box(stress).height >= 44, width + " compact controls");
     check(query("[data-resistor-symbol]").getAttribute("width") === "38" && query("[data-output] circle").getAttribute("r") === "4", width + " compact symbols");
+    cap.focus();
+    check(Math.abs(box(get("capacitorOptions")).left - frameBox.left - 12) < 1 && box(capList.firstChild).height >= 44, width + " touch capacitor suggestions");
+    key(cap, "Escape");
     resistance.focus();
     check(Math.abs(box(panel).left - frameBox.left - 12) < 1 && Math.abs(box(panel).width - frameBox.width + 24) < 1
       && box(choices.firstChild).height >= 44, width + " touch suggestions");
@@ -211,6 +335,7 @@ async function testPage() {
     resistance.blur();
   }
   get("viewToggle").click();
+  placement(d, "phone desktop view");
   check(!get("schematic").hasAttribute("data-compact") && delay() === "7 ms", "full schematic on phone");
   get("viewToggle").click();
   check(get("schematic").hasAttribute("data-compact") && delay() === "7 ms", "fit to screen preserves settings");

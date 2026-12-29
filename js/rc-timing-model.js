@@ -61,6 +61,15 @@
     return time <= delay(reverse, tau, source, initial, threshold);
   }
 
+  // Inverse modes solve the nominal part only. Part tolerances then produce
+  // the actual delay range, checked separately against the required window.
+  function size(state) {
+    const factor = delay(state.mode, 1, state.source, state.initial, state.threshold);
+    if (!(factor > 0 && Number.isFinite(factor))) return null;
+    const known = state.find === "r" ? state.capacitance : state.resistors[0].value;
+    return state.target / (known * factor);
+  }
+
   function solve(state) {
     const { mode, source, initial, threshold, capacitance, sampleTime, resistors: [part] } = state;
     const r = part.value, tau = r * capacitance, step = source - initial;
@@ -89,10 +98,9 @@
       ...sample(r, capacitance, source, initial, sampleTime),
       tau, delay: crossing, sampleState, initialCurrent: step / r, drop: Math.abs(step), peakPower: step ** 2 / r,
       maxDrop, maxPower: maxDrop ** 2 / ranges.r[0], ranges,
-      directionValid: mode === "charge" ? step >= 0 : step <= 0,
-      targetR: r * state.target / crossing, targetC: capacitance * state.target / crossing
+      directionValid: mode === "charge" ? step >= 0 : step <= 0
     };
   }
 
-  root.RCTiming = Object.freeze({ solve, sample, sampleBounds, delay });
+  root.RCTiming = Object.freeze({ solve, size, sample, sampleBounds, delay });
 })(globalThis);

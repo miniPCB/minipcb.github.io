@@ -97,8 +97,8 @@ editing controls, drawers and parts reports outside the image. Use the shared
   label in regular-weight `Consolas, 'Courier New', monospace`. Keep text
   upright. Center it on the axis of a vertical rail, or align its near edge
   with the tip on a horizontal feed so the text extends along the feed toward
-  the circuit. Put the corresponding voltage card beside the port, or below
-  a compact overview, with clearance for the label and wiring. Use the same
+  the circuit. Choose the voltage card position from
+  [component card placement](#component-card-placement). Use the same
   symbol, label, colors and placement in the circuit export.
 - Use [Voltage Divider's VMID](voltage_divider.html) as the shared reference
   for a named output terminal. Draw a horizontal run ending at the left rim
@@ -127,9 +127,9 @@ editing controls, drawers and parts reports outside the image. Use the shared
   the symbol color at both ends, in full and compact schematics. These are
   drawing dimensions. Reserve space for leads, labels and reference designators.
 - Align each resistor to its wire and center full-size symbols in their rows.
-  Center the card above a horizontal resistor and align it beside a vertical
-  resistor. Grow series, parallel and mixed circuit layouts as needed to keep
-  cards, wiring and labels clear.
+  Follow [component card placement](#component-card-placement) for the
+  permitted positions. Grow series, parallel and mixed circuit layouts as
+  needed to keep cards, wiring and labels clear.
 - Avoid four-way junctions. Offset connected branches along the same net to
   form separate three-way junctions, each with its own dot in the net color.
   Leave ordinary bends and unconnected crossings without dots. Preserve
@@ -148,6 +148,55 @@ editing controls, drawers and parts reports outside the image. Use the shared
   bend. For PNP, point it toward the base along the emitter leg and leave
   clearance to the base bar. Keep arrowheads clear of unrelated wiring and
   preserve their shape and size in exports.
+
+### Component card placement
+
+For new or revised schematics, choose from the following positions. The
+first position is preferred. Try the remaining options in order when a
+wire, label, adjacent part or frame edge would interfere. A calculator
+may specify which listed option to use. Keep the same choice while values,
+solve modes or selected parts change if the geometry still fits.
+
+Measure in SVG units at 1:1 scale. Horizontal and vertical refer to the
+lead axis, including for capacitors. Anchor cards to the actual symbol
+coordinates. Compute those coordinates once for the drawing, editors and
+exported cards. Changing the card height must preserve its anchor.
+
+| Symbol and orientation | Allowed positions in order | Alignment and separation |
+| --- | --- | --- |
+| Resistor, capacitor, diode, LED or other two-terminal part, horizontal leads | Above, below | Center the card on the body midpoint in X. The nearest card edge is 48 px from the wire axis. Put the reference in the gap, centered on the same X. |
+| Same parts, vertical leads | Right, left | Center the card on the body midpoint in Y. Leave 24 px from the outside of the body or plate to the card. Put the reference on the opposite side, 8 px beyond the body or plate. |
+| Source chevron or terminal pointing left | Below, above, inline to the left | For below or above, align the card's left edge with the tip or terminal center in X. |
+| Source chevron or terminal pointing right | Below, above, inline to the right | For below or above, align the card's right edge with the tip or terminal center in X. |
+| Source chevron or terminal pointing up | Right, left, inline above | For right or left, align the card's top edge with the tip or terminal center in Y. |
+| Source chevron or terminal pointing down | Right, left, inline below | For right or left, align the card's bottom edge with the tip or terminal center in Y. |
+| Circular voltage or current source, horizontal leads | Above, below | Center on the circle in X, with 24 px clear of its rim. |
+| Circular voltage or current source, vertical leads | Right, left | Center on the circle in Y, with 24 px clear of its rim. |
+| Transistor, optocoupler or device block, principal pins on left and right | Above, below | Center on the body in X and leave 24 px clear of the body and any pin text. |
+| Same devices, principal pins on top and bottom | Right, left | Center on the body in Y and leave 24 px clear of the body and any pin text. |
+
+- A terminal points away from its incoming wire. For the first two port
+  options, place the nearer card edge 32 px from the wire axis. If the
+  net name occupies that side, use 48 px. For the inline option, center
+  the card on the extended wire axis beyond the tip, leaving 10 px
+  between the card and the outermost tip, rim or label. Keep the net
+  name at the symbol. The full-size Optocoupler VDRIVER uses inline left.
+- Reserve at least 12 px between separate cards, and keep wires, dots,
+  references, labels and ground symbols outside all cards. Allocate room
+  for optical arrows and other symbol details before choosing a side.
+  Keep cards upright in every orientation. Do not slide individual cards
+  along the lead axis or move them diagonally into spare space.
+- If no listed position fits, enlarge the row or column, then use the fitted
+  overview when needed. In that layout keep the labeled symbols together
+  above a separate editor grid. Order cards from source to load. Use two
+  equal columns only when controls and stress values fit, otherwise stack
+  full-width cards. Keep timing and analysis inputs in a separate group.
+  Ground and junction dots have no cards.
+- For any additional symbol orientation, document its permitted placements
+  and reference point here when implementing it. Check both the live and
+  exported coordinates to within 1 px, including the narrowest full layout,
+  compact view, all solve modes and cards with extra control rows. Check
+  that suggestions stay anchored to the value row after reflow.
 
 ### Schematic editors and readouts
 
@@ -250,6 +299,48 @@ editing controls, drawers and parts reports outside the image. Use the shared
   value using LED Current's lower-to-upper format, such as `4.9975 mA to 5.094 mA`.
   Include the unit on each bound and use the same wording in circuit exports.
   Reflow tiles on phones and preserve the tiles and keys in framed exports.
+
+#### Response charts and tolerance shading
+
+Use [RC Timing](rc_timing.html) for time-domain response charts and
+[Voltage Divider](voltage_divider.html) for selectable chart axes. Apply
+the following defaults to new charts with continuous traces. Keep existing
+scatter plots and their series keys intact.
+
+- Use a `#142535` panel with 10 px corners. Center a 16 px `#eaf6ff`
+  monospaced title above the plot. Name the quantity and function, for
+  example **Capacitor voltage · VCAP(t)**. Put the Y-axis label at the
+  upper left, and center the X-axis label below the ticks. Use 11 px
+  `#c6e3ff` labels with units and 12 px `#a8bece` tick values in engineering
+  units. Reduce tick density on small screens.
+- When the plotted quantity can change, make the title and corresponding
+  axis label open the same chooser. Use `#1e3547` fill, a 1 px `#6a8ca5`
+  border, 4 px corners, a down chevron and a 44 px touch target. On hover
+  and keyboard focus use `#29445a` fill and `#8addff` stroke. Support click,
+  touch, context menu, Enter and Space. Escape dismisses the chooser.
+  Return focus to the activating control. Leave fixed axes as plain text.
+- Keep the title clear of measurement readouts. Put the threshold value
+  below the chart on the left and the sample time on the right, using the
+  respective marker colors and 13 px monospace. Omit inapplicable markers.
+
+| Element in drawing order | Appearance |
+| --- | --- |
+| Grid | 1 px solid `#a8bece` at 12% opacity |
+| Sample-time uncertainty | Full-height vertical rectangle from earliest to latest sample, `#d0acff` at 14% opacity |
+| Threshold uncertainty | Full-width horizontal rectangle between threshold limits, `#ffd083` at 13% opacity |
+| Response uncertainty | Closed polygon along the upper bound and back along the lower bound, trace color at 20% opacity with no stroke |
+| Nominal voltage | 2.5 px solid `#54d2ff`, no fill |
+| Nominal current | 2.5 px solid `#6ee7ac`, no fill |
+| Threshold | 1 px horizontal `#ffd083` line with 6 px dashes and 5 px gaps. Mark an actual crossing with a filled 4 px radius dot of the same color. |
+| Sample | 1 px solid vertical `#d0acff` line. Mark the nominal response with a filled 5 px radius dot of the same color and a 1 px `#101823` outline. |
+
+Keep strokes and markers fully opaque except for the grid. Clip bands to
+the plotting area. Evaluate the response envelope at each fixed time,
+including any interior extrema. Apply sampling uncertainty when reporting
+sampled values. Keep the sample window separate from the response envelope.
+Do not draw a crossing for an unreachable threshold. Preserve the selected
+trace, title, axes, readouts, layers and colors in static exports. Remove
+interactive surfaces, chevrons, focus behavior and menus from the image.
 
 #### Design messages
 
@@ -574,3 +665,25 @@ editing controls, drawers and parts reports outside the image. Use the shared
 - Export a standalone nominal LTspice `.asc` schematic with an `.op` command
   and operating-point `.meas` results. Keep the tolerance ranges in the
   schematic annotations and Markdown report; do not imply `.op` simulates them.
+
+### RC Timing
+
+- [RC Timing](rc_timing.html) offers Find t, Find R and Find C for both
+  Charging and Discharging. Find t reports the first time the selected
+  threshold condition holds. In the inverse modes, size the nominal part
+  from the required delay, then compare the actual delay range with the
+  permitted time window. Keep the calculated part red and its nominal value
+  read-only. When a catalog choice fixes it, ask which other quantity to solve.
+- Keep VSOURCE, R1 and C1 together. Separate VCAP(0), threshold, sample
+  time and any required delay with a vertical rule on desktops and a
+  horizontal rule below the component editors on phones.
+- In the full layout use the below-tip option for VSOURCE, the centered
+  above-wire option for R1 and the right-of-plates option for C1. Align the
+  tops of VSOURCE and C1. Use equal parallel plates, 36 px long with a
+  10 px gap at full size or 26 px long with an 8 px gap in compact view.
+  Center both 20 px leads on the plate pair.
+- Use [the local capacitor catalog](../parts/README.md#capacitor-catalog)
+  for C1. Show family, footprint, voltage rating, tolerance and voltage
+  stress. Use the resistor suggestion panel geometry, sorting by absolute
+  difference in farads within the chosen family, size, voltage and equal
+  or tighter tolerance. Prefix numeric capacitor sizes with C in BOM copies.

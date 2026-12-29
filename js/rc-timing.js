@@ -1,11 +1,14 @@
 (() => {
   "use strict";
   const titleDefault = "RC Timing";
-  const modesText = { charge: "Charge", discharge: "Discharge" };
+  const modesText = { charge: "Charging", discharge: "Discharging" };
+  const solveLabels = { t: "Find t", r: "Find R", c: "Find C" };
+  const modeName = snapshot => modesText[snapshot.mode] + " · " + solveLabels[snapshot.find ?? "t"];
   const starts = {
-    version: 1, title: "", mode: "charge", source: 3.3, sourceTolerance: 5, initial: 0, initialTolerance: 0,
+    version: 1, title: "", mode: "charge", find: "t", source: 3.3, sourceTolerance: 5, initial: 0, initialTolerance: 0,
     threshold: 1.2, thresholdTolerance: 5, sampleTime: 0.005, sampleTimeTolerance: 2,
     capacitance: 1e-6, capacitanceTolerance: 10, target: 0.005, targetTolerance: 20, absolute: {},
+    capacitor: { family: "kam", footprint: "0805", voltage: 25 },
     resistors: [{ value: 10000, tolerance: 1, footprint: "0805" }], powerLimit: 100, voltageLimit: 100
   };
   const lead = 20;
@@ -17,6 +20,7 @@
   const net = "#54d2ff", known = "#6ee7ac", calculated = "#ff8e8e", muted = "#a8bece";
   const positive = value => Number.isFinite(value) && value > 0;
   let state = structuredClone(starts), result, resistorCatalog, memory, logo, build;
+  let capacitorCatalog, solvable = true;
   let plot = "voltage", desktop = false;
   const phone = matchMedia("(max-width: 780px)");
   const get = id => document.getElementById(id);
@@ -45,7 +49,7 @@
     threshold: ["Threshold", "Enable voltage threshold", volts],
     sampleTime: ["Sample time", "Sample time", seconds],
     capacitance: ["C1", "C1 capacitance", ["pF", "nF", "µF", "mF", "F"]],
-    target: ["Target time", "Target delay", seconds]
+    target: ["Required delay", "Required threshold delay", seconds]
   };
   const validValue = (id, value) => {
     if (!Number.isFinite(value)) return false;
@@ -103,7 +107,7 @@
     return { unit, value: Number((Number(match[1]) * scales[unit]).toPrecision(14)) };
   }
 
-  function quantity(body, id, label, units, read, write, resistorIndex) {
+  function quantity(body, id, label, units, read, write, partIndex) {
     const row = put(body, "div", "quantity"), input = put(row, "input"), select = put(row, "select");
     input.id = id;
     input.type = "text";
@@ -127,6 +131,7 @@
       input.removeAttribute("aria-invalid");
     }
     function commit() {
+      if (input.readOnly) return false;
       const { value, unit } = parse();
       if (!validValue(id, value)) {
         drafts.add(input);
@@ -145,10 +150,11 @@
     }
     input.addEventListener("focus", () => { original = select.value; });
     input.addEventListener("input", () => {
+      if (input.readOnly) return;
       drafts.add(input);
       if (validValue(id, readInput())) input.removeAttribute("aria-invalid");
       else input.setAttribute("aria-invalid", "true");
-      if (resistorIndex !== undefined) showSuggestions(resistorIndex);
+      if (partIndex !== undefined) showSuggestions(partIndex);
     });
     input.addEventListener("change", commit);
     input.addEventListener("blur", () => {
@@ -168,16 +174,18 @@
       }
     });
     select.addEventListener("change", () => {
-      if (commit() && resistorIndex !== undefined) showSuggestions(resistorIndex);
+      if (commit() && partIndex !== undefined) showSuggestions(partIndex);
     });
-    if (resistorIndex !== undefined) {
-      input.setAttribute("aria-controls", "resistorSuggestions");
-      input.addEventListener("focus", () => showSuggestions(resistorIndex));
+    if (partIndex !== undefined) {
+      const list = partIndex === "c" ? "capacitorSuggestions" : "resistorSuggestions";
+      input.setAttribute("aria-controls", list);
+      input.addEventListener("click", () => showSuggestions(partIndex));
+      input.addEventListener("focus", () => showSuggestions(partIndex));
       input.addEventListener("keydown", event => {
         if (event.key !== "ArrowDown") return;
         event.preventDefault();
-        showSuggestions(resistorIndex);
-        get("resistorSuggestions").firstElementChild?.focus();
+        showSuggestions(partIndex);
+        get(list).firstElementChild?.focus();
       });
     }
     return { row, input, select, update, readInput };
@@ -205,6 +213,7 @@
       else state.absolute[key] = value * scales[unit];
       refresh();
       if (isR && suggestionFor === index) showSuggestions(index);
+      if (key === "capacitance" && suggestionFor === "c") showSuggestions("c");
     }
     select.addEventListener("change", () => {
       if (select.value !== "custom") { if (select.value !== "absolute") apply(Number(select.value)); return; }
@@ -225,15 +234,62 @@
 
   const cards = {};
   for (const [key, [name, caption, units]] of Object.entries(fields)) {
-    const field = key === "target" ? { body: get("targetControls") } : card();
-    if (field.host) {
-      field.body.classList.add("supply-card");
-      put(field.body, "label", "component-header", name).htmlFor = key;
-    }
-    const q = quantity(field.body, key, caption, units, () => state[key], value => { state[key] = value; });
+    const field = card();
+    field.body.classList.add("supply-card");
+    put(field.body, "label", "component-header", name).htmlFor = key;
+    const q = quantity(field.body, key, caption, units, () => state[key], value => { state[key] = value; },
+      key === "capacitance" ? "c" : undefined);
     const tolerance = toleranceControl(field.body, key, caption, supplyToleranceChoices);
-    cards[key] = { ...field, q, update() { q.update(); tolerance.update(); } };
+    cards[key] = { ...field, q, tolerance, update() { q.update(); tolerance.update(); } };
   }
+  const capCard = cards.capacitance;
+  capCard.body.classList.remove("supply-card");
+  capCard.body.classList.add("passive-card", "capacitor-card");
+  const capFailure = put(capCard.body, "span", "resistor-failure", "FAIL");
+  const capMeta = put(capCard.body, "div", "resistor-meta");
+  capMeta.append(capCard.tolerance.select);
+  const capFootprint = put(capMeta, "select");
+  capFootprint.setAttribute("aria-label", "C1 footprint");
+  const capOptions = put(capCard.body, "div", "capacitor-options");
+  const capFamily = put(capOptions, "select"), capRating = put(capOptions, "select");
+  capFamily.setAttribute("aria-label", "C1 family");
+  capRating.setAttribute("aria-label", "C1 rated voltage");
+  const capStress = put(capCard.body, "div", "capacitor-stress");
+  put(capStress, "span", "stress-label", "Vstress");
+  const capPercent = put(capStress, "span", "stress-value");
+  function selectedCap() {
+    return capacitorCatalog?.exact(state.capacitor, state.capacitance, state.capacitanceTolerance);
+  }
+  function setCapOptions() {
+    const cap = state.capacitor;
+    const families = capacitorCatalog?.families || [];
+    const family = families.find(f => f.id === cap.family);
+    const packages = family?.packages ?? [];
+    const sizes = packages.map(pkg => pkg.size);
+    if (sizes.length && !sizes.includes(cap.footprint)) cap.footprint = sizes.includes("0805") ? "0805" : sizes[0];
+    const pkg = packages.find(p => p.size === cap.footprint);
+    const voltages = [...new Set(pkg?.rows.map(row => row[0]) ?? [cap.voltage])];
+    if (!voltages.includes(cap.voltage)) cap.voltage = voltages.find(v => v >= cap.voltage) ?? voltages.at(-1);
+    options(capFamily, families.length ? families.map(f => f.id) : [cap.family],
+      families.length ? families.map(f => f.id === "kam" ? "KAM Auto" : f.name) : [cap.family.toUpperCase()]);
+    options(capFootprint, sizes.length ? sizes : [cap.footprint]);
+    options(capRating, voltages, voltages.map(v => v + " V"));
+    capFamily.value = cap.family;
+    capFootprint.value = cap.footprint;
+    capRating.value = cap.voltage;
+    capFamily.disabled = capFootprint.disabled = capRating.disabled = !family;
+    capFamily.title = family ? family.manufacturer + " " + family.name + " · X7R · " + family.termination : "Catalog unavailable";
+  }
+  for (const [select, key] of [[capFamily, "family"], [capFootprint, "footprint"], [capRating, "voltage"]]) {
+    select.addEventListener("change", () => {
+      state.capacitor[key] = key === "voltage" ? Number(select.value) : select.value;
+      delete state.capacitor.mpn;
+      setCapOptions();
+      refresh();
+      if (suggestionFor === "c") showSuggestions("c");
+    });
+  }
+
   for (const control of [toleranceInput, toleranceUnit]) control.addEventListener("input", () => toleranceInput.setCustomValidity(""));
   get("cancelTolerance").addEventListener("click", () => toleranceDialog.close());
   toleranceDialog.addEventListener("close", () => {
@@ -255,7 +311,7 @@
   });
   const resistorCards = state.resistors.map((_, index) => {
     const field = card(), id = `R${index + 1}`;
-    field.body.classList.add("resistor-card");
+    field.body.classList.add("passive-card", "resistor-card");
     put(field.body, "div", "component-header", id);
     const failure = put(field.body, "span", "resistor-failure", "FAIL");
     failure.hidden = true;
@@ -339,10 +395,12 @@
 
   let suggestionFor = null, ratingIndex;
   const suggestionPools = new Map();
-  const suggestionPanel = get("resistorOptions"), suggestionList = get("resistorSuggestions");
-
+  const suggestionUI = {
+    0: { field: resistorCards[0], panel: get("resistorOptions"), list: get("resistorSuggestions") },
+    c: { field: capCard, panel: get("capacitorOptions"), list: get("capacitorSuggestions") }
+  };
   function hideSuggestions() {
-    suggestionPanel.hidden = true;
+    if (suggestionFor !== null) suggestionUI[suggestionFor].panel.hidden = true;
     suggestionFor = null;
   }
 
@@ -366,53 +424,84 @@
       Math.abs(a.resistanceOhms - value) - Math.abs(b.resistanceOhms - value) || a.resistanceOhms - b.resistanceOhms).slice(0, 6);
   }
 
+  const solveDialog = get("partSolve");
+  let pendingChoice;
+  function applyChoice(index, choice) {
+    const field = suggestionUI[index].field;
+    drafts.delete(field.q.input);
+    if (index === "c") {
+      state.capacitance = choice.value;
+      state.capacitanceTolerance = choice.tolerance;
+      state.capacitor.mpn = choice.mpn;
+    } else updateResistor(index, { value: choice.resistanceOhms, tolerance: choice.tolerancePct }, choice);
+    refresh();
+    field.q.input.focus({ preventScroll: true });
+    hideSuggestions();
+  }
+  function choosePart(index, choice) {
+    hideSuggestions();
+    const cap = index === "c";
+    if (state.find !== (cap ? "c" : "r")) return applyChoice(index, choice);
+    pendingChoice = { index, choice };
+    get("partSolveNote").textContent = `Use ${cap ? format(choice.value, "F") : format(choice.resistanceOhms, "Ω")} for ${cap ? "C1" : "R1"}. Keep the other component and find t, or keep the delay and find ${cap ? "R" : "C"}.`;
+    get("solveOther").textContent = cap ? "Find R" : "Find C";
+    solveDialog.showModal();
+  }
+  for (const id of ["solveTime", "solveOther"]) get(id).addEventListener("click", () => {
+    const { index, choice } = pendingChoice;
+    state.find = id === "solveTime" ? "t" : index === "c" ? "r" : "c";
+    solveDialog.close();
+    applyChoice(index, choice);
+  });
+  get("solveCancel").addEventListener("click", () => solveDialog.close());
+  solveDialog.addEventListener("close", () => {
+    suggestionUI[pendingChoice.index].field.q.input.focus({ preventScroll: true });
+    hideSuggestions();
+    pendingChoice = undefined;
+  });
+
   function showSuggestions(index) {
-    const field = resistorCards[index], part = state.resistors[index];
-    const value = field.q.readInput();
+    const { field, panel, list } = suggestionUI[index], cap = index === "c";
+    const value = field.q.input.readOnly && solvable ? (cap ? state.capacitance : state.resistors[0].value) : field.q.readInput();
+    hideSuggestions();
+    if (!positive(value)) return;
+    const choices = cap ? capacitorCatalog?.nearest(state.capacitor, value, state.capacitanceTolerance)
+      : nearestResistorParts(state.resistors[index], value);
+    if (!choices?.length) return;
     suggestionFor = index;
-    suggestionList.replaceChildren();
-    const choices = nearestResistorParts(part, value);
-    if (!choices.length) { hideSuggestions(); return; }
+    list.replaceChildren();
     for (const choice of choices) {
-      const button = put(suggestionList, "button");
+      const button = put(list, "button");
       button.type = "button";
       button.setAttribute("role", "option");
       button.addEventListener("focus", () => button.setAttribute("aria-selected", "true"));
       button.addEventListener("blur", () => button.removeAttribute("aria-selected"));
-      button.title = choice.mpn;
-      put(button, "span", "", format(choice.resistanceOhms, "Ω"));
-      const difference = (choice.resistanceOhms / value - 1) * 100;
+      button.title = choice.mpn + " · ±" + (cap ? choice.tolerance : choice.tolerancePct) + "%";
+      const suggested = cap ? choice.value : choice.resistanceOhms;
+      put(button, "span", "", format(suggested, cap ? "F" : "Ω"));
+      const difference = (suggested / value - 1) * 100;
       put(button, "small", "", Math.abs(difference) < 1e-9 ? "exact"
         : `${difference > 0 ? "+" : "−"}${Number(Math.abs(difference).toFixed(2))}%`);
       button.addEventListener("pointerdown", event => event.preventDefault());
-      button.addEventListener("click", () => {
-        drafts.delete(field.q.input);
-        updateResistor(index, { value: choice.resistanceOhms, tolerance: choice.tolerancePct }, choice);
-        refresh();
-        field.q.input.focus({ preventScroll: true });
-        hideSuggestions();
-      });
+      button.addEventListener("click", () => choosePart(index, choice));
     }
     const target = field.q.row.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
     const compact = schematic.hasAttribute("data-compact");
     const width = compact ? frame.width - 24 : Math.min(Math.max(180, target.width), frame.width - 16);
     const left = compact ? 12 : Math.min(target.left - frame.left, frame.width - width - 8);
-    suggestionPanel.style.width = `${width}px`;
-    suggestionPanel.style.left = `${left}px`;
-    suggestionPanel.style.top = `${target.bottom - frame.top + 4}px`;
-    suggestionPanel.hidden = false;
+    panel.style.width = `${width}px`;
+    panel.style.left = `${left}px`;
+    panel.style.top = `${target.bottom - frame.top + 4}px`;
+    panel.hidden = false;
   }
-  document.addEventListener("pointerdown", event => {
-    if (suggestionFor !== null && !resistorCards[suggestionFor].host.contains(event.target) && !suggestionPanel.contains(event.target)) hideSuggestions();
-  });
-  document.addEventListener("focusin", event => {
-    if (suggestionFor !== null && !resistorCards[suggestionFor].host.contains(event.target) && !suggestionPanel.contains(event.target)) hideSuggestions();
-  });
-  suggestionList.addEventListener("keydown", event => {
+  for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, event => {
     if (suggestionFor === null) return;
+    const { field, panel } = suggestionUI[suggestionFor];
+    if (!field.host.contains(event.target) && !panel.contains(event.target)) hideSuggestions();
+  });
+  for (const { list, field } of Object.values(suggestionUI)) list.addEventListener("keydown", event => {
     if (event.key === "Escape") {
-      const input = resistorCards[suggestionFor].q.input;
-      input.focus();
+      field.q.input.focus();
       hideSuggestions();
     } else if (["ArrowUp", "ArrowDown"].includes(event.key)) {
       (event.key === "ArrowUp" ? event.target.previousElementSibling : event.target.nextElementSibling)?.focus();
@@ -552,28 +641,40 @@
     return value >= 100 ? "#ffba52" : known;
   }
 
-  function exportResistorCard(id, part, stress, box) {
+  function exportPartCard(id, part, stress, box) {
+    const cap = id === "C1";
+    const color = state.find === (cap ? "c" : "r") ? calculated : known;
     const { x, y, width, height, compact, inset, controlHeight, valueTop, metaTop, metaGap, stackedMeta, stackedStress, stressTop } = box;
-    const group = svg(artwork, "g", { "data-export-card": "", "data-resistor-card": id });
+    const group = svg(artwork, "g", { "data-export-card": "", [cap ? "data-capacitor-card" : "data-resistor-card"]: id });
     svg(group, "rect", { x, y, width, height, rx: 10, fill: "#142535" });
-    label(group, x + 12, y + 24, id, 18, known);
+    label(group, x + 12, y + 24, id, 18, color);
     if (stress.failed) {
       svg(group, "rect", { x: x + width - 58, y: y + 6, width: 46, height: 22, rx: 6, fill: "#502b35", stroke: calculated });
       label(group, x + width - 35, y + 21, "FAIL", 12, calculated, { "text-anchor": "middle" });
     }
     const left = x + inset, inner = width - 2 * inset, column = stackedMeta ? inner : (inner - metaGap) / 2;
     const controls = [
-      [format(part.value, "Ω"), left, valueTop, inner, compact ? 18 : 24, known],
+      [format(part.value, cap ? "F" : "Ω"), left, valueTop, inner, compact ? 16 : 24, color],
       [`±${part.tolerance}%`, left, metaTop, column, compact ? 16 : 20, "#c6d7e5"],
       [part.footprint, stackedMeta ? left : left + column + metaGap,
         stackedMeta ? metaTop + controlHeight + metaGap : metaTop, column, compact ? 16 : 20, known]
     ];
+    if (cap) {
+      const top = stressTop - controlHeight - 8;
+      controls.push([capFamily.selectedOptions[0].textContent, left, top, column, 16, known],
+        [part.voltage + " V", left + column + metaGap, top, column, 16, known]);
+    }
     for (const [content, fieldX, top, fieldWidth, size, color] of controls) {
       svg(group, "rect", { x: fieldX, y: y + top, width: fieldWidth, height: controlHeight, rx: 6, fill: "#1e3547", stroke: "#6a8ca5" });
       fit(label(group, fieldX + 9, y + top + controlHeight / 2, content, size, color,
         { "dominant-baseline": "central" }), fieldWidth - 18);
     }
     wire(group, left, y + stressTop, left + inner, y + stressTop, "#2b4152");
+    if (cap) {
+      label(group, left, y + stressTop + 17, "Vstress", 10.5);
+      label(group, left + inner, y + stressTop + 17, percent(stress.v), 16, stressColor(stress.v), { "text-anchor": "end" });
+      return;
+    }
     const cellWidth = stackedStress ? inner : (inner - 12) / 2;
     stressMetrics.forEach(([key, name], index) => {
       const cellX = left + (stackedStress ? 0 : index * (cellWidth + 12));
@@ -584,19 +685,40 @@
     });
   }
 
-  function drawCircuit(width, narrow, margin, branchX, failed) {
-    const host = svg(artwork, "g", { "stroke-width": narrow ? 2.5 : 3, "stroke-linecap": "round", "stroke-linejoin": "round" });
-    const x = narrow ? Math.round(width * 0.4) : width / 2, y = narrow ? 176 : 338;
-    const half = resistorHalfLength(narrow), body = narrow ? 14 : 20;
-    supplyNet(host, margin + 6, y, x - half - lead, y, "VSOURCE", narrow);
-    wire(host, x - half - lead, y, x - half, y, known);
-    wire(host, x + half, y, x + half + lead, y, known);
-    svg(host, "rect", { x: x - half, y: y - body / 2, width: 2 * half, height: body, rx: 2,
-      fill: failed ? "#a32d3c" : "#13202c", stroke: known, "data-resistor-symbol": "R1" });
-    label(host, x, y + 28, "R1", 16, known, { "text-anchor": "middle" });
+  // Anchor the cards to the same symbol coordinates used by the SVG and exports.
+  // R1 above, VSOURCE below the tip, C1 right of the plates.
+  function fullCircuitLayout(left, right, top) {
+    const tipX = left, terminal = right - 82;
+    const capX = right - 252 - 24 - 18;
+    const resistorX = Math.min((tipX + terminal) / 2, capX - 70);
+    const rLayout = resistorCardLayout(252, false);
+    const wireY = top + rLayout.height + 48;
+    const capLayout = resistorCardLayout(252, false);
+    capLayout.height += 44;
+    capLayout.stressTop += 44;
+    const capY = wireY + 32 + capLayout.height / 2;
+    return {
+      tipX, terminal, resistorX, wireY, capX, capY,
+      source: { x: tipX, y: wireY + 32, width: Math.min(232, capX - tipX - 54), height: 124 },
+      resistor: { x: resistorX - 126, y: wireY - 48 - rLayout.height, width: 252, ...rLayout },
+      capacitor: { x: capX + 18 + 24, y: capY - capLayout.height / 2, width: 252, ...capLayout }
+    };
+  }
 
-    const terminal = width - margin - (narrow ? 10 : 82), radius = narrow ? 4 : 6;
-    const capY = y + (narrow ? 52 : 75), gap = narrow ? 4 : 5, plate = narrow ? 13 : 18;
+  function drawCircuit(layout, narrow, failed) {
+    const { tipX, terminal, resistorX: x, wireY: y, capX: branchX, capY } = layout;
+    const host = svg(artwork, "g", { "stroke-width": narrow ? 2.5 : 3, "stroke-linecap": "round", "stroke-linejoin": "round" });
+    const rColor = state.find === "r" ? calculated : known;
+    const half = resistorHalfLength(narrow), body = narrow ? 14 : 20;
+    supplyNet(host, tipX, y, x - half - lead, y, "VSOURCE", narrow);
+    wire(host, x - half - lead, y, x - half, y, rColor);
+    wire(host, x + half, y, x + half + lead, y, rColor);
+    svg(host, "rect", { x: x - half, y: y - body / 2, width: 2 * half, height: body, rx: 2,
+      fill: failed ? "#a32d3c" : "#13202c", stroke: rColor, "data-resistor-symbol": "R1" });
+    label(host, x, y + (narrow ? 28 : -20), "R1", 16, rColor, { "text-anchor": "middle" });
+
+    const radius = narrow ? 4 : 6;
+    const gap = narrow ? 4 : 5, plate = narrow ? 13 : 18;
     const output = svg(host, "g", { "data-output": "VCAP", "stroke-width": narrow ? 2.5 : 4 });
     wire(output, x + half + lead, y, terminal - radius, y, calculated);
     wire(output, branchX, y, branchX, capY - gap - lead, calculated);
@@ -604,15 +726,64 @@
     svg(output, "circle", { cx: terminal, cy: y, r: radius, fill: "#101823", stroke: calculated, "stroke-width": narrow ? 2.5 : 3 });
     label(output, terminal + (narrow ? 0 : 16), y + (narrow ? -12 : 6), "VCAP", narrow ? 14 : 20, calculated,
       { "text-anchor": narrow ? "end" : "start", "font-family": "Consolas, 'Courier New', monospace" });
+    const cColor = state.find === "c" ? calculated : known;
     const cap = svg(host, "g", { "data-capacitor-symbol": "C1" });
     for (const sign of [-1, 1]) {
       const edge = capY + sign * gap;
-      wire(cap, branchX - plate, edge, branchX + plate, edge, known);
-      wire(cap, branchX, edge, branchX, edge + sign * lead, known);
+      wire(cap, branchX - plate, edge, branchX + plate, edge, cColor);
+      wire(cap, branchX, edge, branchX, edge + sign * lead, cColor);
     }
-    label(cap, branchX + plate + 6, capY + 5, "C1", 15, known);
+    label(cap, branchX + (narrow ? 1 : -1) * (plate + 8), capY + 5, "C1", 15, cColor,
+      { "text-anchor": narrow ? "start" : "end" });
     ground(host, branchX, capY + gap + lead, "GND", narrow);
   }
+
+  const plotMenu = get("plotMenu");
+  let plotTrigger;
+  function closePlotMenu(refocus = false) {
+    plotMenu.hidden = true;
+    if (!plotTrigger) return;
+    plotTrigger.setAttribute("aria-expanded", "false");
+    if (refocus) plotTrigger.focus({ preventScroll: true });
+    plotTrigger = null;
+  }
+  function bindPlotControl(control) {
+    const open = event => {
+      event.preventDefault();
+      if (plotTrigger === control) { closePlotMenu(true); return; }
+      closePlotMenu();
+      hideSuggestions();
+      plotTrigger = control;
+      control.setAttribute("aria-expanded", "true");
+      const trigger = control.getBoundingClientRect(), frame = viewport.getBoundingClientRect();
+      plotMenu.hidden = false;
+      plotMenu.style.top = `${trigger.bottom - frame.top + 4}px`;
+      const center = trigger.left + trigger.width / 2 - frame.left;
+      plotMenu.style.left = `${Math.max(8, Math.min(frame.width - plotMenu.offsetWidth - 8, center - plotMenu.offsetWidth / 2))}px`;
+      for (const option of plotMenu.children) option.setAttribute("aria-checked", String(option.dataset.plot === plot));
+      plotMenu.querySelector('[aria-checked="true"]').focus({ preventScroll: true });
+    };
+    control.addEventListener("click", open);
+    control.addEventListener("contextmenu", open);
+    control.addEventListener("keydown", event => { if (["Enter", " ", "ArrowDown"].includes(event.key)) open(event); });
+  }
+  for (const button of plotMenu.children) button.addEventListener("click", () => {
+    const focusId = plotTrigger?.id || "chartTitle";
+    plot = button.dataset.plot;
+    closePlotMenu();
+    draw(stressReadings());
+    get(focusId)?.focus({ preventScroll: true });
+  });
+  plotMenu.addEventListener("keydown", event => {
+    if (event.key === "Escape") closePlotMenu(true);
+    else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+      (event.target === plotMenu.firstElementChild ? plotMenu.lastElementChild : plotMenu.firstElementChild).focus();
+    } else return;
+    event.preventDefault();
+  });
+  for (const type of ["focusin", "pointerdown"]) document.addEventListener(type, event => {
+    if (plotTrigger && !plotTrigger.contains(event.target) && !plotMenu.contains(event.target)) closePlotMenu();
+  });
 
   function drawPlot(width, top, margin) {
     const isV = plot === "voltage", unit = isV ? "V" : "A", compact = width < 600;
@@ -621,23 +792,46 @@
     const lo = Math.min(0, ...(isV ? [...ranges.source, ...ranges.initial] : ranges.initialCurrent));
     const hi = Math.max(0, ...(isV ? [...ranges.source, ...ranges.initial] : ranges.initialCurrent));
     const left = margin + (compact ? 68 : 96), right = width - margin - 26;
-    const bottom = top + 209, h = 162, accent = isV ? net : known;
+    const bottom = top + 252, h = 162, accent = isV ? net : known;
     const x = t => left + (right - left) * (t / stop);
     const y = v => bottom - h * ((v - lo) / (hi - lo || 1));
     const host = svg(artwork, "g", { "data-curve": plot });
-    label(host, margin, top + 20, isV ? "VCAP(t)" : "I(t)", 17, accent, { "font-weight": 600 });
-    const sampleLabel = `Sample  ${format(state.sampleTime, "s")}`;
-    fit(label(host, width - margin, top + 20, sampleLabel, 14, "#d0acff", { "text-anchor": "end" }), width - 2 * margin - 92);
-    if (isV && !compact) label(host, left + 32, top + 20, "Threshold  " + format(state.threshold, "V"), 14, "#ffd083");
+    const inner = width - margin * 2;
+    svg(host, "rect", { x: margin, y: top, width: inner, height: 332, rx: 10, fill: "#142535" });
+    const plotName = isV ? "Capacitor voltage" : "Capacitor current";
+    function control(id, cx, cy, w, caption, title) {
+      const group = svg(host, "g", { id, role: "button", tabindex: 0, "aria-haspopup": "menu", "aria-controls": "plotMenu",
+        "aria-expanded": "false", "aria-label": caption + " · Choose plot", "data-chart-control": "" });
+      const action = svg(group, "g", { "data-editor-only": "" });
+      svg(action, "rect", { x: cx - w / 2, y: cy - 22, width: w, height: 44, fill: "transparent" });
+      svg(action, "rect", { x: cx - w / 2, y: cy - (title ? 15 : 11), width: w, height: title ? 30 : 22,
+        rx: 4, fill: "#1e3547", stroke: "#6a8ca5", "data-axis-edit-surface": "" });
+      svg(action, "path", { d: `M${cx + w / 2 - 16} ${cy - 2}l4 4 4 -4`, stroke: "#c6e3ff", fill: "none", "stroke-width": 1.5 });
+      const text = label(group, cx, cy + (title ? 5 : 4), caption, title ? 16 : 11, title ? "#eaf6ff" : "#c6e3ff",
+        { "text-anchor": "middle", [title ? "data-chart-title" : "data-axis-label"]: "" });
+      fit(text, w - 38);
+      bindPlotControl(group);
+    }
+    control("chartTitle", width / 2, top + 23, Math.min(286, inner - 18), plotName + (isV ? " · VCAP(t)" : " · I(t)"), true);
+    control("chartAxis", margin + 68, top + 67, 116, isV ? "Voltage (V)" : "Current (A)", false);
+    label(host, (left + right) / 2, bottom + 42, "Time (s)", 11, "#c6e3ff",
+      { "text-anchor": "middle", "data-axis-label": "time" });
+    const legend = bottom + 66;
+    if (isV) fit(label(host, margin + 12, legend, "Threshold " + format(state.threshold, "V"), 13, "#ffd083"), inner / 2 - 16);
+    fit(label(host, width - margin - 12, legend, "Sample " + format(state.sampleTime, "s"), 13, "#d0acff",
+      { "text-anchor": "end" }), inner / 2 - 16);
+    function grid(x1, y1, x2, y2) {
+      svg(host, "line", { x1, y1, x2, y2, stroke: muted, "stroke-width": 1, "stroke-opacity": 0.12 });
+    }
     for (let i = 0; i <= 4; i++) {
       const v = lo + (hi - lo || 1) * i / 4;
-      wire(host, left, y(v), right, y(v), "#2b4152");
+      grid(left, y(v), right, y(v));
       fit(label(host, left - 8, y(v) + 4, format(v, unit), 12, muted, { "text-anchor": "end" }), left - margin - 9);
     }
-    const ticks = compact ? 2 : 5;
+    const ticks = compact ? (right - left < 200 ? 1 : 2) : 5;
     for (let i = 0; i <= ticks; i++) {
       const time = i * stop / ticks;
-      wire(host, x(time), top + 47, x(time), bottom, "#2b4152");
+      grid(x(time), bottom - h, x(time), bottom);
       fit(label(host, x(time), bottom + 22, format(time, "s"), 12, muted,
         { "text-anchor": i === ticks ? "end" : "middle" }), (right - left) / (ticks + 0.5));
     }
@@ -673,7 +867,7 @@
       }
     }
     const sampleX = x(state.sampleTime);
-    wire(host, sampleX, top + 47, sampleX, bottom, "#d0acff");
+    wire(host, sampleX, bottom - h, sampleX, bottom, "#d0acff");
     svg(host, "circle", { cx: sampleX, cy: y(result[plot]), r: 5, fill: "#d0acff", stroke: "#101823" });
     const hit = svg(host, "rect", { x: left, y: bottom - h, width: right - left, height: h, fill: "transparent",
       "data-editor-only": "", "data-plot-hit": "", tabindex: 0, role: "slider", "aria-label": "Sample time",
@@ -701,55 +895,65 @@
 
   function draw(stresses) {
     const width = Math.max(254, viewport.clientWidth), narrow = width < 830;
-    const margin = narrow ? 10 : Math.max(20, (width - 1120) / 2);
-    const inner = width - 2 * margin, gap = 10;
-    const boxes = {}, resistorBoxes = [];
+    const margin = narrow ? 10 : Math.max(width < 900 ? 12 : 20, (width - 1120) / 2);
+    const inner = width - 2 * margin, gap = 12;
+    const boxes = {}, inverse = state.find !== "t";
     function field(key, x, y, width) {
       boxes[key] = { x, y, width, height: narrow ? 148 : 124 };
     }
-    let tilesTop, branchX;
+    const partBox = (x, y, width) => ({ x, y, width, ...resistorCardLayout(width, narrow) });
+    let tilesTop, circuit, divider, rBox, cBox;
     if (narrow) {
-      branchX = Math.round(width * 0.65);
+      circuit = { tipX: margin + 6, terminal: width - margin - 10, resistorX: Math.round(width * 0.4),
+        wireY: 176, capX: Math.round(width * 0.65), capY: 228 };
       const pairWidth = inner >= 290 ? (inner - gap) / 2 : inner;
       let y = 316;
-      function pair(a, b) {
-        field(a, margin, y, pairWidth);
-        if (pairWidth === inner) y += 158;
-        field(b, width - margin - pairWidth, y, pairWidth);
-        y += 158;
+      field("source", margin, y, inner);
+      y += 148 + gap;
+      const partWidth = inner >= 470 ? pairWidth : inner;
+      rBox = partBox(margin, y, partWidth);
+      if (partWidth === inner) y += rBox.height + gap;
+      cBox = partBox(width - margin - partWidth, y, partWidth);
+      cBox.height += 52;
+      cBox.stressTop += 52;
+      y += cBox.height + 20;
+      divider = y;
+      y += 42;
+      for (const [a, b] of [["initial", "threshold"], ["sampleTime", inverse ? "target" : null]]) {
+        field(a, margin, y, b ? pairWidth : inner);
+        if (b) {
+          if (pairWidth === inner) y += 148 + gap;
+          field(b, width - margin - pairWidth, y, pairWidth);
+        }
+        y += 148 + gap;
       }
-      pair("source", "initial");
-      const rWidth = inner >= 470 ? pairWidth : inner;
-      resistorBoxes.push({ x: margin, y, width: rWidth, ...resistorCardLayout(rWidth, true) });
-      if (rWidth === inner) y += 208;
-      field("capacitance", width - margin - rWidth, y, rWidth);
-      y += rWidth === inner ? 158 : 208;
-      pair("threshold", "sampleTime");
       tilesTop = y + 4;
     } else {
-      const right = width - margin - 232;
-      const sampleX = Math.min(width / 2 - 116, right - 312);
-      branchX = Math.round((sampleX + 232 + right) / 2) - 7;
-      field("source", margin, 164, 232);
-      field("initial", right, 164, 232);
-      resistorBoxes.push({ x: width / 2 - 126, y: 132, width: 252, ...resistorCardLayout(252, false) });
-      field("threshold", margin, 380, 232);
-      field("sampleTime", sampleX, 380, 232);
-      field("capacitance", right, 380, 232);
-      tilesTop = 526;
+      const timingWidth = Math.min(232, inner - 610);
+      const right = width - margin - timingWidth;
+      divider = right - 18;
+      circuit = fullCircuitLayout(margin, divider - 18, inverse ? 208 : 160);
+      boxes.source = circuit.source;
+      rBox = circuit.resistor;
+      cBox = circuit.capacitor;
+      const keys = ["initial", "threshold", "sampleTime"];
+      if (inverse) keys.push("target");
+      keys.forEach((key, i) => field(key, right, 160 + i * (inverse ? 136 : 156), timingWidth));
+      tilesTop = Math.max(cBox.y + cBox.height, boxes[keys.at(-1)].y + 124) + 18;
     }
     const tileColumns = inner >= 928 ? 4 : inner >= 432 ? 2 : 1;
     const tileWidth = (inner - (tileColumns - 1) * gap) / tileColumns;
     const tileStep = tileColumns === 1 ? 106 : 146, outputHeight = 136;
     const plotTop = tilesTop + (4 / tileColumns - 1) * tileStep + outputHeight + 14;
-    const footer = plotTop + 254, height = footer + 44;
+    const footer = plotTop + 346, height = footer + 44;
+    closePlotMenu();
     const focusedTitle = document.activeElement?.id === "schematicTitle";
     artwork.replaceChildren();
     schematic.setAttribute("viewBox", `0 0 ${width} ${height}`);
     schematic.setAttribute("width", width);
     schematic.setAttribute("height", height);
     schematic.toggleAttribute("data-compact", narrow);
-    schematic.setAttribute("aria-label", `${title()} · ${modesText[state.mode]} · threshold delay ${delayText(result.delay)}`);
+    schematic.setAttribute("aria-label", `${title()} · ${modeName(state)} · threshold delay ${delayText(result.delay)}`);
     svg(artwork, "rect", { x: 1, y: 1, width: width - 2, height: height - 2, rx: 12, fill: "#101823", stroke: "#39586f" });
     svg(artwork, "image", { x: 16, y: 13, width: 112, height: 36, href: logo || "../logo.png", "data-circuit-logo": "" });
     const stamp = build ? svg(artwork, "a", { href: `https://github.com/miniPCB/minipcb.github.io/commit/${build.commit}`,
@@ -766,13 +970,21 @@
     });
     if (focusedTitle) titleButton.focus({ preventScroll: true });
 
+    if (narrow) {
+      wire(artwork, margin, divider, width - margin, divider, "#39586f");
+      label(artwork, margin, divider + 27, "TIMING INPUTS", 14, muted);
+    } else {
+      wire(artwork, divider, 136, divider, tilesTop - 18, "#39586f");
+      label(artwork, margin, 146, "CIRCUIT", 14, muted);
+      label(artwork, divider + 18, 146, "TIMING INPUTS", 14, muted);
+    }
+    cards.target.host.style.display = inverse ? "" : "none";
     for (const [key, box] of Object.entries(boxes)) {
       const [name, , units] = fields[key];
       position(cards[key].host, box.x, box.y, box.width, box.height);
       exportSupplyCard(name, format(state[key], units.at(-1)), toleranceText(key), box, narrow);
     }
-    resistorCards.forEach((field, index) => {
-      const box = resistorBoxes[index], part = state.resistors[index];
+    for (const [field, box] of [[resistorCards[0], rBox], [capCard, cBox]]) {
       position(field.host, box.x, box.y, box.width, box.height);
       field.body.toggleAttribute("data-compact-card", box.compact);
       field.body.toggleAttribute("data-stacked-meta", box.stackedMeta);
@@ -781,9 +993,11 @@
         ["meta-top", "metaTop"], ["meta-gap", "metaGap"], ["stress-top", "stressTop"]]) {
         field.body.style.setProperty(`--card-${name}`, `${box[property]}px`);
       }
-      exportResistorCard(field.id, part, stresses[index], box);
-    });
-    drawCircuit(width, narrow, margin, branchX, stresses[0].failed);
+    }
+    exportPartCard("R1", state.resistors[0], stresses[0], rBox);
+    exportPartCard("C1", { ...state.capacitor, value: state.capacitance, tolerance: state.capacitanceTolerance },
+      { v: capacitorStress(), failed: above(capacitorStress(), 100) }, cBox);
+    drawCircuit(circuit, narrow, stresses[0].failed);
     const { ranges } = result;
     const tiles = [
       ["source", "VSOURCE", "#75d5ff", "#12354b", [{ key: "source", value: state.source, bounds: ranges.source, unit: "V" }]],
@@ -814,8 +1028,8 @@
       });
     });
     drawPlot(width, plotTop, margin);
-    const direction = modesText[state.mode], relation = state.mode === "charge" ? "≥" : "≤";
-    const condition = inner < 432 ? direction : `${direction} · VCAP ${relation} ${format(state.threshold, "V")}`;
+    const direction = modeName(state), relation = state.mode === "charge" ? "≥" : "≤";
+    const condition = inner < 432 ? solveLabels[state.find] : `${direction} · VCAP ${relation} ${format(state.threshold, "V")}`;
     fit(label(artwork, width - margin, footer + 19, condition, 14, muted, { "text-anchor": "end" }), inner - 207);
     for (const [x, width, text, color, fill] of [[margin, 79, "Known", known, "#173b31"], [margin + 87, 112, "Calculated", calculated, "#462b32"]]) {
       svg(artwork, "rect", { x, y: footer, width, height: 28, rx: 8, fill });
@@ -882,16 +1096,18 @@
   function operatingRows(stress) {
     const { ranges } = result, r = state.resistors[0];
     const rows = [
-      ["Mode", modesText[state.mode]], ["Resistance", `${format(r.value, "Ω")} ±${r.tolerance}%`],
+      ["Mode", modeName(state)], ["Resistance", `${format(r.value, "Ω")} ±${r.tolerance}%`],
       ["Resistance range", formatRange(ranges.r, "Ω")]
     ];
     for (const [key, [name, , units]] of Object.entries(fields)) {
+      if (key === "target" && state.find === "t") continue;
       const unit = units.at(-1);
       rows.push([name, format(state[key], unit) + " " + toleranceText(key)], [name + " range", formatRange(ranges[key], unit)]);
     }
     rows.push(["Time constant τ", format(result.tau, "s")], ["τ range", formatRange(ranges.tau, "s")],
       ["Threshold delay", delayText(result.delay)], ["Earliest", delayText(ranges.delay[0])],
-      ["Latest", delayText(ranges.delay[1])], ["At sample", sampleStatus()], ["Target check", targetStatus()]);
+      ["Latest", delayText(ranges.delay[1])], ["At sample", sampleStatus()]);
+    if (state.find !== "t") rows.push(["Delay check", targetStatus()]);
     for (const [key, label, unit] of [["voltage", "VCAP(t)", "V"], ["current", "I(t)", "A"], ["initialCurrent", "I(0)", "A"]]) {
       rows.push([label, format(result[key], unit)], [label + " range", formatRange(ranges[key], unit)]);
     }
@@ -902,6 +1118,10 @@
       ["R1 initial drop", format(result.drop, "V")], ["R1 worst initial drop", format(result.maxDrop, "V")],
       ["Nominal Pstress", percent(stress.p)], ["Nominal Vstress", percent(stress.v)],
       ["Worst Pstress", percent(100 * result.maxPower / stress.powerLimit)], ["Worst Vstress", percent(100 * result.maxDrop / stress.voltageLimit)]);
+    const cap = state.capacitor;
+    rows.push(["C1 selection", cap.family.toUpperCase() + " · X7R · " + cap.footprint],
+      ["C1 rated voltage", format(cap.voltage, "V")], ["C1 nominal Vstress", percent(capacitorStress())],
+      ["C1 worst Vstress", percent(capacitorStress(true))]);
     return rows;
   }
 
@@ -924,7 +1144,10 @@
         percent(p), percent(v), rating.mpn ? "Applied" : mpn ? "Exact-value match" : "Unassigned"];
     });
     const cap = format(state.capacitance, "F"), tol = toleranceText("capacitance");
-    data.push(["C1", "1", cap, tol, "—", "—", `Capacitor, ${cap}, ${tol}`, "—", "—", "Unassigned"]);
+    const { family: series, voltage, footprint, mpn } = state.capacitor, capacitor = selectedCap();
+    data.push(["C1", "1", cap, tol, "C" + footprint, capacitor?.mpn ?? "—",
+      `Capacitor, ${cap}, ${tol}, ${footprint}, ${voltage} V, X7R, ${series.toUpperCase()}`,
+      "—", percent(capacitorStress()), mpn ? "Applied" : capacitor ? "Exact-value match" : "Unassigned"]);
     const body = get("partsListRows"), headers = ["PN", "Description", "Pstress", "Vstress"];
     body.replaceChildren();
     for (const part of data) {
@@ -992,19 +1215,65 @@
     setPrompt("resistorCatalogPrompt", "No exact catalog match", details.join("\n\n"));
   }
 
+  function capacitorStress(worst = false) {
+    const voltages = worst ? [...result.ranges.initial, ...result.ranges.source] : [state.initial, state.source];
+    return 100 * Math.max(...voltages.map(Math.abs)) / state.capacitor.voltage;
+  }
+
+  function updateCapacitor() {
+    const cap = state.capacitor, part = selectedCap(), stress = capacitorStress();
+    if (cap.mpn && cap.mpn !== part?.mpn) delete cap.mpn;
+    capPercent.textContent = percent(stress);
+    capPercent.style.color = stressColor(stress);
+    capStress.title = "Peak of initial and final voltage relative to the selected rating";
+    capFailure.hidden = !above(stress, 100);
+    const worst = capacitorStress(true);
+    setPrompt("capacitorPrompt", above(stress, 100) ? "C1 voltage too high" : "C1 voltage may be too high",
+      above(worst, 100) ? `C1 can see ${format(worst * cap.voltage / 100, "V")} at the input limits. Select a rating above ${cap.voltage} V or reduce the voltage.` : "");
+    let note = "";
+    if (!capacitorCatalog) note = "Capacitor catalog unavailable. Check C1 against the manufacturer’s ratings.";
+    else if (!part) {
+      const [nearest] = capacitorCatalog.nearest(cap, state.capacitance, state.capacitanceTolerance, 1);
+      const spec = `${cap.family.toUpperCase()} ${cap.footprint}, ${cap.voltage} V`;
+      note = `C1 at ${format(state.capacitance, "F")} ${toleranceText("capacitance")} has no exact match in ${spec}. `;
+      note += nearest ? `Nearest is ${format(nearest.value, "F")} ±${nearest.tolerance}%.` : "Choose a supported tolerance of 5%, 10% or 20%.";
+    }
+    setPrompt("capacitorCatalogPrompt", capacitorCatalog ? "No exact catalog match" : "C1 catalog", note);
+  }
+
+  function solvePart() {
+    if (state.find === "t") return true;
+    const value = RCTiming.size(state);
+    const isR = state.find === "r";
+    if (!validValue(isR ? "resistance-1" : "capacitance", value)) return false;
+    if (isR) updateResistor(0, { value });
+    else state.capacitance = value;
+    return true;
+  }
+  function updatePartEditor(field, solved) {
+    const { input, select } = field.q;
+    input.readOnly = solved;
+    input.title = solved ? "Calculated value · select to see nearby catalog values" : "";
+    select.disabled = solved;
+    field.body.toggleAttribute("data-calculated", solved);
+    if (solved) {
+      const value = field === capCard ? state.capacitance : state.resistors[0].value;
+      input.value = solvable ? Number((value / scales[select.value]).toPrecision(6)) : "—";
+    }
+  }
+
   function updateSummary(stresses) {
     const { ranges, delay } = result;
     get("delayResult").textContent = delay === 0 ? "Already met" : delayText(delay);
+    const solution = get("solution");
+    solution.hidden = state.find === "t";
+    solution.textContent = state.find === "r" ? "R1 = " + format(state.resistors[0].value, "Ω") : "C1 = " + format(state.capacitance, "F");
     get("delayLimits").textContent = delayRange(ranges.delay);
     get("sampleStatus").textContent = sampleStatus();
-    get("targetRange").textContent = formatRange(ranges.target, "s");
-    get("targetStatus").textContent = targetStatus();
-    get("targetStatus").toggleAttribute("data-pass", meetsTarget());
-    for (const [id, key, value, unit] of [["useR", "resistance-1", result.targetR, "Ω"], ["useC", "capacitance", result.targetC, "F"]]) {
-      const button = get(id);
-      button.disabled = !validValue(key, value) || drafts.size > 0;
-      button.textContent = "Set " + id.at(-1) + "1 to " + (button.disabled ? "—" : format(value, unit));
-    }
+    const check = get("delayCheck");
+    check.hidden = state.find === "t";
+    check.textContent = formatRange(ranges.target, "s") + " · " + targetStatus();
+    check.toggleAttribute("data-pass", meetsTarget());
     let warning = "";
     if (!result.directionValid) warning = "Switch mode or adjust VSOURCE and VCAP(0) to match the step direction.";
     else if (ranges.delay[1] === Infinity) warning = state.mode === "charge"
@@ -1016,13 +1285,20 @@
     if (above(result.maxDrop, stress.voltageLimit)) issues.push(`R1 can reach ${format(result.maxDrop, "V")}. Reduce the step or choose a higher rating than ${format(stress.voltageLimit, "V")}.`);
     setPrompt("ratingsPrompt", stress.failed ? "DC limits exceeded" : "DC limits at risk", issues.join(" "));
     updateResistorCatalogPrompt(stresses);
+    updateCapacitor();
   }
 
   function refresh(save = true) {
+    solvable = solvePart();
     result = RCTiming.solve(state);
-    const stresses = stressReadings(), invalid = [...drafts].some(input => input.hasAttribute("aria-invalid"));
+    const stresses = stressReadings(), invalid = !solvable || [...drafts].some(input => input.hasAttribute("aria-invalid"));
+    if (!solvable) {
+      get("calculationStatus").textContent = positive(result.delay)
+        ? "The calculated component is outside the supported range. Adjust the delay or the other component."
+        : "A positive delay requires a threshold strictly between VCAP(0) and VSOURCE in the selected direction.";
+    }
     get("calculationStatus").hidden = !invalid;
-    for (const button of modes) button.setAttribute("aria-pressed", String(state.mode === button.dataset.mode));
+    for (const button of modes) button.setAttribute("aria-pressed", String(state.mode === button.dataset.mode && state.find === button.dataset.find));
     for (const card of Object.values(cards)) card.update();
     resistorCards.forEach((field, index) => {
       const part = state.resistors[index], stress = stresses[index];
@@ -1036,37 +1312,43 @@
         display.style.color = stressColor(value);
       });
     });
+    updatePartEditor(resistorCards[0], state.find === "r");
+    updatePartEditor(capCard, state.find === "c");
     draw(stresses);
     updateSummary(stresses);
     renderReports(stresses);
     get("characteristicsStatus").hidden = get("characteristicsFallback").hidden = true;
     if (invalid) {
+      get("solution").hidden = true;
       get("delayResult").textContent = "Check inputs";
       get("delayLimits").textContent = get("calculationStatus").textContent;
-      get("sampleStatus").textContent = "Press Escape in the field to restore its last value.";
-      get("targetStatus").textContent = "";
-      get("targetRange").textContent = "";
+      get("sampleStatus").textContent = solvable ? "Press Escape in the field to restore its last value." : "";
+      get("delayCheck").hidden = true;
+      if (!solvable) {
+        for (const id of ["resistorCatalogPrompt", "capacitorCatalogPrompt", "ratingsPrompt", "timingPrompt", "capacitorPrompt"]) get(id).hidden = true;
+        for (const stat of resistorCards[0].stats) stat.textContent = "—";
+        resistorCards[0].failure.hidden = true;
+      }
     }
     get("partsListRows").hidden = get("characteristicsTable").hidden = invalid;
     schematic.toggleAttribute("data-invalid", invalid);
     for (const id of ["ltspiceDownload", "transientDownload", "markdownDownload", "downloadCircuit", "schematicFrameDownload", "copyPartsList", "copyCharacteristics"]) {
       get(id).disabled = invalid;
     }
-    if (save && !drafts.size) memory?.schedule();
+    if (save && !invalid && !drafts.size) memory?.schedule();
   }
 
-  get("useR").addEventListener("click", () => {
-    updateResistor(0, { value: result.targetR });
-    refresh();
-  });
-  get("useC").addEventListener("click", () => {
-    state.capacitance = result.targetC;
-    refresh();
-  });
   for (const button of modes) button.addEventListener("click", () => {
-    if (state.mode === button.dataset.mode) return;
-    state.mode = button.dataset.mode;
-    if (state.mode === "charge" ? state.source < state.initial : state.source > state.initial) {
+    const { mode, find } = button.dataset;
+    if (state.mode === mode && state.find === find) return;
+    const changeDirection = state.mode !== mode;
+    hideSuggestions();
+    state.mode = mode;
+    state.find = find;
+    if (find === "r") drafts.delete(resistorCards[0].q.input);
+    if (find === "c") drafts.delete(capCard.q.input);
+    if (find === "t") drafts.delete(cards.target.q.input);
+    if (changeDirection && (mode === "charge" ? state.source < state.initial : state.source > state.initial)) {
       [state.source, state.initial] = [state.initial, state.source];
       [state.sourceTolerance, state.initialTolerance] = [state.initialTolerance, state.sourceTolerance];
       const { source, initial } = state.absolute;
@@ -1076,11 +1358,6 @@
       if (initial !== undefined) state.absolute.source = initial;
     }
     refresh();
-  });
-  for (const button of document.querySelectorAll("[data-plot]")) button.addEventListener("click", () => {
-    plot = button.dataset.plot;
-    for (const item of document.querySelectorAll("[data-plot]")) item.setAttribute("aria-pressed", String(item === button));
-    draw(stressReadings());
   });
 
   function copyTable(button, read, status, fallback, name) {
@@ -1155,6 +1432,7 @@
     const r = state.resistors[0], { delay, tau } = result;
     const ascii = text => text.replace(/µ/g, "u").replace(/Ω/g, "ohm").replace(/±/g, "+/-").replace(/[^\x20-\x7e]|\\/g, " ");
     const number = n => Number(n.toPrecision(14)).toString();
+    const capacitor = selectedCap();
     const drawing = [
       "WIRE 128 320 128 272", "WIRE 224 272 128 272", "WIRE 416 272 304 272", "WIRE 416 336 416 272",
       "WIRE 128 448 128 400", "WIRE 416 448 416 400", "WIRE 416 448 128 448",
@@ -1170,7 +1448,8 @@
       `TEXT 592 368 Left 1 !.param Vtrip=${number(state.threshold)} Tsamp=${number(state.sampleTime)}`,
       "TEXT 592 408 Left 1 !.param Tconst=Rval*Cval",
       `TEXT 592 460 Left 1 ;Nominal threshold delay = ${ascii(delayText(delay))}`,
-      `TEXT 80 536 Left 1 ;R1 ${ascii(format(r.value, "Ω"))} +/-${r.tolerance}% ${r.footprint} ${ascii(r.mpn || "")}   C1 ${ascii(format(state.capacitance, "F"))} ${ascii(toleranceText("capacitance"))}`,
+      `TEXT 80 536 Left 1 ;R1 ${ascii(format(r.value, "Ω"))} +/-${r.tolerance}% ${r.footprint} ${ascii(r.mpn || "")}`,
+      `TEXT 592 536 Left 1 ;C1 ${ascii(format(state.capacitance, "F"))} ${ascii(toleranceText("capacitance"))}  ${state.capacitor.voltage} V X7R  ${capacitor?.mpn ?? ""}`,
       "TEXT 80 576 Left 1 ;Run and open the SPICE Error Log for results. Positive current charges C1."
     ];
     const directives = [];
@@ -1231,6 +1510,9 @@
     copy.querySelectorAll("[data-export-card]").forEach(node => node.removeAttribute("data-export-card"));
     const heading = copy.querySelector("#schematicTitle");
     for (const attribute of ["id", "role", "tabindex", "aria-controls", "aria-label", "data-circuit-title"]) heading.removeAttribute(attribute);
+    for (const control of copy.querySelectorAll("[data-chart-control]")) {
+      for (const attr of ["id", "role", "tabindex", "aria-haspopup", "aria-controls", "aria-expanded", "aria-label", "data-chart-control"]) control.removeAttribute(attr);
+    }
     return copy;
   }
 
@@ -1250,21 +1532,28 @@
   });
 
   function describe(snapshot) {
+    const cap = snapshot.capacitor ?? starts.capacitor;
     const inputs = [
       { id: "title", label: "Circuit title", value: title(snapshot) },
-      { id: "mode", label: "Mode", value: modesText[snapshot.mode] },
+      { id: "mode", label: "Mode", value: modeName(snapshot) },
       { id: "powerLimit", label: "Resistor power limit", value: snapshot.powerLimit + "%" },
       { id: "voltageLimit", label: "Resistor voltage limit", value: snapshot.voltageLimit + "%" }
     ];
     for (const [key, [, label, units]] of Object.entries(fields)) {
-      inputs.push({ id: key, label, value: format(snapshot[key], units.at(-1)) },
-        { id: key + "Tolerance", label: label + " tolerance", value: toleranceText(key, snapshot) });
+      if (key === "target" && (snapshot.find ?? "t") === "t") continue;
+      if (key !== "capacitance" || snapshot.find !== "c") inputs.push({ id: key, label, value: format(snapshot[key], units.at(-1)) });
+      inputs.push({ id: key + "Tolerance", label: label + " tolerance", value: toleranceText(key, snapshot) });
     }
     const part = snapshot.resistors[0];
     const parts = [{ name: "R1", summary: `${format(part.value, "Ω")}, ±${part.tolerance}%, ${part.footprint}`,
       values: { resistance: { label: "resistance", value: format(part.value, "Ω") }, tolerance: { label: "tolerance", value: `±${part.tolerance}%` },
         footprint: { label: "footprint", value: part.footprint }, pn: { label: "part number", value: part.mpn ?? "—" } }
     }];
+    if (snapshot.find === "r") delete parts[0].values.resistance;
+    parts.push({ name: "C1", summary: cap.family.toUpperCase() + ", " + cap.footprint,
+      values: { family: { label: "family", value: cap.family.toUpperCase() }, footprint: { label: "footprint", value: cap.footprint },
+        voltage: { label: "rated voltage", value: format(cap.voltage, "V") }, pn: { label: "part number", value: cap.mpn ?? "—" } }
+    });
     return { fields: inputs, parts };
   }
 
@@ -1277,7 +1566,15 @@
       || !Object.keys(fields).every(key => validValue(key, snapshot[key]) && tolerance(snapshot[key + "Tolerance"]))
       || !Object.entries(snapshot.absolute ?? {}).every(([key, v]) => ["source", "initial", "sampleTime", "threshold", "target"].includes(key)
         && Number.isFinite(v) && v >= 0 && v <= 1e12)) throw new Error("Invalid RC timing calculation.");
+    const cap = snapshot.capacitor ?? starts.capacitor;
+    if (!Object.hasOwn(solveLabels, snapshot.find ?? "t") || !["kam", "g311p838"].includes(cap.family)
+      || !/^\d{4}$/.test(cap.footprint) || !positive(cap.voltage) || (capacitorCatalog && !capacitorCatalog.enumerate(cap).length)) {
+      throw new Error("Invalid capacitor or solve mode.");
+    }
     state = structuredClone(snapshot);
+    state.find ??= "t";
+    state.capacitor ??= structuredClone(starts.capacitor);
+    setCapOptions();
     state.title = String(snapshot.title || "").slice(0, 72);
     state.absolute ??= {};
     drafts.clear();
@@ -1292,19 +1589,24 @@
     resistorCards.forEach((field, index) => options(field.footprint, [...new Set([...cases, state.resistors[index].footprint])]));
   }
 
+  setCapOptions();
   refresh(false);
   get("partsList").open = !phone.matches;
   phone.addEventListener("change", () => { get("partsList").open = !phone.matches; });
-  window.rcTimingReady = ResistorParts.load().catch(() => null).then(catalog => {
-    resistorCatalog = catalog;
+  async function loadCatalogs() {
+    [resistorCatalog, capacitorCatalog] = await Promise.all([
+      ResistorParts.load().catch(() => null), CapacitorParts.load().catch(() => null)
+    ]);
+    setCapOptions();
     setFootprints();
     viewportChanged();
     refresh(false);
     memory = CalculatorMemory.create({
       storageKey: "minipcb-rc-timing-memory-v1", defaultTitle: titleDefault, circuitTitle: title, describe, restore,
-      capture: () => result && !drafts.size ? { title: title(), summary: `${modesText[state.mode]} · ${delayText(result.delay)}`, state } : null
+      capture: () => result && solvable && !drafts.size ? { title: title(), summary: `${modeName(state)} · ${delayText(result.delay)}`, state } : null
     });
-  });
+  }
+  window.rcTimingReady = loadCatalogs();
   fetch("build.json", { cache: "no-cache" }).then(response => response.ok ? response.json() : null).then(metadata => {
     if (metadata && /^[a-f0-9]{40}$/i.test(metadata.commit) && typeof metadata.builtAt === "string" && Number.isFinite(Date.parse(metadata.builtAt))) {
       build = { commit: metadata.commit.toLowerCase(), builtAt: new Date(metadata.builtAt).toISOString() };
