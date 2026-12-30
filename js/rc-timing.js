@@ -1368,12 +1368,7 @@
       const tile = svg(artwork, "g", { "data-operating-point": key });
       svg(tile, "rect", { x, y, width: tileWidth, height, rx: 8, fill });
       svg(tile, "rect", { x, y: y + 8, width: 4, height: height - 16, rx: 2, fill: accent });
-      const heading = label(tile, start, y + 21, caption, 16, accent);
-      if (key === "network") {
-        fit(heading, (end - start) * 0.53);
-        fit(label(tile, end, y + 21, "τ " + format(result.tau, "s"), 13, accent,
-          { "text-anchor": "end", "data-operating-value": "tau" }), end - start - heading.getComputedTextLength() - 8);
-      }
+      label(tile, start, y + 21, caption, 16, accent);
       readings.forEach(({ key, name, value, bounds, unit }, index) => {
         const valueY = y + (paired ? 48 + index * 53 : height / 2 + 8);
         if (name) label(tile, start, valueY, name, 15, accent);
@@ -1493,7 +1488,7 @@
     }
     rows.push(...environmentFields(state).map(({ label, value }) => [label, value]),
       ["R1 thermal estimate", get("thermalEstimate").textContent],
-      ["Time constant τ", format(result.tau, "s")], ["τ range", formatRange(ranges.tau, "s")],
+      ["Time constant (R1 × C1)", format(result.tau, "s")], ["Time constant range", formatRange(ranges.tau, "s")],
       ["Time delay", delayText(result.delay)], ["Earliest", delayText(ranges.delay[0])],
       ["Latest", delayText(ranges.delay[1])], ["Random sample", sampleStatus()]);
     if (state.find !== "t") rows.push(["Delay check", targetStatus().text]);

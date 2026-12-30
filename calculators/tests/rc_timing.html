@@ -348,6 +348,12 @@ async function testPage() {
   check(query("[data-resistor-symbol]").getAttribute("width") === "20" && query("[data-resistor-symbol]").getAttribute("height") === "52", "full vertical IEC symbol");
   check(query("[data-capacitor-symbol]").querySelectorAll("line").length === 4 && query("[data-output] circle").getAttribute("r") === "5", "capacitor plates, leads and junction");
   check(d.querySelectorAll("[data-operating-point]").length === 4 && query("[data-curve=voltage] polygon"), "four tiles and curve envelope");
+  const networkTile = '[data-operating-point="network"]';
+  check(query(networkTile).querySelectorAll("[data-operating-value]").length === 2 && !query(networkTile).textContent.includes("τ"),
+    "network tile contains only the two component readings");
+  check(get("characteristicsTable").textContent.includes("Time constant (R1 × C1)10 ms") &&
+    get("characteristicsTable").textContent.includes("Time constant range8.91 ms to 11.11 ms"),
+    "characteristics retain the time constant and its tolerance range");
   check(reading("initial") === "0 V" && range("initial") === "0 V to 0 V" &&
     reading("source") === "3.3 V" && range("source") === "3.135 V to 3.465 V", "initial and applied voltage ranges on charge");
   check(box(query("[data-sample-window]")).width > 0 && box(query("[data-threshold-window]")).height > 0, "sample and threshold bands");
@@ -577,6 +583,8 @@ async function testPage() {
   await waitFor(() => download);
   const exported = new DOMParser().parseFromString(await download, "image/svg+xml");
   placement(exported, "static SVG", true);
+  check(exported.querySelector(networkTile).textContent === query(networkTile).textContent &&
+    !exported.querySelector(networkTile).textContent.includes("τ"), "export keeps the component-only network tile");
   const sourceTile = '[data-operating-point="source"]';
   check(exported.querySelector(sourceTile).textContent === query(sourceTile).textContent &&
     exported.querySelector(sourceTile).textContent.includes("VCAP(0)") && exported.querySelector(sourceTile).textContent.includes("Step to"),
@@ -612,6 +620,7 @@ async function testPage() {
     && op.includes("!.op\r\n") && op.includes("!.meas op Final_V") && !op.includes("!.tran "), "DC file uses current title and circuit");
   get("markdownDownload").click();
   const report = await download;
+  check(report.includes("Time constant (R1 × C1)") && report.includes("Time constant range"), "time constant details in report");
   check(report.includes("# Rail startup") && report.includes("±20 mV") && report.includes("Latest") && report.includes("Delay check")
     && report.includes("G311P838") && report.includes("22.5 V (90% of rating)") && report.includes("15.40%"), "timing report");
   get("copyPartsList").click();

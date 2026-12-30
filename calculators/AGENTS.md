@@ -868,10 +868,12 @@ an analysis. They do not need separate simulation buttons.
   Start sampling at t = 0 immediately after the step. Selecting a time on
   either chart moves both cursors. Hiding the source chart restores the
   time axis starting at zero without changing the calculation.
-- Show R1 and C1 with their full ranges in **RC NETWORK**. Follow with
+- Show only R1 and C1 with their full ranges in **RC NETWORK**. Keep
+  the time constant and its range in Circuit Characteristics and the
+  Markdown report. Keep all four tile headings clear of readings. Follow with
   **TIME DELAY** and **RANDOM SAMPLE** with VCAP and either I for voltage
-  timing or V(R1) = I(t) × R1 = VSOURCE − VCAP for current timing. Keep
-  the sample tile heading clear of readings. For current timing, show
+  timing or V(R1) = I(t) × R1 = VSOURCE − VCAP for current timing.
+  For current timing, show
   the resistor voltage polarity and label the signed current **I(R1) at
   sample** above the sample time control. Preserve both lines in exports.
   Pair each current with its own resistance when bounding V(R1). Carry temperature,
