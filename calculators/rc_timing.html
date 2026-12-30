@@ -6,7 +6,7 @@
   <meta name="description" content="Calculate startup delay, threshold crossing time, capacitor voltage and current for a charging or discharging RC network with tolerances.">
   <title>RC Timing Calculator | miniPCB</title>
   <link rel="icon" href="../favicon.png" type="image/png">
-  <link rel="stylesheet" href="rc_timing.css?v=20261230-sampled-current">
+  <link rel="stylesheet" href="rc_timing.css?v=20261230-three-charts">
   <link rel="stylesheet" href="calculator-memory.css">
   <link rel="stylesheet" href="circuit-image-export.css">
   <script src="../js/calculator-memory.js?v=20261204-size-units" defer></script>
@@ -16,7 +16,7 @@
   <script src="../js/resistor-environment.js" defer></script>
   <script src="../js/capacitor-parts.js" defer></script>
   <script src="../js/rc-timing-model.js?v=20261229-polarity" defer></script>
-  <script src="../js/rc-timing.js?v=20261230-network" defer></script>
+  <script src="../js/rc-timing.js?v=20261230-three-charts" defer></script>
 </head>
 <body>
   <nav id="toolNav" class="tool-nav" aria-label="Tool navigation">
@@ -89,10 +89,6 @@
             <input id="titleInput" type="text" aria-label="Circuit title" maxlength="72" autocomplete="off">
             <button type="submit" aria-label="Apply title">✓</button>
           </form>
-          <div id="plotMenu" role="menu" aria-label="Plot quantity" hidden>
-            <button type="button" role="menuitemradio" data-plot="voltage" aria-checked="true">Voltage · VCAP(t)</button>
-            <button type="button" role="menuitemradio" data-plot="current" aria-checked="false">Current · I(t)</button>
-          </div>
           <div id="capacitorOptions" class="schematic-nearby" hidden>
             <div class="schematic-nearby-label">Nearest catalog values</div>
             <div id="capacitorSuggestions" role="listbox" aria-label="Nearest catalog capacitances"></div>
@@ -104,7 +100,7 @@
         </div>
       </div>
       <p id="calculationStatus" class="notice" role="status" hidden></p>
-      <p class="hint plot-help"><span id="sourceAssumption">Before t = 0, the chart assumes VSOURCE = VCAP(0) and I(R1) = 0.</span> Select the capacitor chart title to switch between voltage and current. Select a point on a chart to set the sample time.</p>
+      <p class="hint plot-help"><span id="sourceAssumption">Before t = 0, the charts assume VSOURCE = VCAP(0) and ICAP = 0.</span> Select a point on any chart to move the violet sample marker on all three.</p>
       <details class="model-notes">
         <summary>How the timing model works</summary>
         <div id="modelNotes">
@@ -112,7 +108,8 @@
           <p>The amber pointer on the time axis marks when the nominal response crosses the threshold. Pick any time in the violet section to sample the waveform independently. The shaded curve covers the response at each instant.</p>
           <p>V(R1) = I(t) × R1 = VSOURCE − VCAP(t). Positive current flows from VSOURCE into C1. During discharge, current flows back through R1, so both I(t) and V(R1) are negative. With VSOURCE at zero, V(R1) equals −VCAP(t).</p>
           <p>The source chart assumes the circuit was settled before t = 0, with VSOURCE equal to VCAP(0) and no current through R1. At t = 0, the source steps to the specified voltage and stays there. Switching direction exchanges the two voltages and their tolerances when needed.</p>
-          <p>The same current flows through R1 and C1. The upper chart pairs VSOURCE with I(R1) when the lower chart shows voltage, and with VCAP when it shows current. Sampling starts at t = 0, immediately after the step. An amber arrow points toward a threshold above or below the displayed scale.</p>
+          <p>Blue traces show VSOURCE and VCAP. The green trace shows ICAP, the current through C1 and R1. Shading shows the range across tolerances. Sampling starts at t = 0, immediately after the step.</p>
+          <p>The horizontal amber line marks the selected threshold on the capacitor voltage or current chart. An amber arrow indicates an off-scale threshold. When a crossing occurs after startup, all three charts mark that instant in amber.</p>
           <p>A green Time delay card means the threshold is crossed after startup in every modeled case, within any required time window and the selected R1 and C1 limits. Amber flags zero delay or a risk across tolerances. Red flags a failed check or invalid inputs. The sample line reports the threshold state at the chosen time independently.</p>
           <p>For voltage, charging measures the first time VCAP ≥ threshold and discharging measures the first time VCAP ≤ threshold. For current, enter a magnitude. Delay ends when |I| falls to or below it. The chart shows the signed current, which is negative during discharge. A condition already met takes zero time. An asymptotic limit takes infinite time.</p>
           <p>The time constant (τ) is R1 × C1. After one time constant, VCAP has moved about 63.2% of the way from its initial voltage to VSOURCE. The delay depends on the threshold you choose.</p>

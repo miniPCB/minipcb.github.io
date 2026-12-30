@@ -133,42 +133,58 @@ async function testPage() {
   const color = id => w.getComputedStyle(get(id)).color;
   const range = key => query(`[data-operating-range="${key}"]`).textContent;
   const reading = key => query(`[data-operating-value="${key}"]`).textContent;
-  const sourceChart = () => query("[data-source-chart]");
-  function checkCharts(description, withCurrent = true) {
-    const source = sourceChart(), response = query("[data-curve]");
+  const charts = (root = d) => [...root.querySelectorAll("[data-curve]")];
+  const chart = name => query(`[data-curve="${name}"]`);
+  const plotHit = name => chart(name).querySelector("[data-plot-hit]");
+  const separate = (a, b) => a.bottom < b.top || b.bottom < a.top || a.right < b.left || b.right < a.left;
+  function checkCharts(description) {
+    const panels = charts(), [source, voltage, current] = panels;
+    check(panels.map(panel => panel.dataset.curve).join() === "source,voltage,current" &&
+      !query("#showSourceChart, #plotMenu, [data-chart-control], [data-axis-edit-surface]"),
+      description + " three fixed charts in signal order without toggles");
     const ticks = panel => [...panel.querySelectorAll("[data-time-tick]")];
-    const upper = ticks(source), lower = ticks(response);
     const x = el => Number(el.getAttribute("x"));
-    check(upper.length >= 4 && upper.length === lower.length && upper[0].textContent.startsWith("-") &&
-      upper[1].textContent === "0 s" && Math.abs(2 * x(upper[1]) - x(upper[0]) - x(upper[2])) < 0.01 &&
-      upper.every((tick, i) => x(tick) === x(lower[i]) && tick.textContent === lower[i].textContent),
+    const times = ticks(source);
+    check(times.length >= 4 && times[0].textContent.startsWith("-") && times[1].textContent === "0 s" &&
+      Math.abs(2 * x(times[1]) - x(times[0]) - x(times[2])) < 0.01 &&
+      panels.every(panel => ticks(panel).length === times.length && ticks(panel).every((tick, i) =>
+        x(tick) === x(times[i]) && tick.textContent === times[i].textContent)),
       description + " aligned times with one interval before zero");
-    const step = source.querySelector('[data-source-signal="source"] polyline').points;
+    const titles = ["Source Voltage", "Capacitor Voltage", "Capacitor Current"];
+    const axes = ["VSOURCE (V)", "VCAP (V)", "ICAP (A)"];
+    panels.forEach((panel, i) => {
+      const title = panel.querySelector("[data-chart-title]"), axis = panel.querySelector("[data-axis-label]");
+      const readout = panel.querySelector("[data-chart-readout], [data-offscale-threshold]");
+      const color = i === 2 ? "#6ee7ac" : "#54d2ff";
+      check(title.textContent === titles[i] && axis.textContent === axes[i] &&
+        panel.querySelector("[data-axis-label=time]").textContent === "Time (s)" &&
+        separate(box(title), box(axis)) && separate(box(title), box(readout)) && separate(box(axis), box(readout)),
+        description + " " + titles[i] + " title, axes and readout");
+      check(panel.querySelector("polyline").getAttribute("stroke") === color && axis.getAttribute("fill") === color &&
+        panel.querySelector("polygon").getAttribute("fill") === color && panel.querySelector("polygon").getAttribute("opacity") === "0.2",
+        description + " " + titles[i] + " trace, axis and band colors");
+      const labels = ticks(panel).map(box);
+      check(labels.every((b, j) => b.height >= 9 && b.right <= box(panel.firstChild).right && (!j || b.left > labels[j - 1].right)),
+        description + " " + titles[i] + " legible separate time ticks");
+    });
+    const step = source.querySelector("polyline").points;
     check(step.length === 4 && step[0].y === step[1].y && step[2].y === step[3].y && step[1].x === step[2].x &&
-      Math.abs(step[1].x - x(upper[1])) < 0.01 && (step[1].y > step[2].y) === (query('[data-mode][aria-pressed=true]').dataset.mode === "charge"),
+      Math.abs(step[1].x - x(times[1])) < 0.01 && (step[1].y > step[2].y) === (query('[data-mode][aria-pressed=true]').dataset.mode === "charge"),
       description + " vertical source step at zero");
-    const current = source.querySelector('[data-source-signal="current"]'), voltage = source.querySelector('[data-source-signal="voltage"]');
-    check(!!current === withCurrent && !!voltage === !withCurrent && source.querySelectorAll("polygon").length === 2,
-      description + " source plus the complementary response with separate tolerance bands");
-    if (voltage) {
-      const curve = voltage.querySelector("polyline"), cap = curve.points;
-      check(curve.getAttribute("stroke") === "#54d2ff" && voltage.textContent.includes("VCAP") &&
-        source.textContent.includes("Sample " + reading("voltage")) && cap[0].y === cap[1].y && cap[1].y === cap[2].y &&
-        (cap[2].y > cap[cap.length - 1].y) === (step[1].y > step[2].y),
-        description + " VCAP stays continuous through the step, approaches VSOURCE and reports the sampled voltage");
-    }
-    const points = (current ?? response).querySelector("polyline").points;
+    const cap = voltage.querySelector("polyline").points;
+    check(cap[0].y === cap[1].y && cap[1].y === cap[2].y &&
+      (cap[2].y > cap[cap.length - 1].y) === (step[1].y > step[2].y),
+      description + " VCAP stays continuous through the step and approaches VSOURCE");
+    const points = current.querySelector("polyline").points;
     check(points[0].y === points[1].y && points[1].x === points[2].x && (points[1].y > points[2].y) === (step[1].y > step[2].y),
       description + " current starts at rest and jumps in the direction of the step");
-    const sample = response.querySelector("[data-sample-point]");
-    const sampleBand = response.querySelector("[data-sample-window]"), pointsAtSample = [...source.querySelectorAll("[data-sample-point]")];
-    check(pointsAtSample.length === 2 && pointsAtSample.every(el => el.getAttribute("cx") === sample.getAttribute("cx")) &&
-      ["x", "width"].every(attr => sampleBand.getAttribute(attr) === source.querySelector("[data-sample-window]").getAttribute(attr)),
+    const shared = (selector, attr) => new Set(panels.map(p => p.querySelector(selector).getAttribute(attr))).size === 1;
+    check(shared("[data-sample-point]", "cx") && shared("[data-sample-window]", "x") && shared("[data-sample-window]", "width"),
       description + " shared sample cursor and window");
     const keys = box(query("[data-schematic-keys]")), rule = box(query("[data-chart-divider]"));
     check(box(query("[data-operating-point=sample]")).bottom < keys.top && keys.bottom < rule.top && rule.bottom < box(source).top &&
-      box(source).bottom < box(response).top && box(response).bottom < box(get("schematic")).bottom,
-      description + " tiles, keys, divider and both plots fit in the frame in order");
+      box(source).bottom < box(voltage).top && box(voltage).bottom < box(current).top && box(current).bottom < box(get("schematic")).bottom,
+      description + " tiles, keys, divider and all plots fit in the frame in order");
   }
   const choose = (mode, find) => {
     query(`[data-mode="${mode}"]`).click();
@@ -179,41 +195,53 @@ async function testPage() {
   const cap = get("capacitance"), family = query('[aria-label="C1 family"]'), rating = query('[aria-label="C1 rated voltage"]');
   const capList = get("capacitorSuggestions"), capSize = query('[aria-label="C1 footprint"]');
   const capRow = () => get("partsListRows").rows[1].textContent;
-  function guideLabels(label, expectThreshold = true, expectCrossing = expectThreshold) {
-    const region = box(query("[data-plot-hit]")), sample = box(query('[data-guide-label="sample"]'));
-    const threshold = query('[data-guide-label="threshold"]');
-    const crossing = query('[data-guide-label="crossing"]'), marker = query("[data-crossing]");
-    const inside = b => b.left >= region.left && b.right <= region.right && b.top >= region.top && b.bottom <= region.bottom;
-    const separate = (a, b) => a.bottom < b.top || b.bottom < a.top || a.right < b.left || b.right < a.left;
-    check(inside(sample) && !!threshold === expectThreshold && !query("[data-offscale-threshold]"), label + " applicable labels inside plot");
-    if (threshold) {
-      const t = box(threshold);
-      check(inside(t) && Math.abs(region.right - t.right - 6) < 2 && separate(t, sample),
-        label + " right-aligned threshold clear of sample");
-    }
-    check(!!marker === expectCrossing && !!crossing === expectCrossing, label + " crossing only for a positive finite delay on the selected trace");
-    if (expectCrossing) {
-      const c = box(crossing), line = box(marker.querySelector("line"));
-      const dot = box(marker.querySelector("circle")), pointer = box(marker.querySelector("path"));
-      check(inside(c) && separate(c, sample) && separate(c, box(threshold)) &&
+  function guideLabels(label, expectCrossing = true) {
+    const selected = get("thresholdType").value;
+    let timeX;
+    for (const panel of charts()) {
+      const match = panel.dataset.curve === selected, name = label + " " + panel.dataset.curve;
+      const find = selector => panel.querySelector(selector);
+      const region = box(find("[data-plot-hit]")), sample = box(find('[data-guide-label="sample"]'));
+      const threshold = find('[data-guide-label="threshold"]'), line = find("[data-threshold-line]");
+      const crossing = find('[data-guide-label="crossing"]'), marker = find("[data-crossing]");
+      const inside = b => b.left >= region.left && b.right <= region.right && b.top >= region.top && b.bottom <= region.bottom;
+      check(inside(sample) && !!threshold === match && !!line === match && !find("[data-offscale-threshold]") &&
+        (match || !find("[data-threshold-window]")), name + " horizontal guides only on the selected capacitor axis");
+      if (threshold) {
+        const t = box(threshold);
+        check(inside(t) && Math.abs(region.right - t.right - 6) < 2 && separate(t, sample),
+          name + " right-aligned threshold clear of sample");
+      }
+      check(!!marker === expectCrossing && !!crossing === expectCrossing, name + " marker only for positive finite delays");
+      if (!expectCrossing) continue;
+      const c = box(crossing), guide = box(marker.querySelector("line")), pointer = box(marker.querySelector("path"));
+      const dot = marker.querySelector("circle"), cx = Number(dot.getAttribute("cx")), cy = Number(dot.getAttribute("cy"));
+      timeX ??= cx;
+      check(inside(c) && separate(c, sample) && (!threshold || separate(c, box(threshold))) &&
         crossing.textContent === "Crossing " + delay() && crossing.getAttribute("fill") === "#ffd083",
-        label + " nominal crossing time clear of sample and threshold");
-      check(Math.abs(line.left - (dot.left + dot.right) / 2) < 1 && Math.abs(line.top - (dot.top + dot.bottom) / 2) < 1 &&
-        Math.abs(line.left - (pointer.left + pointer.right) / 2) < 1 && Math.abs(line.bottom - region.bottom) < 1 &&
-        Math.abs(pointer.top - region.bottom) < 1, label + " crossing projects from the response to the time axis");
+        name + " crossing time clear of sample and threshold");
+      const points = [...find("polyline").points];
+      const onTrace = panel.dataset.curve === "source" ? Math.abs(points[2].y - cy) < 0.01 :
+        points.some(p => Math.abs(p.x - cx) < 0.01 && Math.abs(p.y - cy) < 0.01);
+      check(cx === timeX && onTrace && (!match || Math.abs(cy - Number(line.getAttribute("y1"))) < 0.01),
+        name + " crossing dot marks the same instant on this waveform");
+      check(Math.abs(guide.left - (pointer.left + pointer.right) / 2) < 1 && Math.abs(guide.bottom - region.bottom) < 1 &&
+        Math.abs(guide.top - (match ? box(line).top : region.top)) < 1 && Math.abs(pointer.top - region.bottom) < 1,
+        name + " time guide meets the axis pointer");
     }
   }
   function offScale(direction, value) {
-    const badge = query("[data-offscale-threshold]");
+    const badge = query("[data-offscale-threshold]"), panel = chart(get("thresholdType").value);
     check(badge?.dataset.offscaleThreshold === direction && badge.textContent === "Threshold " + value &&
       badge.getAttribute("aria-label").includes(direction) && badge.querySelector("path").getAttribute("fill") === "#ffd083" &&
+      panel.contains(badge) && d.querySelectorAll("[data-offscale-threshold]").length === 1 &&
       !query('[data-guide-label="threshold"], [data-crossing], [data-curve] line[stroke-dasharray]'),
-      value + " off-scale indication without a false guide or crossing");
+      value + " off-scale indication only on the matching plot without a false guide or crossing");
     if (!badge) return;
-    const b = box(badge), panel = box(query("[data-curve] > rect"));
-    check(b.top >= panel.top && b.right <= panel.right && b.bottom < box(query("[data-plot-hit]")).top &&
-      [get("chartTitle"), get("chartAxis")].every(control => box(control).bottom <= b.top || box(control).right < b.left),
-      value + " off-scale indication clear of traces and controls");
+    const b = box(badge), bounds = box(panel.querySelector("rect"));
+    check(b.top >= bounds.top && b.right <= bounds.right && b.bottom < box(panel.querySelector("[data-plot-hit]")).top &&
+      [...panel.querySelectorAll("[data-chart-title], [data-axis-label]")].every(text => separate(box(text), b)),
+      value + " off-scale indication clear of traces and labels");
   }
   function placement(root, label, exported = false) {
     const attr = (node, name) => Number(node.getAttribute(name));
@@ -261,48 +289,45 @@ async function testPage() {
     !box(get("target")).width, "independent direction and solve controls");
   check(box(get("threshold")).left > box(get("initial")).right && box(get("initial")).left > box(get("capacitance")).right,
     "initial voltage stays in the circuit");
-  check(get("chartTitle").textContent.includes("Capacitor voltage") && query("[data-axis-label=time]").textContent === "Time (s)", "distinct chart labels");
+  check(query("[data-axis-label=time]").textContent === "Time (s)" && !query("[data-curve] [role=button]"), "static titles and axes");
   check(query("[data-curve] polyline").getAttribute("stroke") === "#54d2ff" && query("[data-curve] polygon").getAttribute("opacity") === "0.2"
     && query("[data-threshold-window]").getAttribute("opacity") === "0.13" && query("[data-sample-window]").getAttribute("opacity") === "0.14", "plot colors and bands");
   guideLabels("initial");
   checkCharts("charging");
+  check(chart("voltage").textContent.includes("At sample " + reading("voltage")) &&
+    chart("current").textContent.includes("Initial 330 µA"), "capacitor charts identify the sampled voltage and initial current");
   check(delayStatus() === "pass" && color("delayResult") === "rgb(110, 231, 172)" &&
     get("sampleStatus").dataset.state === "uncertain" && color("sampleStatus") === "rgb(255, 208, 131)",
     "a guaranteed crossing and an uncertain sample have independent colors");
-  const timeAxis = box(query("[data-plot-hit]"));
-  check(Math.abs(box(query("[data-crossing] line")).left - timeAxis.left - timeAxis.width * (10 + 4.5199) / 60) < 0.1,
-    "time marker uses nominal delay independent of sample time and delay range");
-  const toggle = get("showSourceChart");
-  toggle.click();
-  check(!sourceChart() && get("sourceAssumption").hidden && !query('[data-time-tick="-1"]') && delay() === "4.5199 ms" &&
-    Math.abs(box(query("[data-crossing] line")).left - timeAxis.left - timeAxis.width * 4.5199 / 50) < 0.1,
-    "hiding the source chart restores the original time axis without changing delay");
-  toggle.click();
-  const topHit = query("[data-source-hit]"), topBox = box(topHit);
+  const timeAxis = box(plotHit("voltage"));
+  check(charts().every(panel => Math.abs(box(panel.querySelector("[data-crossing] line")).left - timeAxis.left -
+    timeAxis.width * (10 + 4.5199) / 60) < 0.1), "all markers use nominal delay independent of sample time and delay range");
+  const topHit = plotHit("source"), topBox = box(topHit);
   topHit.dispatchEvent(new w.MouseEvent("click", { clientX: topBox.left + topBox.width / 2 }));
-  check(Math.abs(Number(query("[data-plot-hit]").getAttribute("aria-valuenow")) - 0.02) < 0.0001,
-    "source click uses the shared time scale");
+  check(charts().every(panel => Math.abs(Number(panel.querySelector("[data-plot-hit]").getAttribute("aria-valuenow")) - 0.02) < 0.0001),
+    "source click updates all three sample cursors");
   check(delayStatus() === "pass" && get("sampleStatus").dataset.state === "met", "later sample confirms the threshold");
-  query("[data-plot-hit]").dispatchEvent(new w.MouseEvent("click", { clientX: timeAxis.left + 3 }));
+  plotHit("voltage").dispatchEvent(new w.MouseEvent("click", { clientX: timeAxis.left + 3 }));
   check(Number(get("sampleTime").value) === 0, "clicking before the step samples at zero");
   check(delayStatus() === "pass" && get("sampleStatus").dataset.state === "missed", "early sampling leaves the delay check unchanged");
-  key(query("[data-source-hit]"), "ArrowRight");
-  check(Number(get("sampleTime").value) > 0 && d.activeElement === query("[data-source-hit]"), "source sampling restores keyboard focus");
+  key(plotHit("source"), "ArrowRight");
+  check(Number(get("sampleTime").value) > 0 && d.activeElement === plotHit("source"), "source sampling restores keyboard focus");
   change(get("sampleTime"), "5ms");
   change(get("source"), "0V");
-  check([...sourceChart().querySelectorAll("polyline")].every(line => [...line.points].every(point =>
+  check([...d.querySelectorAll("[data-curve] polyline")].every(line => [...line.points].every(point =>
     Number.isFinite(point.y) && point.y === line.points[0].y)), "flat finite traces when the step is zero");
   change(get("initial"), "-1.25V");
   change(get("source"), "-250mV");
   checkCharts("negative supply levels");
-  check(sourceChart().textContent.includes("-1.25 V → -250 mV") && sourceChart().textContent.includes("100 µA"),
+  offScale("above", "1.2 V");
+  check(chart("source").textContent.includes("-1.25 V → -250 mV") && chart("current").textContent.includes("100 µA"),
     "source readouts use the configured voltage endpoints and resistance");
   change(get("initial"), "0V");
   check(delayStatus() === "fail" && get("delayAssessment").textContent.includes("direction"), "step direction disagrees with charging mode");
   change(get("source"), "3.3V");
-  check(box(query('[data-guide-label="threshold"]')).bottom < box(query("[data-curve] line[stroke-dasharray]")).top &&
-    box(query("[data-plot-hit]")).bottom - box(query('[data-guide-label="sample"]')).bottom < 10 &&
-    box(query("[data-curve] > rect")).height < 280 && query("[data-plot-hit]").getAttribute("height") === "162", "compact panel keeps full plotting area");
+  check(box(query('[data-guide-label="threshold"]')).bottom < box(query("[data-threshold-line]")).top &&
+    box(plotHit("voltage")).bottom - box(chart("voltage").querySelector('[data-guide-label="sample"]')).bottom < 10 &&
+    ["voltage", "current"].every(k => plotHit(k).getAttribute("height") === "162"), "both response charts keep full plotting height");
   check(query('[data-timing-group="threshold"]').getAttribute("fill") === "#ffd083" &&
     query('[data-timing-group="sampleTime"]').getAttribute("fill") === "#d0acff", "timing groups use their guide colors");
   const catalog = await w.CapacitorParts.load();
@@ -431,7 +456,7 @@ async function testPage() {
   check(delayStatus() === "fail" && color("delayResult") === "rgb(255, 142, 142)", "unreachable nominal threshold fails the delay check");
   change(get("threshold"), "3.5V");
   offScale("above", "3.5 V");
-  check(Math.abs(box(query("[data-threshold-window]")).top - box(query("[data-plot-hit]")).top) < 1,
+  check(Math.abs(box(query("[data-threshold-window]")).top - box(plotHit("voltage")).top) < 1,
     "visible part of an off-scale threshold band stops at the chart boundary");
   change(get("threshold"), "-1V");
   offScale("below", "-1 V");
@@ -441,10 +466,10 @@ async function testPage() {
     "a nominal crossing with no finite worst case warns in the sidebar");
   change(get("threshold"), "3.46V");
   checkStatement("t(V(C1) = 3.46 V) = Never");
-  guideLabels("top of chart", true, false);
+  guideLabels("top of chart", false);
   check(sampled() === originalSample && delay() === "Never", "threshold changes leave sampled voltage alone in Find t");
   change(get("threshold"), "0V");
-  guideLabels("threshold already met", true, false);
+  guideLabels("threshold already met", false);
   change(get("threshold"), "1.2V");
   change(get("sampleTime"), "0s");
   check(sampled() === "0 V" && delay() === "4.5199 ms", "zero sample leaves threshold delay alone");
@@ -464,33 +489,23 @@ async function testPage() {
   placement(d, "discharging find t");
   guideLabels("falling voltage");
   checkCharts("discharging");
-  check(sourceChart().textContent.includes("3.3 V → 0 V") && sourceChart().textContent.includes("-330 µA"), "signed discharge and stepped voltage");
+  check(chart("source").textContent.includes("3.3 V → 0 V") && chart("current").textContent.includes("-330 µA"), "signed discharge and stepped voltage");
   checkStatement("t(V(C1) = 1.2 V) = 10.116 ms");
   check(delay() === "10.116 ms" && get("source").value === "0" && get("sourceTolerance").value === "absolute", "swap both voltages and tolerances");
   check(reading("initial") === "3.3 V" && range("initial") === "3.135 V to 3.465 V" &&
     reading("source") === "0 V" && range("source") === "-20 mV to 20 mV", "discharging swaps voltage rows with their ranges");
   check(query('[data-operating-value="current"]').textContent.startsWith("-"), "negative discharge current");
-  key(get("chartTitle"), "Enter");
-  check(!get("plotMenu").hidden && d.activeElement.dataset.plot === "voltage", "chart menu opens from title");
-  key(d.activeElement, "Escape");
-  check(get("plotMenu").hidden && d.activeElement === get("chartTitle"), "chart title focus returns");
-  get("chartAxis").dispatchEvent(new w.MouseEvent("click"));
-  query("[data-plot=current]").click();
-  check(get("plotMenu").hidden && d.activeElement === get("chartAxis") && query("[data-curve] polyline").getAttribute("stroke") === "#6ee7ac",
-    "axis changes trace and restores focus");
-  check(query("[data-curve=current] polyline"), "current plot");
-  guideLabels("current", false);
-  checkCharts("main current axis", false);
   change(get("threshold"), "4V");
-  guideLabels("off-scale voltage on unrelated current axis", false);
+  offScale("above", "4 V");
   change(get("threshold"), "1.2V");
   checkStatement("t(V(C1) = 1.2 V) = 10.116 ms");
-  const hit = query("[data-plot-hit]");
+  const hit = plotHit("current");
   hit.dispatchEvent(new w.MouseEvent("click", { clientX: box(hit).left + box(hit).width / 2 }));
-  check(Number(get("sampleTime").value) > 0, "curve updates sample time");
-  key(query("[data-plot-hit]"), "Home");
-  check(Number(get("sampleTime").value) === 0 && d.activeElement === query("[data-plot-hit]"), "keyboard changes the sample and retains focus");
-  key(query("[data-plot-hit]"), "ArrowRight");
+  check(Number(get("sampleTime").value) > 0, "current chart updates sample time in voltage mode");
+  key(plotHit("current"), "Home");
+  check(Number(get("sampleTime").value) === 0 && d.activeElement === plotHit("current"), "keyboard sample restores current chart focus");
+  key(plotHit("voltage"), "ArrowRight");
+  check(d.activeElement === plotHit("voltage"), "keyboard sample restores voltage chart focus");
   check(Number(get("sampleTime").value) > 0, "keyboard sample step");
   let download, filename;
   w.HTMLAnchorElement.prototype.click = function () {
@@ -593,11 +608,11 @@ async function testPage() {
   check(exportedTime.textContent === statement().textContent && exportedTime.getAttribute("fill") === "#6ee7ac",
     "export preserves the required delay and its input color");
   check(!exported.querySelector("[data-chart-control], [data-editor-only], foreignObject") &&
-    exported.querySelector('[data-source-signal="voltage"] polygon') && !exported.querySelector('[data-source-signal="current"]') &&
-    exported.querySelector("[data-chart-title]").textContent.includes("Capacitor current") &&
+    charts(exported).length === 3 && charts(exported).every(panel => panel.querySelector("polygon") &&
+      panel.querySelector("[data-crossing]") && panel.querySelector('[data-guide-label="sample"]')) &&
+    exported.querySelector('[data-curve="voltage"] [data-threshold-line]') && exported.querySelectorAll("[data-threshold-line]").length === 1 &&
     exported.querySelector("[data-capacitor-card]").textContent.includes("G311P838") &&
-    exported.querySelector("[data-capacitor-card]").textContent.includes("90% of rating") &&
-    exported.querySelector('[data-guide-label="sample"]') && !exported.querySelector('[data-guide-label="threshold"], [data-crossing], [data-guide-label="crossing"]'),
+    exported.querySelector("[data-capacitor-card]").textContent.includes("90% of rating"),
     "static chart, annotations and capacitor settings");
   change(get("target"), "7ms");
   check(delay() === "7 ms" && cap.readOnly, "charge find C");
@@ -645,25 +660,25 @@ async function testPage() {
   check(delay() === "7 ms" && get("target").value === "7" && resistance.readOnly && family.value === "g311p838" && get("initialTolerance").value === "absolute", "recall recalculates and restores inputs");
   check(capButton.textContent.includes("90% of rating") && capRow().includes("14.67%"), "recall restores capacitor limit");
   get("calculatorMemory").open = false;
-  get("chartTitle").dispatchEvent(new w.MouseEvent("click"));
-  query("[data-plot=voltage]").click();
   for (const button of ["downloadCircuit", "schematicFrameDownload"]) {
     download = null;
     get(button).click();
     if (button === "schematicFrameDownload") query('[data-frame-format="svg"]').click();
     await waitFor(() => download);
     const image = new DOMParser().parseFromString(await download, "image/svg+xml");
-    const source = image.querySelector("[data-source-chart]"), response = image.querySelector("[data-curve]");
+    const panels = charts(image), [source, voltage, current] = panels;
     const top = panel => Number(panel.querySelector("rect").getAttribute("y"));
     const bottom = panel => top(panel) + Number(panel.querySelector("rect").getAttribute("height"));
     const rule = Number(image.querySelector("[data-chart-divider]").getAttribute("y1"));
     check(bottom(image.querySelector("[data-schematic-keys]")) < rule && rule < top(source) &&
-      bottom(source) < top(response) && bottom(response) < image.documentElement.viewBox.baseVal.height,
-      button + " keeps both complete panels below the keys and divider inside the SVG");
-    check(!image.querySelector("foreignObject, [data-editor-only], [role=slider]") &&
-      source.querySelectorAll("polyline").length === 2 && response.querySelector("polyline") &&
-      source.querySelector("[data-sample-point]").getAttribute("cx") === response.querySelector("[data-sample-point]").getAttribute("cx"),
-      button + " exports both source traces and the synchronized capacitor chart without controls");
+      bottom(source) < top(voltage) && bottom(voltage) < top(current) && bottom(current) < image.documentElement.viewBox.baseVal.height,
+      button + " keeps all three panels below the keys and divider inside the SVG");
+    check(!image.querySelector("foreignObject, [data-editor-only], [role=slider]") && panels.length === 3 &&
+      panels.every((panel, i) => panel.querySelector("polyline") && panel.querySelector("[data-chart-title]").textContent ===
+        charts()[i].querySelector("[data-chart-title]").textContent && panel.querySelector("[data-sample-point]").getAttribute("cx") ===
+        source.querySelector("[data-sample-point]").getAttribute("cx") && panel.querySelector("[data-crossing] path")) &&
+      image.querySelectorAll("[data-threshold-line]").length === 1 && voltage.querySelector("[data-threshold-line]"),
+      button + " exports fixed titles, three synchronized traces and a single threshold without controls");
   }
   for (const width of [1180, 780, 390, 320]) {
     frame.width = width;
@@ -729,13 +744,13 @@ async function testPage() {
   check(reading("r") === "10 kΩ" && reading("capacitance") === "1 µF" &&
     range("r") === "9.9 kΩ to 10.1 kΩ" && range("capacitance") === "900 nF to 1.1 µF", "component values and initial ranges");
   get("conditions").open = true;
-  const sourceBand = key => sourceChart().querySelector(`[data-source-signal="${key}"] polygon`).getAttribute("points");
-  const originalCurrentBand = sourceBand("current"), originalVoltageBand = sourceBand("source");
+  const traceBand = key => chart(key).querySelector("polygon").getAttribute("points");
+  const originalCurrentBand = traceBand("current"), originalVoltageBand = traceBand("source");
   change(get("ambient"), "industrial");
   change(get("tcr"), "10");
   check(get("thermalEstimate").textContent.includes("0.1625%") && range("r") !== "9.9 kΩ to 10.1 kΩ",
     "catalog TCR sets a floor on ambient drift");
-  check(sourceBand("current") !== originalCurrentBand && sourceBand("source") === originalVoltageBand,
+  check(traceBand("current") !== originalCurrentBand && traceBand("source") === originalVoltageBand,
     "resistor drift updates the current band independently of the source voltage band");
   const thermalRange = range("r"), thermalStress = stress.textContent;
   change(get("rAging"), "1");
@@ -752,36 +767,36 @@ async function testPage() {
   check(stress.textContent === thermalStress, "thermal power allowance recovers after cooling");
   change(kind, "current");
   check(delay() === "11.939 ms" && get("currentThresholdUnit").value === "µA" && !box(get("threshold")).width &&
-    box(kind).height >= 44 && query("[data-curve=current]") && query("[data-threshold-window]"), "phone current selection, units and band");
+    box(kind).height >= 44 && chart("current").querySelector("[data-threshold-window]"), "phone current selection, units and band");
   guideLabels("phone charging current");
-  checkCharts("phone charging current", false);
-  const capBand = sourceBand("voltage");
+  checkCharts("phone charging current");
+  const capBand = traceBand("voltage");
   change(get("cTemperature"), "5");
-  check(sourceBand("voltage") !== capBand && sourceBand("source") === originalVoltageBand,
-    "capacitor drift changes the upper VCAP band independently of the source");
+  check(traceBand("voltage") !== capBand && traceBand("source") === originalVoltageBand,
+    "capacitor drift changes the VCAP band independently of the source");
   change(get("cTemperature"), "15");
   change(trip, "1mA");
   offScale("above", "1 mA");
   change(trip, "100uA");
-  checkStatement("t(I(R1) = 100 µA) = 11.939 ms");
+  checkStatement("t(I(C1) = 100 µA) = 11.939 ms");
   const sampleCurrent = () => query("[data-sample-current]");
   const sampleTile = () => query('[data-operating-point="sample"]');
-  check(reading("resistorVoltage") === "2.0016 V" && sampleCurrent().textContent === "I(R1) at sample = 200.16 µA" &&
+  check(reading("resistorVoltage") === "2.0016 V" && sampleCurrent().textContent === "I(C1) at sample = 200.16 µA" &&
     sampleCurrent().previousElementSibling.textContent === "V(R1) = VSOURCE − VCAP" &&
     box(sampleCurrent()).bottom < box(get("sampleTime")).top && box(sampleCurrent()).left >= box(get("schematic")).left &&
     box(sampleCurrent()).right <= box(get("schematic")).right, "sample current and voltage polarity sit above the sample time editor");
   check(sampleTile().querySelectorAll("[data-operating-value]").length === 2 && !sampleTile().textContent.includes("µA"),
     "current timing keeps only the two sampled voltages in the tile");
   query("[data-mode=discharge]").click();
-  check(delay() === "11.939 ms" && reading("resistorVoltage") === "-2.0016 V" && sampleCurrent().textContent === "I(R1) at sample = -200.16 µA" &&
+  check(delay() === "11.939 ms" && reading("resistorVoltage") === "-2.0016 V" && sampleCurrent().textContent === "I(C1) at sample = -200.16 µA" &&
     query('[data-guide-label="threshold"]').textContent === "Threshold -100 µA", "signed current guide and drop during discharge");
   change(get("source"), "1V");
   check(reading("voltage") === "2.395 V" && reading("resistorVoltage") === "-1.395 V" &&
-    sampleCurrent().textContent === "I(R1) at sample = -139.5 µA", "a nonzero discharge endpoint offsets the two voltage readings");
+    sampleCurrent().textContent === "I(C1) at sample = -139.5 µA", "a nonzero discharge endpoint offsets the two voltage readings");
   change(get("source"), "0V");
   guideLabels("phone discharging current");
-  checkCharts("phone discharging current", false);
-  checkStatement("t(I(R1) = -100 µA) = 11.939 ms");
+  checkCharts("phone discharging current");
+  checkStatement("t(I(C1) = -100 µA) = 11.939 ms");
   download = null;
   get("downloadCircuit").click();
   await waitFor(() => download);
@@ -797,15 +812,15 @@ async function testPage() {
   await waitFor(() => download);
   const offScaleImage = new DOMParser().parseFromString(await download, "image/svg+xml");
   check(offScaleImage.querySelector('[data-offscale-threshold="below"]')?.textContent === "Threshold -1 mA" &&
-    offScaleImage.querySelector('[data-source-signal="voltage"] polyline') && !offScaleImage.querySelector("[data-crossing]"),
+    offScaleImage.querySelector('[data-curve="voltage"] polyline') && !offScaleImage.querySelector("[data-crossing]"),
     "export preserves the signed off-scale indicator and the capacitor voltage trace");
   change(trip, "0A");
-  guideLabels("zero current limit", true, false);
+  guideLabels("zero current limit", false);
   check(delay() === "Never" && !get("timingPrompt").hidden, "asymptotic current warning");
   change(trip, "-100uA");
   check(w.getComputedStyle(statement()).visibility === "hidden", "invalid inputs hide stale time annotation");
   check(w.getComputedStyle(sampleCurrent()).visibility === "hidden", "invalid inputs hide stale sampled current");
-  check(w.getComputedStyle(sourceChart()).visibility === "hidden", "invalid inputs hide the source chart");
+  check(charts().every(panel => w.getComputedStyle(panel).visibility === "hidden"), "invalid inputs hide all three charts");
   check(trip.getAttribute("aria-invalid") === "true" && spice.disabled, "reject negative current magnitude");
   change(trip, "100uA");
   change(get("currentThresholdTolerance"), "custom");
@@ -815,7 +830,7 @@ async function testPage() {
   await waitFor(() => !get("customTolerance").open);
   change(kind, "voltage");
   check(!sampleCurrent() && sampleTile().querySelector('[data-operating-range="current"]'), "voltage timing restores the current row and range");
-  check(delay() === "10.116 ms" && query("[data-curve=voltage]") && get("thresholdTolerance").value === "5",
+  check(delay() === "10.116 ms" && chart("voltage").querySelector("[data-threshold-line]") && get("thresholdTolerance").value === "5",
     "voltage settings preserved independently");
   change(kind, "current");
   check(get("currentThresholdTolerance").selectedOptions[0].textContent === "±8 µA", "absolute current tolerance preserved");
@@ -829,19 +844,20 @@ async function testPage() {
   check((await download).includes("ln(abs(Vfinal-Vstart)/(Rval*Itrip))"), "current operating point equation");
   query("[data-find=c]").click();
   check(cap.readOnly && delay() === "7 ms", "size C for current delay");
-  checkStatement("t(I(R1) = -100 µA) = 7 ms", "#6ee7ac");
+  checkStatement("t(I(C1) = -100 µA) = 7 ms", "#6ee7ac");
   choose("charge", "r");
   change(cap, "1uF");
   change(get("target"), "13ms");
   check(get("delayLimits").textContent.includes("Maximum delay") && resistance.value === "—" && spice.disabled, "impossible current solution");
   change(get("target"), "5ms");
-  checkStatement("t(I(R1) = 100 µA) = 5 ms", "#6ee7ac");
+  checkStatement("t(I(C1) = 100 µA) = 5 ms", "#6ee7ac");
   guideLabels("phone coincident current and sample");
+  checkCharts("phone coincident current and sample");
   const low = reading("r");
   check(branch.options.length === 2 && !get("branchLabel").hidden && delay() === "5 ms", "two selectable resistances");
   change(branch, "upper");
   query("[data-mode=discharge]").click();
-  checkStatement("t(I(R1) = -100 µA) = 5 ms", "#6ee7ac");
+  checkStatement("t(I(C1) = -100 µA) = 5 ms", "#6ee7ac");
   check(reading("r") !== low && delay() === "5 ms" && resistance.readOnly && branch.value === "upper",
     "selecting direction retains solve mode and resistance branch");
   frame.width = 1440;
@@ -869,7 +885,22 @@ async function testPage() {
   query(`[data-memory-restore="${currentId}"]`).click();
   await waitFor(() => kind.value === "current");
   check(branch.value === "upper" && get("ambient").value === "industrial" && get("cTemperature").value === "15" &&
-    get("currentThresholdTolerance").value === "absolute" && query("[data-curve=current]") && delay() === "5 ms", "recall current configuration");
+    get("currentThresholdTolerance").value === "absolute" && chart("current").querySelector("[data-threshold-line]") &&
+    delay() === "5 ms", "recall current configuration");
+  guideLabels("recalled current configuration");
+  for (const mode of ["charge", "discharge"]) {
+    for (const find of ["t", "r", "c"]) {
+      choose(mode, find);
+      for (const type of ["voltage", "current"]) {
+        change(kind, type);
+        const description = mode + " find " + find + " by " + type;
+        check(!get("schematic").hasAttribute("data-invalid") && charts().length === 3 &&
+          charts().every(p => p.querySelector("[data-crossing]")) && d.querySelectorAll("[data-threshold-line]").length === 1 &&
+          chart(type).querySelector("[data-threshold-line]") && chart(type).querySelector("[data-threshold-window]"),
+          description + " shows all charts and moves the limit to its matching signal");
+      }
+    }
+  }
   frame.remove();
 }
 (async () => {

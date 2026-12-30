@@ -356,11 +356,19 @@ the following defaults to new charts with continuous traces. Keep existing
 scatter plots and their series keys intact.
 
 - Use a `#142535` panel with 10 px corners. Center a 16 px `#eaf6ff`
-  monospaced title above the plot. Name the quantity and function, for
-  example **Capacitor voltage · VCAP(t)**. Put the Y-axis label at the
-  upper left, and center the X-axis label below the ticks. Use 11 px
-  `#c6e3ff` labels with units and 12 px `#a8bece` tick values in engineering
-  units. Reduce tick density on small screens.
+  monospaced title in title case above the plot, such as **Capacitor
+  Voltage**. Put the signal and unit at the upper left, such as **VCAP
+  (V)**. Center the X-axis label below the ticks. Use 11 px `#c6e3ff`
+  axis labels and 12 px `#a8bece` ticks in engineering units. For a
+  single fixed signal, use its trace color and 13 px type for the Y-axis
+  label and readout. Reduce tick density and round tick labels on small
+  screens. Preserve the full readout precision for samples and crossings.
+- Chart color identifies the physical quantity or timing event. Use blue
+  `#54d2ff` for voltage, green `#6ee7ac` for current, amber `#ffd083` for
+  the threshold and its nominal crossing, and violet `#d0acff` for the
+  chosen sample. A shaded band uses its signal's color and shows the
+  range across tolerances. Keep this convention for inputs and calculated
+  results alike. Identify every signal with text as well as color.
 - When the plotted quantity can change, make the title and corresponding
   axis label open the same chooser. Use `#1e3547` fill, a 1 px `#6a8ca5`
   border, 4 px corners, a down chevron and a 44 px touch target. On hover
@@ -385,17 +393,19 @@ scatter plots and their series keys intact.
 | Nominal voltage | 2.5 px solid `#54d2ff`, no fill |
 | Nominal current | 2.5 px solid `#6ee7ac`, no fill |
 | Threshold | 1 px horizontal `#ffd083` line with 6 px dashes and 5 px gaps. Mark an actual crossing with a filled 4 px radius dot of the same color. |
-| Nominal crossing time | Extend the same amber dash pattern vertically from the crossing dot to the time axis. Point an 8 px wide, 6 px tall amber triangle up at that time from below the axis. |
+| Nominal crossing time | On the threshold plot, extend the amber dash pattern vertically from the crossing dot to the time axis. On synchronized plots, draw the same vertical guide across the full height and mark each signal's value at that time with an amber dot. Point an 8 px wide, 6 px tall amber triangle up at that time from below each axis. |
 | Sample | 1 px solid vertical `#d0acff` line. Mark the nominal response with a filled 5 px radius dot of the same color and a 1 px `#101823` outline. |
 
 Keep strokes and markers fully opaque except for the grid. Clip bands to
 the plotting area. Evaluate the response envelope at each fixed time,
 including any interior extrema. Apply sampling uncertainty when reporting
 sampled values. Keep the sample window separate from the response envelope.
-Show the crossing marker and time only on the matching trace for a positive,
-finite delay. Omit them when the condition already holds at the start or
-the threshold is unreachable. Preserve the selected
-trace, title, axes, readouts, layers and colors in static exports. Remove
+For a positive, finite delay, show the nominal crossing time on all
+synchronized plots at the same X coordinate. Draw the horizontal threshold
+line, label and band only on the signal being compared. Omit all crossing
+markers when the condition already holds at the start or the threshold
+is unreachable. Preserve each trace, title, axes, readouts, layers and
+colors in static exports. Remove
 interactive surfaces, chevrons, focus behavior and menus from the image.
 
 ##### Chart label placement by signal type
@@ -818,7 +828,7 @@ an analysis. They do not need separate simulation buttons.
   VSOURCE. In Find t, show the calculated delay in red (`#ff8e8e`). In
   Find R and Find C, show the entered required delay in green (`#6ee7ac`).
   Use that color for the entire line. Put the threshold inside the time expression, as in
-  `t(V(C1) = 1.2 V) = 4.5199 ms` or `t(I(R1) = -100 µA) = 11.939 ms`.
+  `t(V(C1) = 1.2 V) = 4.5199 ms` or `t(I(C1) = -100 µA) = 11.939 ms`.
   Bold just the delay. Use the applicable inequality for a condition
   already met at zero and show Never for an unreachable threshold.
   Preserve the line in circuit images and hide it for invalid inputs.
@@ -845,7 +855,8 @@ an analysis. They do not need separate simulation buttons.
   can affect the waveform through the solved component. Sampling never
   sets the crossing delay.
 - Retain separate voltage and current thresholds and tolerances. Switching
-  thresholds selects the matching chart. Show guides on that axis only.
+  threshold type moves the horizontal line, band and label or off-scale
+  badge between VCAP and ICAP. Keep VSOURCE free of horizontal limits.
   Use VCAP ≥ limit for charging and VCAP ≤ limit for discharging. Current
   timing measures when |I| ≤ limit in both directions. Show negative
   discharge current on the chart and in transient measurements. Check both
@@ -855,27 +866,27 @@ an analysis. They do not need separate simulation buttons.
   **Step to** for the source voltage applied at t = 0. Show each nominal
   value above its own tolerance range in both directions.
 - Place the Known and Calculated keys under the tiles and above a horizontal
-  rule. Put the **Source chart** checkbox at the right end of the rule and
-  enable it by default. Keep the rule and all visible charts inside both
-  SVG exports. Omit the checkbox and interactive chart controls.
-- Above the full-height capacitor chart, plot VSOURCE in blue on its own
-  row. Pair it with signed I(R1) in green for the voltage view and VCAP
-  in blue for the current view. Use the same voltage limits for both
-  voltage rows. Draw each signal's tolerance band and sample dot. Keep
-  VCAP continuous through the source step and show its sampled value.
-  With the source chart open, show one grid interval before t = 0 on both
-  charts. Assume the circuit was settled at VCAP(0) with zero current.
-  Start sampling at t = 0 immediately after the step. Selecting a time on
-  either chart moves both cursors. Hiding the source chart restores the
-  time axis starting at zero without changing the calculation.
+  rule. Below it, always show three fixed charts in this order. Use
+  **Source Voltage** with VSOURCE (V), **Capacitor Voltage** with VCAP (V)
+  and **Capacitor Current** with signed ICAP (A). Keep titles and axes
+  plain and omit visibility and signal selectors. Include the rule and
+  all three charts in both SVG exports.
+- Use identical voltage limits for VSOURCE and VCAP. Show one grid interval
+  before t = 0 on all three charts. Assume the circuit was settled at
+  VCAP(0) with zero current. Keep VCAP continuous through the step. Show
+  the source step endpoints, sampled voltage and initial current in the
+  respective headers. Give an off-scale threshold badge priority over
+  that chart's readout. Mark the nominal crossing time on all three
+  charts. Start sampling at t = 0 immediately after the step. Selecting
+  a time on any chart moves all three cursors.
 - Show only R1 and C1 with their full ranges in **RC NETWORK**. Keep
   the time constant and its range in Circuit Characteristics and the
   Markdown report. Keep all four tile headings clear of readings. Follow with
   **TIME DELAY** and **RANDOM SAMPLE** with VCAP and either I for voltage
   timing or V(R1) = I(t) × R1 = VSOURCE − VCAP for current timing.
-  For current timing, show
-  the resistor voltage polarity and label the signed current **I(R1) at
-  sample** above the sample time control. Preserve both lines in exports.
+  For current timing, show the resistor voltage polarity and label the
+  signed current **I(C1) at sample** above the sample time control.
+  Preserve both lines in exports.
   Pair each current with its own resistance when bounding V(R1). Carry temperature,
   aging and radiation allowances through the response and delay bounds.
   Use the shared resistor environment model and keep ordering tolerances
