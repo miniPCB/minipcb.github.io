@@ -1316,7 +1316,7 @@
       ["sample", "RANDOM SAMPLE", "#d0acff", "#2c2348", [
         { key: "voltage", name: "VCAP", value: result.voltage, bounds: ranges.voltage, unit: "V" },
         byCurrent ? { key: "resistorVoltage", name: "V(R1)", value: result.resistorVoltage, bounds: ranges.resistorVoltage, unit: "V" }
-          : { key: "current", name: "I", value: result.current, bounds: ranges.current, unit: "A" }
+          : { key: "current", name: "ICAP", value: result.current, bounds: ranges.current, unit: "A" }
       ]]
     ];
     tiles.forEach(([key, caption, accent, fill, readings], index) => {

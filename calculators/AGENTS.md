@@ -908,8 +908,9 @@ an analysis. They do not need separate simulation buttons.
 - Show only R1 and C1 with their full ranges in **RC NETWORK**. Keep
   the time constant and its range in Circuit Characteristics and the
   Markdown report. Keep all four tile headings clear of readings. Follow with
-  **TIME DELAY** and **RANDOM SAMPLE** with VCAP and either I for voltage
-  timing or V(R1) = I(t) × R1 = VSOURCE − VCAP for current timing.
+  **TIME DELAY** and **RANDOM SAMPLE**. Label the sample rows VCAP and
+  ICAP for voltage thresholds, or VCAP and V(R1) for current thresholds.
+  Calculate V(R1) = I(t) × R1 = VSOURCE − VCAP.
   For current timing, show the resistor voltage polarity and label the
   signed current **I(C1) at sample** above the sample time control.
   Preserve both lines in exports.

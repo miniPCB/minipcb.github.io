@@ -133,6 +133,8 @@ async function testPage() {
   const color = id => w.getComputedStyle(get(id)).color;
   const range = key => query(`[data-operating-range="${key}"]`).textContent;
   const reading = key => query(`[data-operating-value="${key}"]`).textContent;
+  const sampleLabels = root => [...root.querySelectorAll('[data-operating-point="sample"] [data-operating-value]')]
+    .map(value => value.previousElementSibling.textContent).join(", ");
   const charts = (root = d) => [...root.querySelectorAll("[data-curve]")];
   const chart = name => query(`[data-curve="${name}"]`);
   const plotHit = name => chart(name).querySelector("[data-plot-hit]");
@@ -687,6 +689,7 @@ async function testPage() {
     if (button === "schematicFrameDownload") query('[data-frame-format="svg"]').click();
     await waitFor(() => download);
     const image = new DOMParser().parseFromString(await download, "image/svg+xml");
+    check(sampleLabels(image) === "VCAP, ICAP", button + " labels both sampled capacitor readings");
     const panels = charts(image), [source, voltage, current] = panels;
     const top = panel => Number(panel.querySelector("rect").getAttribute("y"));
     const bottom = panel => top(panel) + Number(panel.querySelector("rect").getAttribute("height"));
@@ -922,6 +925,7 @@ async function testPage() {
       for (const type of ["voltage", "current"]) {
         change(kind, type);
         const description = mode + " find " + find + " by " + type;
+        check(sampleLabels(d) === (type === "voltage" ? "VCAP, ICAP" : "VCAP, V(R1)"), description + " sample row labels");
         const limit = type === "current" ? "|ICAP| ≤ 100 µA" : (mode === "charge" ? "VCAP ≥ 1.2 V" : "VCAP ≤ 1.2 V");
         check(circuitTitle() === [query("[data-mode][aria-pressed=true]").textContent,
           query("[data-find][aria-pressed=true] strong").textContent, limit].join(" · "), description + " automatic title");
