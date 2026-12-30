@@ -968,11 +968,15 @@
     svg(host, "polygon", { points: [...upper, ...lower.reverse()].join(" "), fill: accent, opacity: 0.2 });
     svg(host, "polyline", { points: curve.join(" "), stroke: accent, "stroke-width": 2.5, fill: "none" });
     const thresholdY = showThreshold && threshold >= lo && threshold <= hi ? y(threshold) : null;
+    const crossingX = thresholdY !== null && positive(delay) ? x(delay) : null;
     if (thresholdY !== null) {
       svg(host, "line", { x1: left, x2: right, y1: thresholdY, y2: thresholdY, stroke: "#ffd083", "stroke-dasharray": "6 5" });
-      if (Number.isFinite(delay) && delay > 0) {
-        svg(host, "circle", { cx: x(delay), cy: thresholdY, r: 4, fill: "#ffd083" });
-      }
+    }
+    if (crossingX !== null) {
+      const crossing = svg(host, "g", { "data-crossing": "", fill: "#ffd083" });
+      svg(crossing, "line", { x1: crossingX, x2: crossingX, y1: thresholdY, y2: bottom, stroke: "#ffd083", "stroke-dasharray": "6 5" });
+      svg(crossing, "circle", { cx: crossingX, cy: thresholdY, r: 4 });
+      svg(crossing, "path", { d: `M${crossingX} ${bottom}l-4 6h8Z` });
     }
     const sampleX = x(state.sampleTime);
     wire(host, sampleX, bottom - h, sampleX, bottom, "#d0acff");
@@ -992,25 +996,40 @@
       const a = traceY(x1), b = traceY(x2);
       return Math.min(a, b) < baseline + 6 && Math.max(a, b) > baseline - 14;
     };
-    let thresholdBaseline;
+    const placed = [];
     if (thresholdY !== null) {
       const text = caption("threshold", "Threshold " + format(threshold, unit), "#ffd083");
       const end = right - 6, start = end - text.getComputedTextLength();
       const positions = [thresholdY - 8, thresholdY + 18].filter(v => v >= bottom - h + 14 && v <= bottom - 6);
-      thresholdBaseline = positions.find(v => !crossesTrace(start, end, v)) ?? positions[0];
+      const baseline = positions.find(v => !crossesTrace(start, end, v)) ?? positions[0];
       text.setAttribute("text-anchor", "end");
       text.setAttribute("x", end);
-      text.setAttribute("y", thresholdBaseline);
+      text.setAttribute("y", baseline);
+      placed.push({ start, end, baseline });
     }
-    const sampleLabel = caption("sample", "Sample " + format(state.sampleTime, "s"), "#d0acff");
-    const length = sampleLabel.getComputedTextLength();
-    const sampleLeft = sampleX + 8 + length <= right - 6 ? sampleX + 8 : Math.max(left + 6, sampleX - length - 8);
-    const sampleRight = sampleLeft + length;
     const rows = Array.from({ length: 7 }, (_, i) => bottom - 8 - 22 * i).filter(v =>
-      thresholdY === null || (Math.abs(v - thresholdBaseline) >= 20 && (v <= thresholdY - 7 || v >= thresholdY + 17)));
-    const sampleBaseline = rows.find(v => !crossesTrace(sampleLeft, sampleRight, v)) ?? rows[0];
-    sampleLabel.setAttribute("x", sampleLeft);
-    sampleLabel.setAttribute("y", sampleBaseline);
+      thresholdY === null || v <= thresholdY - 7 || v >= thresholdY + 17);
+    function timeCaption(key, text, color, cursor, other) {
+      const node = caption(key, text, color), length = node.getComputedTextLength();
+      // Align nearby readouts outside both cursors, even when the two times coincide.
+      const near = other !== null && Math.abs(cursor - other) < 16;
+      const after = (near ? Math.max(cursor, other) : cursor) + 8;
+      const before = (near ? Math.min(cursor, other) : cursor) - 8 - length;
+      // Try either side and a short horizontal shift to clear a steep trace near the axis.
+      const starts = [after, before, after + 16, before - 16, after + 32, before - 32]
+        .filter(v => v >= left + 6 && v + length <= right - 6);
+      if (!starts.length) starts.push(cursor < (left + right) / 2 ? right - 6 - length : left + 6);
+      const available = rows.flatMap(baseline => starts.map(start => ({ start, end: start + length, baseline })))
+        .filter(pos => placed.every(p => Math.abs(pos.baseline - p.baseline) >= 20 || p.end + 8 <= pos.start || pos.end + 8 <= p.start));
+      const clear = available.filter(p => !crossesTrace(p.start, p.end, p.baseline));
+      const position = clear.find(p => other === null || other < p.start - 4 || other > p.end + 4) ?? clear[0] ?? available[0];
+      const { start, baseline } = position;
+      node.setAttribute("x", start);
+      node.setAttribute("y", baseline);
+      placed.push(position);
+    }
+    timeCaption("sample", "Sample " + format(state.sampleTime, "s"), "#d0acff", sampleX, crossingX);
+    if (crossingX !== null) timeCaption("crossing", "Crossing " + delayText(delay), "#ffd083", crossingX, sampleX);
     const hit = svg(host, "rect", { x: left, y: bottom - h, width: right - left, height: h, fill: "transparent",
       "data-editor-only": "", "data-plot-hit": "", tabindex: 0, role: "slider", "aria-label": "Sample time",
       "aria-valuemin": 0, "aria-valuemax": Math.min(stop, 1e12), "aria-valuenow": state.sampleTime,

@@ -381,13 +381,16 @@ scatter plots and their series keys intact.
 | Nominal voltage | 2.5 px solid `#54d2ff`, no fill |
 | Nominal current | 2.5 px solid `#6ee7ac`, no fill |
 | Threshold | 1 px horizontal `#ffd083` line with 6 px dashes and 5 px gaps. Mark an actual crossing with a filled 4 px radius dot of the same color. |
+| Nominal crossing time | Extend the same amber dash pattern vertically from the crossing dot to the time axis. Point an 8 px wide, 6 px tall amber triangle up at that time from below the axis. |
 | Sample | 1 px solid vertical `#d0acff` line. Mark the nominal response with a filled 5 px radius dot of the same color and a 1 px `#101823` outline. |
 
 Keep strokes and markers fully opaque except for the grid. Clip bands to
 the plotting area. Evaluate the response envelope at each fixed time,
 including any interior extrema. Apply sampling uncertainty when reporting
 sampled values. Keep the sample window separate from the response envelope.
-Do not draw a crossing for an unreachable threshold. Preserve the selected
+Show the crossing marker and time only on the matching trace for a positive,
+finite delay. Omit them when the condition already holds at the start or
+the threshold is unreachable. Preserve the selected
 trace, title, axes, readouts, layers and colors in static exports. Remove
 interactive surfaces, chevrons, focus behavior and menus from the image.
 
@@ -401,11 +404,12 @@ Keep them inside the plotting rectangle and below the transparent hit area.
 | --- | --- | --- |
 | Horizontal threshold or limit | Right-align the value 6 px inside the plot, baseline 8 px above the line. Include the name and unit. | Use a baseline 18 px below the line near the top edge or to clear the trace. Omit the guide and its label outside the displayed range or on an unrelated axis. |
 | Vertical sample or time cursor | Place the time 8 px to the right of the cursor, baseline 8 px above the time axis. | Flip to the left when the label would run off the right edge. Clamp to the plot and move up in 22 px rows to clear other labels, guides and the waveform. |
+| Nominal crossing time | Use the same placement as a time cursor. Label it `Crossing` followed by the nominal delay and unit in amber. | When close to the sample, place the times on opposite sides or stack them beside the cursors. Keep the axis pointer visible even if the dots coincide. |
 | Crossing or sample dot | Keep the dot visible at the intersection. The corresponding guide carries its value. | For coincident points, retain both guides and prioritize the sample dot. Avoid duplicate labels at the intersection. |
 | Continuous response | Identify the quantity and units with the chart title and axis label. | For multiple traces, use a keyed legend where the title cannot identify them all. |
 | Tolerance band | Associate the band with its nominal guide or trace by color. | Show numeric bounds in the matching result tile. Avoid extra text on band edges. |
 
-Measure the rendered text at each width. Keep threshold and sample labels
+Measure the rendered text at each width. Keep threshold, crossing and sample labels
 at least 20 px apart vertically where they share horizontal space. Check
 both edges, coincident markers, rising and falling signals, long values,
 the smallest phone layout and the exported chart. In a calculator with
