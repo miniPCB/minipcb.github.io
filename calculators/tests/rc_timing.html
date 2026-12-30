@@ -181,11 +181,11 @@ async function testPage() {
   }
   placement(d, "charging find t");
   const statement = () => query("[data-delay-statement]");
-  function checkStatement(text) {
+  function checkStatement(text, color = "#ff8e8e") {
     const node = statement(), bounds = box(node), frame = box(get("schematic"));
-    check(node.textContent === text && node.getAttribute("fill") === "#ff8e8e" &&
+    check(node.textContent === text && node.getAttribute("fill") === color &&
       bounds.left > frame.left && bounds.right < frame.right && bounds.top > box(get("schematicTitle")).bottom &&
-      bounds.bottom < box(query('[data-net-label="VSOURCE"]')).top, "red delay statement clear of title and source for " + text);
+      bounds.bottom < box(query('[data-net-label="VSOURCE"]')).top, "delay statement " + color + " clear of title and source for " + text);
   }
   checkStatement("t(V(C1) = 1.2 V) = 4.5199 ms");
   check(d.querySelectorAll("[data-mode]").length === 2 && d.querySelectorAll("[data-find]").length === 3 &&
@@ -393,7 +393,7 @@ async function testPage() {
   change(get("threshold"), "1.2V");
   choose("charge", "r");
   placement(d, "charging find R");
-  check(!statement(), "no time annotation in Find R");
+  checkStatement("t(V(C1) = 1.2 V) = 5 ms", "#6ee7ac");
   check(box(get("target")).top < box(get("sampleTime")).top, "required delay stays with the threshold");
   check(delay() === "5 ms" && resistance.readOnly && !cap.readOnly && !get("delayCheck").hidden, "charge find R");
   check(query("[data-resistor-symbol]").getAttribute("stroke") === "#ff8e8e" && box(get("target")).width > 0, "calculated symbol and delay editor");
@@ -418,19 +418,25 @@ async function testPage() {
   check(!cap.readOnly && !resistance.readOnly && !box(get("target")).width && capRow().includes("G311P838"), "fixed C switches to find t");
   choose("discharge", "r");
   placement(d, "discharging find R");
+  checkStatement("t(V(C1) = 1.2 V) = 5 ms", "#6ee7ac");
   check(delay() === "5 ms" && resistance.readOnly, "discharge find R");
   choose("discharge", "c");
   placement(d, "discharging find C");
-  check(!statement(), "no time annotation in Find C");
+  checkStatement("t(V(C1) = 1.2 V) = 5 ms", "#6ee7ac");
   change(get("target"), "9ms");
+  checkStatement("t(V(C1) = 1.2 V) = 9 ms", "#6ee7ac");
   check(delay() === "9 ms" && cap.readOnly && !resistance.readOnly, "discharge find C");
   choose("charge", "c");
   placement(d, "charging find C");
+  checkStatement("t(V(C1) = 1.2 V) = 9 ms", "#6ee7ac");
   download = null;
   get("downloadCircuit").click();
   await waitFor(() => download);
   const exported = new DOMParser().parseFromString(await download, "image/svg+xml");
   placement(exported, "static SVG", true);
+  const exportedTime = exported.querySelector("[data-delay-statement]");
+  check(exportedTime.textContent === statement().textContent && exportedTime.getAttribute("fill") === "#6ee7ac",
+    "export preserves the required delay and its input color");
   check(!exported.querySelector("[data-chart-control], [data-editor-only], foreignObject") &&
     exported.querySelector("[data-chart-title]").textContent.includes("Capacitor current") &&
     exported.querySelector("[data-capacitor-card]").textContent.includes("G311P838") &&
@@ -598,15 +604,18 @@ async function testPage() {
   check((await download).includes("ln(abs(Vfinal-Vstart)/(Rval*Itrip))"), "current operating point equation");
   query("[data-find=c]").click();
   check(cap.readOnly && delay() === "7 ms", "size C for current delay");
+  checkStatement("t(I(R1) = -100 µA) = 7 ms", "#6ee7ac");
   choose("charge", "r");
   change(cap, "1uF");
   change(get("target"), "13ms");
   check(get("delayLimits").textContent.includes("Maximum delay") && resistance.value === "—" && spice.disabled, "impossible current solution");
   change(get("target"), "5ms");
+  checkStatement("t(I(R1) = 100 µA) = 5 ms", "#6ee7ac");
   const low = reading("r");
   check(branch.options.length === 2 && !get("branchLabel").hidden && delay() === "5 ms", "two selectable resistances");
   change(branch, "upper");
   query("[data-mode=discharge]").click();
+  checkStatement("t(I(R1) = -100 µA) = 5 ms", "#6ee7ac");
   check(reading("r") !== low && delay() === "5 ms" && resistance.readOnly && branch.value === "upper",
     "selecting direction retains solve mode and resistance branch");
   frame.width = 1440;

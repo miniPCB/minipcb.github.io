@@ -805,8 +805,10 @@ an analysis. They do not need separate simulation buttons.
   the frame around the summary and schematic. Changing direction preserves
   the selected solve mode and vice versa.
   Find t reports the first time the selected threshold condition holds.
-- In Find t only, center one line of red text (`#ff8e8e`) between the title
-  and VSOURCE. Put the threshold inside the time expression, as in
+- In every RC mode, center the timing statement between the title and
+  VSOURCE. In Find t, show the calculated delay in red (`#ff8e8e`). In
+  Find R and Find C, show the entered required delay in green (`#6ee7ac`).
+  Use that color for the entire line. Put the threshold inside the time expression, as in
   `t(V(C1) = 1.2 V) = 4.5199 ms` or `t(I(R1) = -100 µA) = 11.939 ms`.
   Bold just the delay. Use the applicable inequality for a condition
   already met at zero and show Never for an unreachable threshold.

@@ -1036,15 +1036,16 @@
   }
 
   function drawDelayStatement(x, y, width, narrow) {
+    const findTime = state.find === "t", delay = findTime ? result.delay : state.target;
     const current = state.thresholdType === "current", sign = thresholdSign();
     const signal = current ? "I(R1)" : "V(C1)";
     const threshold = format(sign * state[thresholdKey(state)], current ? "A" : "V");
     // A condition can already hold at t = 0 without an equality crossing.
     const rising = current ? sign < 0 : state.mode === "charge";
-    const comparison = result.delay === 0 ? (rising ? "≥" : "≤") : "=";
-    const statement = label(artwork, x, y, `t(${signal} ${comparison} ${threshold}) = `, narrow ? 15 : 18, calculated,
+    const comparison = delay === 0 ? (rising ? "≥" : "≤") : "=";
+    const statement = label(artwork, x, y, `t(${signal} ${comparison} ${threshold}) = `, narrow ? 15 : 18, findTime ? calculated : known,
       { "text-anchor": "middle", "data-delay-statement": "" });
-    svg(statement, "tspan", { "font-weight": 700 }, delayText(result.delay));
+    svg(statement, "tspan", { "font-weight": 700 }, delayText(delay));
     fit(statement, width);
   }
 
@@ -1071,7 +1072,7 @@
     }
     if (narrow) {
       const x = Math.round(width / 2) - Math.min(52, Math.round(inner * .15));
-      const tipY = inverse ? 160 : 190;
+      const tipY = 190;
       circuit = { x, tipY, resistorY: tipY + 76, junctionY: tipY + 133, capY: tipY + 174, terminal: Math.min(x + 160, width - margin - 12) };
       const pairWidth = inner >= 392 ? (inner - gap) / 2 : inner;
       let y = circuit.capY + 84;
@@ -1147,10 +1148,8 @@
     });
     if (focusedTitle) titleButton.focus({ preventScroll: true });
 
-    if (!inverse) {
-      drawDelayStatement(narrow ? width / 2 : circuit.x, narrow ? 144 : 150,
-        narrow ? inner - 4 : divider - margin - 36, narrow);
-    }
+    drawDelayStatement(narrow ? width / 2 : circuit.x, narrow ? 144 : 150,
+      narrow ? inner - 4 : divider - margin - 36, narrow);
     if (narrow) {
       wire(artwork, margin, divider, width - margin, divider, "#39586f");
     } else {
