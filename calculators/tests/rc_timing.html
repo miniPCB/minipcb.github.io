@@ -127,6 +127,36 @@ async function testPage() {
   const delay = () => get("delayResult").textContent;
   const range = key => query(`[data-operating-range="${key}"]`).textContent;
   const reading = key => query(`[data-operating-value="${key}"]`).textContent;
+  const sourceChart = () => query("[data-source-chart]");
+  function checkCharts(description, withCurrent = true) {
+    const source = sourceChart(), response = query("[data-curve]");
+    const ticks = panel => [...panel.querySelectorAll("[data-time-tick]")];
+    const upper = ticks(source), lower = ticks(response);
+    const x = el => Number(el.getAttribute("x"));
+    check(upper.length >= 4 && upper.length === lower.length && upper[0].textContent.startsWith("-") &&
+      upper[1].textContent === "0 s" && Math.abs(2 * x(upper[1]) - x(upper[0]) - x(upper[2])) < 0.01 &&
+      upper.every((tick, i) => x(tick) === x(lower[i]) && tick.textContent === lower[i].textContent),
+      description + " aligned times with one interval before zero");
+    const step = source.querySelector('[data-source-signal="source"] polyline').points;
+    check(step.length === 4 && step[0].y === step[1].y && step[2].y === step[3].y && step[1].x === step[2].x &&
+      Math.abs(step[1].x - x(upper[1])) < 0.01 && (step[1].y > step[2].y) === (query('[data-mode][aria-pressed=true]').dataset.mode === "charge"),
+      description + " vertical source step at zero");
+    const current = source.querySelector('[data-source-signal="current"]');
+    check(!!current === withCurrent && source.querySelectorAll("polygon").length === (withCurrent ? 2 : 1),
+      description + " one current trace and separate tolerance bands");
+    const points = (current ?? response).querySelector("polyline").points;
+    check(points[0].y === points[1].y && points[1].x === points[2].x && (points[1].y > points[2].y) === (step[1].y > step[2].y),
+      description + " current starts at rest and jumps in the direction of the step");
+    const sample = response.querySelector("[data-sample-point]");
+    const sampleBand = response.querySelector("[data-sample-window]"), pointsAtSample = [...source.querySelectorAll("[data-sample-point]")];
+    check(pointsAtSample.length === (withCurrent ? 2 : 1) && pointsAtSample.every(el => el.getAttribute("cx") === sample.getAttribute("cx")) &&
+      ["x", "width"].every(attr => sampleBand.getAttribute(attr) === source.querySelector("[data-sample-window]").getAttribute(attr)),
+      description + " shared sample cursor and window");
+    const keys = box(query("[data-schematic-keys]")), rule = box(query("[data-chart-divider]"));
+    check(box(query("[data-operating-point=sample]")).bottom < keys.top && keys.bottom < rule.top && rule.bottom < box(source).top &&
+      box(source).bottom < box(response).top && box(response).bottom < box(get("schematic")).bottom,
+      description + " tiles, keys, divider and both plots fit in the frame in order");
+  }
   const choose = (mode, find) => {
     query(`[data-mode="${mode}"]`).click();
     query(`[data-find="${find}"]`).click();
@@ -210,9 +240,35 @@ async function testPage() {
   check(query("[data-curve] polyline").getAttribute("stroke") === "#54d2ff" && query("[data-curve] polygon").getAttribute("opacity") === "0.2"
     && query("[data-threshold-window]").getAttribute("opacity") === "0.13" && query("[data-sample-window]").getAttribute("opacity") === "0.14", "plot colors and bands");
   guideLabels("initial");
+  checkCharts("charging");
   const timeAxis = box(query("[data-plot-hit]"));
-  check(Math.abs(box(query("[data-crossing] line")).left - timeAxis.left - timeAxis.width * 4.5199 / 50) < 0.1,
+  check(Math.abs(box(query("[data-crossing] line")).left - timeAxis.left - timeAxis.width * (10 + 4.5199) / 60) < 0.1,
     "time marker uses nominal delay independent of sample time and delay range");
+  const toggle = get("showSourceChart");
+  toggle.click();
+  check(!sourceChart() && get("sourceAssumption").hidden && !query('[data-time-tick="-1"]') && delay() === "4.5199 ms" &&
+    Math.abs(box(query("[data-crossing] line")).left - timeAxis.left - timeAxis.width * 4.5199 / 50) < 0.1,
+    "hiding the source chart restores the original time axis without changing delay");
+  toggle.click();
+  const topHit = query("[data-source-hit]"), topBox = box(topHit);
+  topHit.dispatchEvent(new w.MouseEvent("click", { clientX: topBox.left + topBox.width / 2 }));
+  check(Math.abs(Number(query("[data-plot-hit]").getAttribute("aria-valuenow")) - 0.02) < 0.0001,
+    "source click uses the shared time scale");
+  query("[data-plot-hit]").dispatchEvent(new w.MouseEvent("click", { clientX: timeAxis.left + 3 }));
+  check(Number(get("sampleTime").value) === 0, "clicking before the step samples at zero");
+  key(query("[data-source-hit]"), "ArrowRight");
+  check(Number(get("sampleTime").value) > 0 && d.activeElement === query("[data-source-hit]"), "source sampling restores keyboard focus");
+  change(get("sampleTime"), "5ms");
+  change(get("source"), "0V");
+  check([...sourceChart().querySelectorAll("polyline")].every(line => [...line.points].every(point =>
+    Number.isFinite(point.y) && point.y === line.points[0].y)), "flat finite traces when the step is zero");
+  change(get("initial"), "-1.25V");
+  change(get("source"), "-250mV");
+  checkCharts("negative supply levels");
+  check(sourceChart().textContent.includes("-1.25 V → -250 mV") && sourceChart().textContent.includes("100 µA"),
+    "source readouts use the configured voltage endpoints and resistance");
+  change(get("initial"), "0V");
+  change(get("source"), "3.3V");
   check(box(query('[data-guide-label="threshold"]')).bottom < box(query("[data-curve] line[stroke-dasharray]")).top &&
     box(query("[data-plot-hit]")).bottom - box(query('[data-guide-label="sample"]')).bottom < 10 &&
     box(query("[data-curve] > rect")).height < 280 && query("[data-plot-hit]").getAttribute("height") === "162", "compact panel keeps full plotting area");
@@ -355,6 +411,8 @@ async function testPage() {
   query("[data-mode=discharge]").click();
   placement(d, "discharging find t");
   guideLabels("falling voltage");
+  checkCharts("discharging");
+  check(sourceChart().textContent.includes("3.3 V → 0 V") && sourceChart().textContent.includes("-330 µA"), "signed discharge and stepped voltage");
   checkStatement("t(V(C1) = 1.2 V) = 10.116 ms");
   check(delay() === "10.116 ms" && get("source").value === "0" && get("sourceTolerance").value === "absolute", "swap both voltages and tolerances");
   check(reading("initial") === "3.3 V" && range("initial") === "3.135 V to 3.465 V" &&
@@ -370,6 +428,7 @@ async function testPage() {
     "axis changes trace and restores focus");
   check(query("[data-curve=current] polyline"), "current plot");
   guideLabels("current", false);
+  checkCharts("main current axis", false);
   checkStatement("t(V(C1) = 1.2 V) = 10.116 ms");
   const hit = query("[data-plot-hit]");
   hit.dispatchEvent(new w.MouseEvent("click", { clientX: box(hit).left + box(hit).width / 2 }));
@@ -472,6 +531,7 @@ async function testPage() {
   check(exportedTime.textContent === statement().textContent && exportedTime.getAttribute("fill") === "#6ee7ac",
     "export preserves the required delay and its input color");
   check(!exported.querySelector("[data-chart-control], [data-editor-only], foreignObject") &&
+    exported.querySelector("[data-source-chart]") && !exported.querySelector('[data-source-signal="current"]') &&
     exported.querySelector("[data-chart-title]").textContent.includes("Capacitor current") &&
     exported.querySelector("[data-capacitor-card]").textContent.includes("G311P838") &&
     exported.querySelector("[data-capacitor-card]").textContent.includes("90% of rating") &&
@@ -524,6 +584,24 @@ async function testPage() {
   get("calculatorMemory").open = false;
   get("chartTitle").dispatchEvent(new w.MouseEvent("click"));
   query("[data-plot=voltage]").click();
+  for (const button of ["downloadCircuit", "schematicFrameDownload"]) {
+    download = null;
+    get(button).click();
+    if (button === "schematicFrameDownload") query('[data-frame-format="svg"]').click();
+    await waitFor(() => download);
+    const image = new DOMParser().parseFromString(await download, "image/svg+xml");
+    const source = image.querySelector("[data-source-chart]"), response = image.querySelector("[data-curve]");
+    const top = panel => Number(panel.querySelector("rect").getAttribute("y"));
+    const bottom = panel => top(panel) + Number(panel.querySelector("rect").getAttribute("height"));
+    const rule = Number(image.querySelector("[data-chart-divider]").getAttribute("y1"));
+    check(bottom(image.querySelector("[data-schematic-keys]")) < rule && rule < top(source) &&
+      bottom(source) < top(response) && bottom(response) < image.documentElement.viewBox.baseVal.height,
+      button + " keeps both complete panels below the keys and divider inside the SVG");
+    check(!image.querySelector("foreignObject, [data-editor-only], [role=slider]") &&
+      source.querySelectorAll("polyline").length === 2 && response.querySelector("polyline") &&
+      source.querySelector("[data-sample-point]").getAttribute("cx") === response.querySelector("[data-sample-point]").getAttribute("cx"),
+      button + " exports both source traces and the synchronized capacitor chart without controls");
+  }
   for (const width of [1180, 780, 390, 320]) {
     frame.width = width;
     await sleep(120);
@@ -542,6 +620,7 @@ async function testPage() {
         solvePanel.right === diagram.right, width + " continuous phone frame");
     }
     guideLabels(width + " voltage");
+    checkCharts(width + " voltage");
     const voltageTile = query(sourceTile);
     const rows = [...voltageTile.querySelectorAll("[data-operating-value], [data-operating-range]")].map(box);
     check(rows.length === 4 && rows.every((r, i) => r.right <= box(voltageTile.firstChild).right &&
@@ -587,10 +666,14 @@ async function testPage() {
   check(reading("r") === "10 kΩ" && reading("capacitance") === "1 µF" &&
     range("r") === "9.9 kΩ to 10.1 kΩ" && range("capacitance") === "900 nF to 1.1 µF", "component values and initial ranges");
   get("conditions").open = true;
+  const sourceBand = key => sourceChart().querySelector(`[data-source-signal="${key}"] polygon`).getAttribute("points");
+  const originalCurrentBand = sourceBand("current"), originalVoltageBand = sourceBand("source");
   change(get("ambient"), "industrial");
   change(get("tcr"), "10");
   check(get("thermalEstimate").textContent.includes("0.1625%") && range("r") !== "9.9 kΩ to 10.1 kΩ",
     "catalog TCR sets a floor on ambient drift");
+  check(sourceBand("current") !== originalCurrentBand && sourceBand("source") === originalVoltageBand,
+    "resistor drift updates the current band independently of the source voltage band");
   const thermalRange = range("r"), thermalStress = stress.textContent;
   change(get("rAging"), "1");
   change(get("rRadiation"), "2");
@@ -613,6 +696,7 @@ async function testPage() {
   check(delay() === "11.939 ms" && reading("resistorVoltage") === "-2.0016 V" && reading("current") === "I -200.16 µA" &&
     query('[data-guide-label="threshold"]').textContent === "Threshold -100 µA", "signed current guide and drop during discharge");
   guideLabels("phone discharging current");
+  checkCharts("phone discharging current", false);
   checkStatement("t(I(R1) = -100 µA) = 11.939 ms");
   download = null;
   get("downloadCircuit").click();
@@ -627,6 +711,7 @@ async function testPage() {
   check(delay() === "Never" && !get("timingPrompt").hidden, "asymptotic current warning");
   change(trip, "-100uA");
   check(w.getComputedStyle(statement()).visibility === "hidden", "invalid inputs hide stale time annotation");
+  check(w.getComputedStyle(sourceChart()).visibility === "hidden", "invalid inputs hide the source chart");
   check(trip.getAttribute("aria-invalid") === "true" && spice.disabled, "reject negative current magnitude");
   change(trip, "100uA");
   change(get("currentThresholdTolerance"), "custom");

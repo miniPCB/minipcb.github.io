@@ -890,22 +890,138 @@
     if (plotTrigger && !plotTrigger.contains(event.target) && !plotMenu.contains(event.target)) closePlotMenu();
   });
 
+  const sourceOption = svg(editors, "foreignObject");
+  const sourceLabel = put(sourceOption, "label", "source-chart-toggle");
+  const sourceToggle = put(sourceLabel, "input");
+  sourceToggle.type = "checkbox";
+  sourceToggle.id = "showSourceChart";
+  sourceToggle.checked = true;
+  sourceLabel.append("Source chart");
+  sourceToggle.addEventListener("change", () => {
+    get("sourceAssumption").hidden = !sourceToggle.checked;
+    draw(stressReadings());
+  });
+
   const plotHeight = width => width < 600 ? 306 : 272;
-  function drawPlot(width, top, margin) {
+  function drawPlots(width, top, margin, sourceHeight) {
     const isV = plot === "voltage", unit = isV ? "V" : "A", compact = width < 600;
     const { ranges, tau, delay } = result;
     const showThreshold = plot === state.thresholdType;
     const sign = thresholdSign();
     const threshold = sign * state[thresholdKey(state)];
     const stop = Math.max(5 * tau, ranges.sampleTime[1] * 1.1, Number.isFinite(delay) ? delay * 1.2 : 0);
-    const lo = Math.min(0, ...(isV ? [...ranges.source, ...ranges.initial] : ranges.initialCurrent));
-    const hi = Math.max(0, ...(isV ? [...ranges.source, ...ranges.initial] : ranges.initialCurrent));
     const left = margin + (compact ? 68 : 96), right = width - margin - 26;
     const bottom = top + plotHeight(width) - 54, h = 162, accent = isV ? net : known;
-    const x = t => left + (right - left) * (t / stop);
-    const y = v => bottom - h * ((v - lo) / (hi - lo || 1));
-    const host = svg(artwork, "g", { "data-curve": plot });
+    const ticks = compact ? (!sourceHeight && right - left < 200 ? 1 : 2) : 5;
+    const firstTick = sourceHeight ? -1 : 0;
+    const startTime = firstTick * stop / ticks;
+    const x = t => left + (right - left) * ((t - startTime) / (stop - startTime));
+    const zero = x(0), sampleX = x(state.sampleTime);
+    const timeAt = px => stop * ((px - zero) / (right - zero));
+    const voltageBounds = [...ranges.source, ...ranges.initial];
+    function scale(bounds, base, height) {
+      const lo = Math.min(0, ...bounds), max = Math.max(0, ...bounds);
+      const hi = max === lo ? lo + 1 : max;
+      return { lo, hi, y: value => base - height * ((value - lo) / (hi - lo)) };
+    }
+    const { lo, hi, y } = scale(isV ? voltageBounds : ranges.initialCurrent, bottom, h);
     const inner = width - margin * 2;
+    function grid(group, x1, y1, x2, y2, atZero = false) {
+      svg(group, "line", { x1, y1, x2, y2, stroke: atZero ? "#c6e3ff" : muted, "stroke-opacity": atZero ? 0.55 : 0.12 });
+    }
+    function timeGrid(group, upper, base) {
+      const spacing = (right - left) / (ticks - firstTick);
+      for (let i = firstTick; i <= ticks; i++) {
+        const t = i * stop / ticks, px = x(t);
+        const step = sourceHeight && i === 0;
+        grid(group, px, upper, px, base, step);
+        const tick = label(group, px, base + 22, format(t, "s"), 12, step ? "#eaf6ff" : muted,
+          { "text-anchor": i === ticks ? "end" : "middle", "data-time-tick": i });
+        // Leave room for the right-aligned last tick beside its centered neighbor.
+        fit(tick, i >= ticks - 1 ? (spacing - 4) * 2 / 3 : spacing - 4);
+      }
+      const [earliest, latest] = ranges.sampleTime;
+      svg(group, "rect", { x: x(earliest), y: upper, width: x(latest) - x(earliest), height: base - upper,
+        fill: "#d0acff", opacity: 0.14, "data-sample-window": "" });
+    }
+    function sampleCursor(group, upper, base, values) {
+      wire(group, sampleX, upper, sampleX, base, "#d0acff");
+      for (const cy of values) svg(group, "circle", { cx: sampleX, cy, r: 5, fill: "#d0acff", stroke: "#101823", "data-sample-point": "" });
+    }
+
+    // Sample both quantities together, including extra points near zero for long time spans.
+    const times = new Set();
+    for (let i = 0; i <= 160; i++) {
+      times.add(stop * i / 160);
+      times.add(Math.min(stop, tau * i / 24));
+    }
+    const response = [...times].sort((a, b) => a - b).map(t => ({
+      px: x(t), values: RCTiming.sample(state.resistors[0].value, state.capacitance, state.source, state.initial, t),
+      bounds: RCTiming.sampleBounds(ranges, [t])
+    }));
+    function trace(group, key, toY, color) {
+      const curve = [], upper = [], lower = [];
+      function add(px, value, bounds) {
+        const point = v => `${px.toFixed(2)},${toY(v).toFixed(2)}`;
+        curve.push(point(value));
+        lower.push(point(bounds[0]));
+        upper.push(point(bounds[1]));
+      }
+      // Before the ideal step, assume equilibrium. Keep both limits at t = 0
+      // so the voltage step and current jump are vertical even at high zoom.
+      if (sourceHeight) for (const px of [left, zero]) {
+        if (key === "current") add(px, 0, [0, 0]);
+        else add(px, state.initial, ranges.initial);
+      }
+      if (key === "source") {
+        for (const px of [zero, right]) add(px, state.source, ranges.source);
+      } else {
+        for (const { px, values, bounds } of response) add(px, values[key], bounds[key]);
+      }
+      svg(group, "polygon", { points: [...upper, ...lower.reverse()].join(" "), fill: color, opacity: 0.2 });
+      svg(group, "polyline", { points: curve.join(" "), stroke: color, "stroke-width": 2.5, fill: "none" });
+    }
+
+    function drawSourceChart(sourceTop) {
+      const panel = svg(artwork, "g", { "data-source-chart": "" });
+      const upper = sourceTop + 44, base = sourceTop + sourceHeight - 33;
+      svg(panel, "rect", { x: margin, y: sourceTop, width: inner, height: sourceHeight, rx: 10, fill: "#142535" });
+      svg(panel, "desc", {}, get("sourceAssumption").textContent);
+      fit(label(panel, width / 2, sourceTop + 25, isV ? "Source voltage and current" : "Source voltage",
+        16, "#eaf6ff", { "text-anchor": "middle" }), inner - 12);
+      timeGrid(panel, upper, base);
+      const samplePoints = [], readouts = [];
+      function lane(key, name, a, b, bounds, unit, color, sample, text) {
+        const group = svg(panel, "g", { "data-source-signal": key });
+        const axis = scale(bounds, b, b - a);
+        for (const row of [a, (a + b) / 2, b]) grid(group, left, row, right, row);
+        for (const [row, caption] of [[a, format(axis.hi, unit)], [b, format(axis.lo, unit)], [(a + b) / 2, name]]) {
+          const title = caption === name;
+          fit(label(group, left - 8, row + 4, caption, title ? 13 : 12, title ? color : muted,
+            { "text-anchor": "end" }), left - margin - 9);
+        }
+        trace(group, key, axis.y, color);
+        samplePoints.push(axis.y(sample));
+        const settled = axis.y(key === "source" ? state.source : 0);
+        const baseline = settled > (a + b) / 2 ? a + 17 : b - 9;
+        const readout = label(group, right - 6, baseline, text, 13, color, { "text-anchor": "end", "paint-order": "stroke",
+          stroke: "#142535", "stroke-width": 4, "stroke-linejoin": "round" });
+        fit(readout, right - zero - 12);
+        const length = readout.getComputedTextLength();
+        if (right - sampleX < length + 12 && sampleX - zero > length + 14) readout.setAttribute("x", sampleX - 8);
+        readouts.push(readout);
+      }
+      lane("source", "VSOURCE", upper, sourceTop + 103, voltageBounds, "V", net, state.source,
+        format(state.initial, "V") + " → " + format(state.source, "V"));
+      if (isV) lane("current", "I(R1)", sourceTop + 122, base, ranges.initialCurrent, "A", known, result.current,
+        "I(0+) = " + format(result.initialCurrent, "A"));
+      sampleCursor(panel, upper, base, samplePoints);
+      panel.append(...readouts);
+      sampleSurface(panel, upper, base, "data-source-hit");
+    }
+
+    if (sourceHeight) drawSourceChart(top - sourceHeight - 12);
+    const host = svg(artwork, "g", { "data-curve": plot });
     svg(host, "rect", { x: margin, y: top, width: inner, height: plotHeight(width), rx: 10, fill: "#142535" });
     const plotName = isV ? "Capacitor voltage" : "Capacitor current";
     function control(id, cx, cy, w, caption, title) {
@@ -925,24 +1041,12 @@
     control("chartAxis", margin + 68, top + (compact ? 67 : 23), 116, isV ? "Voltage (V)" : "Current (A)", false);
     label(host, (left + right) / 2, bottom + 42, "Time (s)", 11, "#c6e3ff",
       { "text-anchor": "middle", "data-axis-label": "time" });
-    function grid(x1, y1, x2, y2) {
-      svg(host, "line", { x1, y1, x2, y2, stroke: muted, "stroke-width": 1, "stroke-opacity": 0.12 });
-    }
     for (let i = 0; i <= 4; i++) {
-      const v = lo + (hi - lo || 1) * i / 4;
-      grid(left, y(v), right, y(v));
+      const v = lo + (hi - lo) * i / 4;
+      grid(host, left, y(v), right, y(v));
       fit(label(host, left - 8, y(v) + 4, format(v, unit), 12, muted, { "text-anchor": "end" }), left - margin - 9);
     }
-    const ticks = compact ? (right - left < 200 ? 1 : 2) : 5;
-    for (let i = 0; i <= ticks; i++) {
-      const time = i * stop / ticks;
-      grid(x(time), bottom - h, x(time), bottom);
-      fit(label(host, x(time), bottom + 22, format(time, "s"), 12, muted,
-        { "text-anchor": i === ticks ? "end" : "middle" }), (right - left) / (ticks + 0.5));
-    }
-    const [earliest, latest] = ranges.sampleTime;
-    svg(host, "rect", { x: x(earliest), y: bottom - h, width: x(latest) - x(earliest), height: h,
-      fill: "#d0acff", opacity: 0.14, "data-sample-window": "" });
+    timeGrid(host, bottom - h, bottom);
     if (showThreshold) {
       const band = ranges[thresholdKey(state)];
       const low = Math.max(lo, sign === 1 ? band[0] : -band[1]);
@@ -950,23 +1054,7 @@
       if (high > low) svg(host, "rect", { x: left, y: y(high), width: right - left, height: y(low) - y(high),
         fill: "#ffd083", opacity: 0.13, "data-threshold-window": "" });
     }
-    // Add points close to t=0 even when the sample is many time constants away.
-    const times = new Set();
-    for (let i = 0; i <= 160; i++) {
-      times.add(stop * i / 160);
-      times.add(Math.min(stop, tau * i / 24));
-    }
-    const curve = [], upper = [], lower = [];
-    for (const time of [...times].sort((a, b) => a - b)) {
-      const value = RCTiming.sample(state.resistors[0].value, state.capacitance, state.source, state.initial, time)[plot];
-      const bounds = RCTiming.sampleBounds(ranges, [time])[plot];
-      const point = v => `${x(time).toFixed(2)},${y(v).toFixed(2)}`;
-      curve.push(point(value));
-      lower.push(point(bounds[0]));
-      upper.push(point(bounds[1]));
-    }
-    svg(host, "polygon", { points: [...upper, ...lower.reverse()].join(" "), fill: accent, opacity: 0.2 });
-    svg(host, "polyline", { points: curve.join(" "), stroke: accent, "stroke-width": 2.5, fill: "none" });
+    trace(host, plot, y, accent);
     const thresholdY = showThreshold && threshold >= lo && threshold <= hi ? y(threshold) : null;
     const crossingX = thresholdY !== null && positive(delay) ? x(delay) : null;
     if (thresholdY !== null) {
@@ -978,14 +1066,10 @@
       svg(crossing, "circle", { cx: crossingX, cy: thresholdY, r: 4 });
       svg(crossing, "path", { d: `M${crossingX} ${bottom}l-4 6h8Z` });
     }
-    const sampleX = x(state.sampleTime);
-    wire(host, sampleX, bottom - h, sampleX, bottom, "#d0acff");
-    svg(host, "circle", { cx: sampleX, cy: y(result[plot]), r: 5, fill: "#d0acff", stroke: "#101823" });
+    sampleCursor(host, bottom - h, bottom, [y(result[plot])]);
 
-    // Keep each caption next to its own guide. The RC response is monotone,
-    // so its two endpoints over the caption span bound the whole trace.
-    const traceY = px => y(RCTiming.sample(state.resistors[0].value, state.capacitance,
-      state.source, state.initial, stop * (px - left) / (right - left))[plot]);
+    const traceY = px => px < zero ? y(isV ? state.initial : 0)
+      : y(RCTiming.sample(state.resistors[0].value, state.capacitance, state.source, state.initial, timeAt(px))[plot]);
     function caption(key, text, color) {
       const node = label(host, 0, 0, text, 13, color, { "data-guide-label": key,
         "paint-order": "stroke", stroke: "#142535", "stroke-width": 4, "stroke-linejoin": "round" });
@@ -994,7 +1078,8 @@
     }
     const crossesTrace = (x1, x2, baseline) => {
       const a = traceY(x1), b = traceY(x2);
-      return Math.min(a, b) < baseline + 6 && Math.max(a, b) > baseline - 14;
+      const peak = !isV && x1 < zero && x2 >= zero ? y(result.initialCurrent) : a;
+      return Math.min(a, b, peak) < baseline + 6 && Math.max(a, b, peak) > baseline - 14;
     };
     const placed = [];
     if (thresholdY !== null) {
@@ -1009,49 +1094,68 @@
     }
     const rows = Array.from({ length: 7 }, (_, i) => bottom - 8 - 22 * i).filter(v =>
       thresholdY === null || v <= thresholdY - 7 || v >= thresholdY + 17);
-    function timeCaption(key, text, color, cursor, other) {
-      const node = caption(key, text, color), length = node.getComputedTextLength();
+    function timeCaption(key, name, value, color, cursor, other) {
+      const node = caption(key, name + " " + value, color);
       // Align nearby readouts outside both cursors, even when the two times coincide.
       const near = other !== null && Math.abs(cursor - other) < 16;
       const after = (near ? Math.max(cursor, other) : cursor) + 8;
-      const before = (near ? Math.min(cursor, other) : cursor) - 8 - length;
-      // Try either side and a short horizontal shift to clear a steep trace near the axis.
-      const starts = [after, before, after + 16, before - 16, after + 32, before - 32]
-        .filter(v => v >= left + 6 && v + length <= right - 6);
-      if (!starts.length) starts.push(cursor < (left + right) / 2 ? right - 6 - length : left + 6);
-      const available = rows.flatMap(baseline => starts.map(start => ({ start, end: start + length, baseline })))
-        .filter(pos => placed.every(p => Math.abs(pos.baseline - p.baseline) >= 20 || p.end + 8 <= pos.start || pos.end + 8 <= p.start));
+      function positions(length) {
+        const before = (near ? Math.min(cursor, other) : cursor) - 8 - length;
+        const starts = [after, before, after + 16, before - 16, after + 32, before - 32]
+          .filter(v => v >= left + 6 && v + length <= right - 6);
+        if (!starts.length) starts.push(cursor < (left + right) / 2 ? right - 6 - length : left + 6);
+        return rows.flatMap(baseline => starts.map(start => ({ start, end: start + length, baseline })))
+          .filter(pos => placed.every(p => Math.abs(pos.baseline - p.baseline) >= 20 || p.end + 8 <= pos.start || pos.end + 8 <= p.start));
+      }
+      const available = positions(node.getComputedTextLength());
       const clear = available.filter(p => !crossesTrace(p.start, p.end, p.baseline));
-      const position = clear.find(p => other === null || other < p.start - 4 || other > p.end + 4) ?? clear[0] ?? available[0];
+      let position = clear.find(p => other === null || other < p.start - 4 || other > p.end + 4) ?? clear[0] ?? available[0];
+      // A steep edge can pass through every full-width label on a phone.
+      if (!clear.length && compact) {
+        const length = Math.max(node.getSubStringLength(0, name.length), node.getSubStringLength(name.length + 1, value.length));
+        const free = positions(length).filter(p => !crossesTrace(p.start, p.end, p.baseline));
+        const pair = free.find(p => free.some(q => q.start === p.start && q.baseline === p.baseline + 22));
+        if (pair) {
+          position = pair;
+          node.textContent = name + " ";
+          svg(node, "tspan", { x: pair.start, dy: 22 }, value);
+          placed.push({ ...pair, baseline: pair.baseline + 22 });
+        }
+      }
       const { start, baseline } = position;
       node.setAttribute("x", start);
       node.setAttribute("y", baseline);
       placed.push(position);
     }
-    timeCaption("sample", "Sample " + format(state.sampleTime, "s"), "#d0acff", sampleX, crossingX);
-    if (crossingX !== null) timeCaption("crossing", "Crossing " + delayText(delay), "#ffd083", crossingX, sampleX);
-    const hit = svg(host, "rect", { x: left, y: bottom - h, width: right - left, height: h, fill: "transparent",
-      "data-editor-only": "", "data-plot-hit": "", tabindex: 0, role: "slider", "aria-label": "Sample time",
-      "aria-valuemin": 0, "aria-valuemax": Math.min(stop, 1e12), "aria-valuenow": state.sampleTime,
-      "aria-valuetext": format(state.sampleTime, "s") });
+    timeCaption("sample", "Sample", format(state.sampleTime, "s"), "#d0acff", sampleX, crossingX);
+    if (crossingX !== null) timeCaption("crossing", "Crossing", delayText(delay), "#ffd083", crossingX, sampleX);
+    sampleSurface(host, bottom - h, bottom, "data-plot-hit");
+
     function sampleAt(time) {
       state.sampleTime = Number(Math.max(0, Math.min(1e12, stop, time)).toPrecision(5));
       drafts.delete(cards.sampleTime.q.input);
       refresh();
     }
-    hit.addEventListener("click", event => {
-      const box = hit.getBoundingClientRect();
-      sampleAt(stop * (event.clientX - box.left) / box.width);
-    });
-    hit.addEventListener("keydown", event => {
-      const step = stop / (event.shiftKey ? 10 : 100);
-      const times = { ArrowLeft: state.sampleTime - step, ArrowDown: state.sampleTime - step,
-        ArrowRight: state.sampleTime + step, ArrowUp: state.sampleTime + step, Home: 0, End: stop };
-      if (!Object.hasOwn(times, event.key)) return;
-      event.preventDefault();
-      sampleAt(times[event.key]);
-      schematic.querySelector("[data-plot-hit]").focus({ preventScroll: true });
-    });
+    function sampleSurface(group, upper, base, attribute) {
+      const hit = svg(group, "rect", { x: left, y: upper, width: right - left, height: base - upper, fill: "transparent",
+        "data-editor-only": "", [attribute]: "", tabindex: 0, role: "slider",
+        "aria-label": attribute === "data-source-hit" ? "Source chart sample time" : "Sample time",
+        "aria-valuemin": 0, "aria-valuemax": Math.min(stop, 1e12), "aria-valuenow": state.sampleTime,
+        "aria-valuetext": format(state.sampleTime, "s") });
+      hit.addEventListener("click", event => {
+        const box = hit.getBoundingClientRect();
+        sampleAt(timeAt(left + (right - left) * (event.clientX - box.left) / box.width));
+      });
+      hit.addEventListener("keydown", event => {
+        const step = stop / (event.shiftKey ? 10 : 100);
+        const times = { ArrowLeft: state.sampleTime - step, ArrowDown: state.sampleTime - step,
+          ArrowRight: state.sampleTime + step, ArrowUp: state.sampleTime + step, Home: 0, End: stop };
+        if (!Object.hasOwn(times, event.key)) return;
+        event.preventDefault();
+        sampleAt(times[event.key]);
+        schematic.querySelector(`[${attribute}]`).focus({ preventScroll: true });
+      });
+    }
   }
 
   function drawDelayStatement(x, y, width, narrow) {
@@ -1141,8 +1245,10 @@
     const tileWidth = (inner - (tileColumns - 1) * gap) / tileColumns;
     const tileHeights = tileColumns === 1 ? [136, 136, 94, 136] : Array(4 / tileColumns).fill(136);
     const tileY = row => tileHeights.slice(0, row).reduce((y, height) => y + height + gap, tilesTop);
-    const plotTop = tileY(tileHeights.length) + 2;
-    const footer = plotTop + plotHeight(width) + 14, height = footer + 44;
+    const keyTop = tileY(tileHeights.length) + 2, ruleY = keyTop + 50;
+    const sourceHeight = sourceToggle.checked ? (plot === "voltage" ? 212 : 136) : 0;
+    const plotTop = ruleY + 22 + (sourceHeight ? sourceHeight + gap : 0);
+    const height = plotTop + plotHeight(width) + 16;
     closePlotMenu();
     const focusedTitle = document.activeElement?.id === "schematicTitle";
     artwork.replaceChildren();
@@ -1247,15 +1353,18 @@
           { "text-anchor": "end", "data-operating-range": key }), end - start);
       });
     });
-    drawPlot(width, plotTop, margin);
     const direction = modeName(state), relation = state.mode === "charge" ? "≥" : "≤";
     const limit = byCurrent ? "|I| ≤ " + format(state.currentThreshold, "A") : `VCAP ${relation} ${format(state.threshold, "V")}`;
     const condition = inner < 432 ? solveLabels[state.find] : `${direction} · ${limit}`;
-    fit(label(artwork, width - margin, footer + 19, condition, 14, muted, { "text-anchor": "end" }), inner - 207);
+    const keys = svg(artwork, "g", { "data-schematic-keys": "" });
+    fit(label(keys, width - margin, keyTop + 19, condition, 14, muted, { "text-anchor": "end" }), inner - 207);
     for (const [x, width, text, color, fill] of [[margin, 79, "Known", known, "#173b31"], [margin + 87, 112, "Calculated", calculated, "#462b32"]]) {
-      svg(artwork, "rect", { x, y: footer, width, height: 28, rx: 8, fill });
-      label(artwork, x + 10, footer + 19, text, 14, color);
+      svg(keys, "rect", { x, y: keyTop, width, height: 28, rx: 8, fill });
+      label(keys, x + 10, keyTop + 19, text, 14, color);
     }
+    svg(artwork, "line", { x1: margin, x2: width - margin, y1: ruleY, y2: ruleY, stroke: "#39586f", "data-chart-divider": "" });
+    position(sourceOption, width - margin - 138, ruleY - 22, 138, 44);
+    drawPlots(width, plotTop, margin, sourceHeight);
     titleEditor.style.left = "12px";
     titleEditor.style.top = "80px";
     titleEditor.style.width = `${width - 24}px`;

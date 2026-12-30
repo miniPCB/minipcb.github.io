@@ -371,6 +371,10 @@ scatter plots and their series keys intact.
   side by side with separate hit areas, share one header row. Stack them
   at narrower widths. Preserve the plotting height while removing unused
   legend space. Place each readout according to its signal type below.
+- When a source step and its response share a time axis, align the plot
+  edges, time ticks, sample cursor and sample window across panels. Draw
+  both sides of a discontinuity at the same X coordinate. State the
+  assumption used for any time shown before the step.
 
 | Element in drawing order | Appearance |
 | --- | --- |
@@ -841,6 +845,18 @@ an analysis. They do not need separate simulation buttons.
 - In **VSOURCE**, show **VCAP(0)** for the initial capacitor voltage and
   **Step to** for the source voltage applied at t = 0. Show each nominal
   value above its own tolerance range in both directions.
+- Place the Known and Calculated keys under the tiles and above a horizontal
+  rule. Put the **Source chart** checkbox at the right end of the rule and
+  enable it by default. Keep the rule and all visible charts inside both
+  SVG exports. Omit the checkbox and interactive chart controls.
+- Above the full-height capacitor chart, plot VSOURCE in blue and signed
+  I(R1) in green on separate scales with their tolerance bands. Omit the
+  upper current trace when the capacitor chart already shows current.
+  With the source chart open, show one grid interval before t = 0 on both
+  charts. Assume the circuit was settled at VCAP(0) with zero current.
+  Start sampling at t = 0 immediately after the step. Selecting a time on
+  either chart moves both cursors. Hiding the source chart restores the
+  time axis starting at zero without changing the calculation.
 - Show R1 and C1 with their full ranges in **RC NETWORK**. Follow with
   **TIME DELAY** and **RANDOM SAMPLE** with VCAP and either I for voltage
   timing or V(R1) = I(t) × R1 = VSOURCE − VCAP for current timing. Show the
