@@ -125,6 +125,8 @@ async function testPage() {
   const box = el => el.getBoundingClientRect();
   await w.rcTimingReady;
   const delay = () => get("delayResult").textContent;
+  const range = key => query(`[data-operating-range="${key}"]`).textContent;
+  const reading = key => query(`[data-operating-value="${key}"]`).textContent;
   const choose = (mode, find) => {
     query(`[data-mode="${mode}"]`).click();
     query(`[data-find="${find}"]`).click();
@@ -259,6 +261,8 @@ async function testPage() {
   check(query("[data-resistor-symbol]").getAttribute("width") === "20" && query("[data-resistor-symbol]").getAttribute("height") === "52", "full vertical IEC symbol");
   check(query("[data-capacitor-symbol]").querySelectorAll("line").length === 4 && query("[data-output] circle").getAttribute("r") === "5", "capacitor plates, leads and junction");
   check(d.querySelectorAll("[data-operating-point]").length === 4 && query("[data-curve=voltage] polygon"), "four tiles and curve envelope");
+  check(reading("initial") === "0 V" && range("initial") === "0 V to 0 V" &&
+    reading("source") === "3.3 V" && range("source") === "3.135 V to 3.465 V", "initial and applied voltage ranges on charge");
   check(box(query("[data-sample-window]")).width > 0 && box(query("[data-threshold-window]")).height > 0, "sample and threshold bands");
   const resistance = get("resistance-1"), card = query(".resistor-card"), stress = query(".part-stress");
   // A fractional workspace width can scale the SVG by a fraction of a CSS pixel.
@@ -315,6 +319,8 @@ async function testPage() {
   check(capButton.textContent.includes("132.00%") && !query(".capacitor-card .resistor-failure").hidden
     && get("capacitorPrompt").textContent.includes("2.5 V") && get("capacitorPrompt").textContent.includes("3.465 V"), "warning compares real peak with derated limit");
   change(get("source"), "2.45V");
+  check(reading("source") === "2.45 V" && range("source") === "2.3275 V to 2.5725 V" && reading("initial") === "0 V",
+    "source edit updates only the applied voltage row");
   check(query(".capacitor-card .resistor-failure").hidden && get("capacitorPrompt").textContent.includes("at risk"), "worst-case-only capacitor warning");
   change(get("source"), "3.3V");
   await derate(90);
@@ -345,11 +351,14 @@ async function testPage() {
   get("customToleranceForm").requestSubmit();
   await toleranceClosed;
   check(get("initialTolerance").selectedOptions[0].textContent === "±20 mV", "absolute tolerance at zero");
+  check(range("initial") === "-20 mV to 20 mV" && range("source") === "3.135 V to 3.465 V", "independent initial voltage tolerance");
   query("[data-mode=discharge]").click();
   placement(d, "discharging find t");
   guideLabels("falling voltage");
   checkStatement("t(V(C1) = 1.2 V) = 10.116 ms");
   check(delay() === "10.116 ms" && get("source").value === "0" && get("sourceTolerance").value === "absolute", "swap both voltages and tolerances");
+  check(reading("initial") === "3.3 V" && range("initial") === "3.135 V to 3.465 V" &&
+    reading("source") === "0 V" && range("source") === "-20 mV to 20 mV", "discharging swaps voltage rows with their ranges");
   check(query('[data-operating-value="current"]').textContent.startsWith("-"), "negative discharge current");
   key(get("chartTitle"), "Enter");
   check(!get("plotMenu").hidden && d.activeElement.dataset.plot === "voltage", "chart menu opens from title");
@@ -455,6 +464,10 @@ async function testPage() {
   await waitFor(() => download);
   const exported = new DOMParser().parseFromString(await download, "image/svg+xml");
   placement(exported, "static SVG", true);
+  const sourceTile = '[data-operating-point="source"]';
+  check(exported.querySelector(sourceTile).textContent === query(sourceTile).textContent &&
+    exported.querySelector(sourceTile).textContent.includes("VCAP(0)") && exported.querySelector(sourceTile).textContent.includes("Step to"),
+    "export retains both labeled voltage rows and ranges");
   const exportedTime = exported.querySelector("[data-delay-statement]");
   check(exportedTime.textContent === statement().textContent && exportedTime.getAttribute("fill") === "#6ee7ac",
     "export preserves the required delay and its input color");
@@ -529,6 +542,10 @@ async function testPage() {
         solvePanel.right === diagram.right, width + " continuous phone frame");
     }
     guideLabels(width + " voltage");
+    const voltageTile = query(sourceTile);
+    const rows = [...voltageTile.querySelectorAll("[data-operating-value], [data-operating-range]")].map(box);
+    check(rows.length === 4 && rows.every((r, i) => r.right <= box(voltageTile.firstChild).right &&
+      r.bottom < box(voltageTile.firstChild).bottom && (!i || r.top > rows[i - 1].bottom)), width + " voltage values and bounds fit the tile");
     check(d.documentElement.scrollWidth <= d.documentElement.clientWidth && frameBox.right <= width, width + " fits screen");
     check([...d.querySelectorAll("foreignObject")].every((node, i, list) => list.slice(i + 1).every(other => {
       const a = box(node), b = box(other);
@@ -566,8 +583,6 @@ async function testPage() {
   change(get("threshold"), "1.2V");
   change(get("sampleTime"), "5ms");
   const kind = get("thresholdType"), trip = get("currentThreshold"), branch = get("resistanceBranch");
-  const range = key => query(`[data-operating-range="${key}"]`).textContent;
-  const reading = key => query(`[data-operating-value="${key}"]`).textContent;
   const grade = capRow(), limits = get("delayLimits").textContent;
   check(reading("r") === "10 kΩ" && reading("capacitance") === "1 µF" &&
     range("r") === "9.9 kΩ to 10.1 kΩ" && range("capacitance") === "900 nF to 1.1 µF", "component values and initial ranges");

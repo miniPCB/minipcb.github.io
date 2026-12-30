@@ -838,8 +838,11 @@ an analysis. They do not need separate simulation buttons.
   discharge current on the chart and in transient measurements. Check both
   resistance solutions and the maximum delay at R = |VSOURCE − VCAP(0)| /
   (e × limit), including interior maxima in tolerance bounds.
-- Show **VSOURCE**, **RC NETWORK** with R1 and C1 and their full ranges,
-  **TIME DELAY**, and **RANDOM SAMPLE** with VCAP and either I for voltage
+- In **VSOURCE**, show **VCAP(0)** for the initial capacitor voltage and
+  **Step to** for the source voltage applied at t = 0. Show each nominal
+  value above its own tolerance range in both directions.
+- Show R1 and C1 with their full ranges in **RC NETWORK**. Follow with
+  **TIME DELAY** and **RANDOM SAMPLE** with VCAP and either I for voltage
   timing or V(R1) = I(t) × R1 = VSOURCE − VCAP for current timing. Show the
   signed sample current beside the tile heading in current mode. Pair each
   current with its own resistance when bounding V(R1). Carry temperature,

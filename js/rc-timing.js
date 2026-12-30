@@ -1139,7 +1139,7 @@
     }
     const tileColumns = inner >= 928 ? 4 : inner >= 432 ? 2 : 1;
     const tileWidth = (inner - (tileColumns - 1) * gap) / tileColumns;
-    const tileHeights = tileColumns === 1 ? [94, 136, 94, 136] : Array(4 / tileColumns).fill(136);
+    const tileHeights = tileColumns === 1 ? [136, 136, 94, 136] : Array(4 / tileColumns).fill(136);
     const tileY = row => tileHeights.slice(0, row).reduce((y, height) => y + height + gap, tilesTop);
     const plotTop = tileY(tileHeights.length) + 2;
     const footer = plotTop + plotHeight(width) + 14, height = footer + 44;
@@ -1206,7 +1206,10 @@
     drawCircuit(circuit, narrow, stresses[0].failed);
     const { ranges } = result;
     const tiles = [
-      ["source", "VSOURCE", "#75d5ff", "#12354b", [{ key: "source", value: state.source, bounds: ranges.source, unit: "V" }]],
+      ["source", "VSOURCE", "#75d5ff", "#12354b", [
+        { key: "initial", name: "VCAP(0)", value: state.initial, bounds: ranges.initial, unit: "V" },
+        { key: "source", name: "Step to", value: state.source, bounds: ranges.source, unit: "V" }
+      ]],
       ["network", "RC NETWORK", "#81e6b8", "#143d35", [
         { key: "r", name: "R1", value: state.resistors[0].value, bounds: ranges.r, unit: "Ω" },
         { key: "capacitance", name: "C1", value: state.capacitance, bounds: ranges.capacitance, unit: "F" }
