@@ -1216,7 +1216,7 @@
     function timingGroup(key, x, y, width) {
       const sample = key === "sampleTime";
       const name = sample ? "RANDOM SAMPLE TIME" : "DELAY VARIABLES";
-      const lines = sample ? (byCurrent ? ["Sample VCAP and V(R1).", "V(R1) = I(t) × R1"]
+      const lines = sample ? (byCurrent ? ["V(R1) = VSOURCE − VCAP"]
         : ["Pick any time to read", "VCAP and current."])
         : [byCurrent ? "Set the |I| limit" : "Set the VCAP threshold",
           inverse ? "and delay to size " + (state.find === "r" ? "R1." : "C1.") : "to find the delay."];
@@ -1315,6 +1315,10 @@
       const start = x + caption.getComputedTextLength() + 9;
       if (start < x + width - 8) wire(artwork, start, y - 59, x + width, y - 59, color);
       lines.forEach((line, i) => fit(label(artwork, x, y - 32 + i * 18, line, 14, "#c6d7e5"), width));
+      if (key === "sampleTime" && byCurrent) {
+        fit(label(artwork, x, y - 14, "I(R1) at sample = " + format(result.current, "A"), 14, color,
+          { "data-sample-current": "" }), width);
+      }
     }
     cards.target.host.style.display = inverse ? "" : "none";
     for (const key of ["threshold", "currentThreshold"]) cards[key].host.style.display = key === trip ? "" : "none";
@@ -1365,12 +1369,10 @@
       svg(tile, "rect", { x, y, width: tileWidth, height, rx: 8, fill });
       svg(tile, "rect", { x, y: y + 8, width: 4, height: height - 16, rx: 2, fill: accent });
       const heading = label(tile, start, y + 21, caption, 16, accent);
-      if (key === "network" || (key === "sample" && byCurrent)) {
-        const [quantity, text] = key === "network" ? ["tau", "τ " + format(result.tau, "s")]
-          : ["current", "I " + format(result.current, "A")];
+      if (key === "network") {
         fit(heading, (end - start) * 0.53);
-        fit(label(tile, end, y + 21, text, 13, accent,
-          { "text-anchor": "end", "data-operating-value": quantity }), end - start - heading.getComputedTextLength() - 8);
+        fit(label(tile, end, y + 21, "τ " + format(result.tau, "s"), 13, accent,
+          { "text-anchor": "end", "data-operating-value": "tau" }), end - start - heading.getComputedTextLength() - 8);
       }
       readings.forEach(({ key, name, value, bounds, unit }, index) => {
         const valueY = y + (paired ? 48 + index * 53 : height / 2 + 8);

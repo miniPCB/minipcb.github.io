@@ -54,6 +54,10 @@ function checkModel() {
 
   const current = { ...base, thresholdType: "current", currentThreshold: 0.0001, currentThresholdTolerance: 0, target: 0.005 };
   const byCurrent = changes => RCTiming.solve({ ...current, ...changes });
+  const grounded = byCurrent({ mode: "discharge", source: 0, initial: 5, initialTolerance: 5, capacitanceTolerance: 10 });
+  near(grounded.resistorVoltage, -grounded.voltage, "discharging to ground gives opposite voltage polarities");
+  near(grounded.ranges.resistorVoltage[0], -grounded.ranges.voltage[1], "grounded discharge reverses the upper bound");
+  near(grounded.ranges.resistorVoltage[1], -grounded.ranges.voltage[0], "grounded discharge reverses the lower bound");
   for (const direction of [{ mode: "charge", source: 5, initial: 1 }, { mode: "discharge", source: 1, initial: 5 }]) {
     const result = byCurrent(direction), sign = direction.mode === "charge" ? 1 : -1;
     near(result.delay, 0.01 * Math.log(4), direction.mode + " current delay");
@@ -751,10 +755,21 @@ async function testPage() {
   offScale("above", "1 mA");
   change(trip, "100uA");
   checkStatement("t(I(R1) = 100 µA) = 11.939 ms");
-  check(reading("resistorVoltage") === "2.0016 V" && reading("current") === "I 200.16 µA", "charging sample includes signed R1 current");
+  const sampleCurrent = () => query("[data-sample-current]");
+  const sampleTile = () => query('[data-operating-point="sample"]');
+  check(reading("resistorVoltage") === "2.0016 V" && sampleCurrent().textContent === "I(R1) at sample = 200.16 µA" &&
+    sampleCurrent().previousElementSibling.textContent === "V(R1) = VSOURCE − VCAP" &&
+    box(sampleCurrent()).bottom < box(get("sampleTime")).top && box(sampleCurrent()).left >= box(get("schematic")).left &&
+    box(sampleCurrent()).right <= box(get("schematic")).right, "sample current and voltage polarity sit above the sample time editor");
+  check(sampleTile().querySelectorAll("[data-operating-value]").length === 2 && !sampleTile().textContent.includes("µA"),
+    "current timing keeps only the two sampled voltages in the tile");
   query("[data-mode=discharge]").click();
-  check(delay() === "11.939 ms" && reading("resistorVoltage") === "-2.0016 V" && reading("current") === "I -200.16 µA" &&
+  check(delay() === "11.939 ms" && reading("resistorVoltage") === "-2.0016 V" && sampleCurrent().textContent === "I(R1) at sample = -200.16 µA" &&
     query('[data-guide-label="threshold"]').textContent === "Threshold -100 µA", "signed current guide and drop during discharge");
+  change(get("source"), "1V");
+  check(reading("voltage") === "2.395 V" && reading("resistorVoltage") === "-1.395 V" &&
+    sampleCurrent().textContent === "I(R1) at sample = -139.5 µA", "a nonzero discharge endpoint offsets the two voltage readings");
+  change(get("source"), "0V");
   guideLabels("phone discharging current");
   checkCharts("phone discharging current", false);
   checkStatement("t(I(R1) = -100 µA) = 11.939 ms");
@@ -780,6 +795,7 @@ async function testPage() {
   check(delay() === "Never" && !get("timingPrompt").hidden, "asymptotic current warning");
   change(trip, "-100uA");
   check(w.getComputedStyle(statement()).visibility === "hidden", "invalid inputs hide stale time annotation");
+  check(w.getComputedStyle(sampleCurrent()).visibility === "hidden", "invalid inputs hide stale sampled current");
   check(w.getComputedStyle(sourceChart()).visibility === "hidden", "invalid inputs hide the source chart");
   check(trip.getAttribute("aria-invalid") === "true" && spice.disabled, "reject negative current magnitude");
   change(trip, "100uA");
@@ -789,6 +805,7 @@ async function testPage() {
   get("customToleranceForm").requestSubmit();
   await waitFor(() => !get("customTolerance").open);
   change(kind, "voltage");
+  check(!sampleCurrent() && sampleTile().querySelector('[data-operating-range="current"]'), "voltage timing restores the current row and range");
   check(delay() === "10.116 ms" && query("[data-curve=voltage]") && get("thresholdTolerance").value === "5",
     "voltage settings preserved independently");
   change(kind, "current");
@@ -830,7 +847,8 @@ async function testPage() {
   await waitFor(() => download);
   const currentSvg = new DOMParser().parseFromString(await download, "image/svg+xml");
   check(currentSvg.querySelector('[data-supply-card="Current threshold"]') &&
-    currentSvg.querySelector('[data-operating-value="current"]').textContent === reading("current") &&
+    currentSvg.querySelector("[data-sample-current]").textContent === sampleCurrent().textContent &&
+    currentSvg.querySelector('[data-operating-point="sample"]').textContent === sampleTile().textContent &&
     currentSvg.querySelector('[data-guide-label="threshold"]').textContent === "Threshold -100 µA" &&
     currentSvg.querySelector('[data-operating-range="r"]').textContent === range("r"), "signed threshold and full component range in image");
   await waitFor(() => query(".memory-entry[aria-current=true] .memory-restore")?.getAttribute("aria-label").includes("5 ms"));

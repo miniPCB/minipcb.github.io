@@ -870,9 +870,11 @@ an analysis. They do not need separate simulation buttons.
   time axis starting at zero without changing the calculation.
 - Show R1 and C1 with their full ranges in **RC NETWORK**. Follow with
   **TIME DELAY** and **RANDOM SAMPLE** with VCAP and either I for voltage
-  timing or V(R1) = I(t) × R1 = VSOURCE − VCAP for current timing. Show the
-  signed sample current beside the tile heading in current mode. Pair each
-  current with its own resistance when bounding V(R1). Carry temperature,
+  timing or V(R1) = I(t) × R1 = VSOURCE − VCAP for current timing. Keep
+  the sample tile heading clear of readings. For current timing, show
+  the resistor voltage polarity and label the signed current **I(R1) at
+  sample** above the sample time control. Preserve both lines in exports.
+  Pair each current with its own resistance when bounding V(R1). Carry temperature,
   aging and radiation allowances through the response and delay bounds.
   Use the shared resistor environment model and keep ordering tolerances
   and nominal components unchanged. Default additional drift to zero and
