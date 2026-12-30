@@ -6,7 +6,7 @@
   <meta name="description" content="Calculate startup delay, threshold crossing time, capacitor voltage and current for a charging or discharging RC network with tolerances.">
   <title>RC Timing Calculator | miniPCB</title>
   <link rel="icon" href="../favicon.png" type="image/png">
-  <link rel="stylesheet" href="rc_timing.css?v=20261230-source-chart">
+  <link rel="stylesheet" href="rc_timing.css?v=20261230-delay-status">
   <link rel="stylesheet" href="calculator-memory.css">
   <link rel="stylesheet" href="circuit-image-export.css">
   <script src="../js/calculator-memory.js?v=20261204-size-units" defer></script>
@@ -16,7 +16,7 @@
   <script src="../js/resistor-environment.js" defer></script>
   <script src="../js/capacitor-parts.js" defer></script>
   <script src="../js/rc-timing-model.js?v=20261229-polarity" defer></script>
-  <script src="../js/rc-timing.js?v=20261230-source-chart" defer></script>
+  <script src="../js/rc-timing.js?v=20261230-delay-status" defer></script>
 </head>
 <body>
   <nav id="toolNav" class="tool-nav" aria-label="Tool navigation">
@@ -41,12 +41,13 @@
           <button class="mode-choice" type="button" data-find="c" aria-pressed="false" aria-controls="schematic"><strong>Find C</strong><span>Given t, R</span></button>
         </div>
       </nav>
-      <section class="delay-summary" aria-label="Time delay" aria-live="polite">
+      <section id="delaySummary" class="delay-summary" aria-label="Time delay" aria-live="polite">
         <p id="solution" hidden></p>
         <label id="branchLabel" hidden>R1 solutions<select id="resistanceBranch"></select></label>
         <h2 id="delayLabel">Time delay</h2>
         <strong id="delayResult"></strong>
         <div id="delayLimits"></div>
+        <p id="delayAssessment"></p>
         <p id="delayCheck" hidden></p>
         <p id="sampleStatus"></p>
       </section>
@@ -111,7 +112,8 @@
           <p>The amber pointer on the time axis marks when the nominal response crosses the threshold. Pick any time in the violet section to sample the waveform independently. The shaded curve covers the response at each instant.</p>
           <p>V(R1) = I(t) × R1 = VSOURCE − VCAP(t). Positive current flows from VSOURCE into C1. During discharge, current flows back through R1, so both I(t) and V(R1) are negative. With VSOURCE at zero, V(R1) equals −VCAP(t).</p>
           <p>The source chart assumes the circuit was settled before t = 0, with VSOURCE equal to VCAP(0) and no current through R1. At t = 0, the source steps to the specified voltage and stays there. Switching direction exchanges the two voltages and their tolerances when needed.</p>
-          <p>The same current flows through R1 and C1. When the capacitor chart shows current, the source chart shows voltage alone. Sampling starts at t = 0, immediately after the step.</p>
+          <p>The same current flows through R1 and C1. The upper chart pairs VSOURCE with I(R1) when the lower chart shows voltage, and with VCAP when it shows current. Sampling starts at t = 0, immediately after the step. An amber arrow points toward a threshold above or below the displayed scale.</p>
+          <p>A green Time delay card means the threshold is crossed after startup in every modeled case, within any required time window and the selected R1 and C1 limits. Amber flags zero delay or a risk across tolerances. Red flags a failed check or invalid inputs. The sample line reports the threshold state at the chosen time independently.</p>
           <p>For voltage, charging measures the first time VCAP ≥ threshold and discharging measures the first time VCAP ≤ threshold. For current, enter a magnitude. Delay ends when |I| falls to or below it. The chart shows the signed current, which is negative during discharge. A condition already met takes zero time. An asymptotic limit takes infinite time.</p>
           <p>τ = R1 × C1. VCAP(t) = VSOURCE + (VCAP(0) − VSOURCE) × exp(−t/τ). I(t) = (VSOURCE − VCAP(t)) / R1.</p>
           <p>For a positive current threshold below |I(0)|, delay = τ × ln(|I(0)| / threshold). Raising R1 slows the decay and lowers the initial current. Two resistance values can give the same delay. Choose either under R1 solutions.</p>

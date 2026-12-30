@@ -987,7 +987,7 @@
       const upper = sourceTop + 44, base = sourceTop + sourceHeight - 33;
       svg(panel, "rect", { x: margin, y: sourceTop, width: inner, height: sourceHeight, rx: 10, fill: "#142535" });
       svg(panel, "desc", {}, get("sourceAssumption").textContent);
-      fit(label(panel, width / 2, sourceTop + 25, isV ? "Source voltage and current" : "Source voltage",
+      fit(label(panel, width / 2, sourceTop + 25, isV ? "Source voltage and current" : "Source and capacitor voltages",
         16, "#eaf6ff", { "text-anchor": "middle" }), inner - 12);
       timeGrid(panel, upper, base);
       const samplePoints = [], readouts = [];
@@ -1002,19 +1002,24 @@
         }
         trace(group, key, axis.y, color);
         samplePoints.push(axis.y(sample));
-        const settled = axis.y(key === "source" ? state.source : 0);
-        const baseline = settled > (a + b) / 2 ? a + 17 : b - 9;
-        const readout = label(group, right - 6, baseline, text, 13, color, { "text-anchor": "end", "paint-order": "stroke",
+        const settled = axis.y(key === "current" ? 0 : state.source);
+        const stacked = key === "voltage" && right - zero < 148;
+        const baseline = settled > (a + b) / 2 ? a + 17 : b - (stacked ? 23 : 9);
+        const readout = label(group, 0, baseline, stacked ? "Sample " : text, 13, color, { "text-anchor": "end", "paint-order": "stroke",
           stroke: "#142535", "stroke-width": 4, "stroke-linejoin": "round" });
-        fit(readout, right - zero - 12);
-        const length = readout.getComputedTextLength();
-        if (right - sampleX < length + 12 && sampleX - zero > length + 14) readout.setAttribute("x", sampleX - 8);
+        if (stacked) svg(readout, "tspan", { x: 0, dy: 14 }, format(sample, unit));
+        else fit(readout, right - zero - 12);
+        const length = readout.getBBox().width;
+        const end = right - sampleX < length + 12 && sampleX - zero > length + 14 ? sampleX - 8 : right - 6;
+        readout.setAttribute("transform", `translate(${end} 0)`);
         readouts.push(readout);
       }
       lane("source", "VSOURCE", upper, sourceTop + 103, voltageBounds, "V", net, state.source,
         format(state.initial, "V") + " → " + format(state.source, "V"));
       if (isV) lane("current", "I(R1)", sourceTop + 122, base, ranges.initialCurrent, "A", known, result.current,
         "I(0+) = " + format(result.initialCurrent, "A"));
+      else lane("voltage", "VCAP", sourceTop + 122, base, voltageBounds, "V", net, result.voltage,
+        "Sample " + format(result.voltage, "V"));
       sampleCursor(panel, upper, base, samplePoints);
       panel.append(...readouts);
       sampleSurface(panel, upper, base, "data-source-hit");
@@ -1037,8 +1042,9 @@
       fit(text, w - 38);
       bindPlotControl(group);
     }
-    control("chartTitle", width / 2, top + 23, Math.min(286, inner - 18), plotName + (isV ? " · VCAP(t)" : " · I(t)"), true);
-    control("chartAxis", margin + 68, top + (compact ? 67 : 23), 116, isV ? "Voltage (V)" : "Current (A)", false);
+    const axisY = top + (compact ? 67 : 23), titleWidth = Math.min(286, inner - 18);
+    control("chartTitle", width / 2, top + 23, titleWidth, plotName + (isV ? " · VCAP(t)" : " · I(t)"), true);
+    control("chartAxis", margin + 68, axisY, 116, isV ? "Voltage (V)" : "Current (A)", false);
     label(host, (left + right) / 2, bottom + 42, "Time (s)", 11, "#c6e3ff",
       { "text-anchor": "middle", "data-axis-label": "time" });
     for (let i = 0; i <= 4; i++) {
@@ -1059,6 +1065,29 @@
     const crossingX = thresholdY !== null && positive(delay) ? x(delay) : null;
     if (thresholdY !== null) {
       svg(host, "line", { x1: left, x2: right, y1: thresholdY, y2: thresholdY, stroke: "#ffd083", "stroke-dasharray": "6 5" });
+    } else if (showThreshold) {
+      // Use the free end of the header so an off-scale limit cannot obscure the trace.
+      const abovePlot = threshold > hi, direction = abovePlot ? "above" : "below";
+      const value = format(threshold, unit), name = "Threshold " + value;
+      const badge = svg(host, "g", { "data-offscale-threshold": direction, role: "img",
+        "aria-label": name + " " + direction + " chart range" });
+      const end = width - margin - 10, color = "#ffd083";
+      const available = (compact ? inner - 146 : (inner - titleWidth) / 2 - 20) - 28;
+      const text = label(badge, end - 7, axisY + 4, name, 13, color, { "text-anchor": "end" });
+      const stacked = text.getComputedTextLength() > available;
+      if (stacked) {
+        text.textContent = "Threshold ";
+        text.setAttribute("y", axisY - 2);
+        svg(text, "tspan", { x: end - 7, dy: 14 }, value);
+        const lineWidth = text.getBBox().width;
+        if (lineWidth > available) text.setAttribute("font-size", 13 * available / lineWidth);
+      }
+      const start = end - text.getBBox().width - 28;
+      const background = svg(badge, "rect", { x: start, y: axisY - (stacked ? 18 : 12),
+        width: end - start, height: stacked ? 36 : 24, rx: 5, fill: "#44331c", stroke: color });
+      badge.prepend(background);
+      svg(badge, "path", { d: abovePlot ? "M-5 4L0 -4L5 4Z" : "M-5 -4L0 4L5 -4Z", fill: color,
+        transform: `translate(${start + 11} ${axisY})` });
     }
     if (crossingX !== null) {
       const crossing = svg(host, "g", { "data-crossing": "", fill: "#ffd083" });
@@ -1246,7 +1275,7 @@
     const tileHeights = tileColumns === 1 ? [136, 136, 94, 136] : Array(4 / tileColumns).fill(136);
     const tileY = row => tileHeights.slice(0, row).reduce((y, height) => y + height + gap, tilesTop);
     const keyTop = tileY(tileHeights.length) + 2, ruleY = keyTop + 50;
-    const sourceHeight = sourceToggle.checked ? (plot === "voltage" ? 212 : 136) : 0;
+    const sourceHeight = sourceToggle.checked ? 212 : 0;
     const plotTop = ruleY + 22 + (sourceHeight ? sourceHeight + gap : 0);
     const height = plotTop + plotHeight(width) + 16;
     closePlotMenu();
@@ -1422,15 +1451,30 @@
     ];
   }
 
-  function meetsTarget() {
-    const { delay, target } = result.ranges;
-    return Number.isFinite(delay[1]) && !below(delay[0], target[0]) && !above(delay[1], target[1]);
-  }
-
   function targetStatus() {
     const { delay, target } = result.ranges;
-    if (delay[0] === Infinity || above(delay[0], target[1]) || below(delay[1], target[0])) return "Outside target window.";
-    return meetsTarget() ? "Meets target across all tolerances." : "Only some combinations meet the target.";
+    if (delay[0] === Infinity || above(delay[0], target[1]) || below(delay[1], target[0])) {
+      return { status: "fail", text: "Outside target window." };
+    }
+    if (Number.isFinite(delay[1]) && !below(delay[0], target[0]) && !above(delay[1], target[1])) {
+      return { status: "pass", text: "Meets target across all tolerances." };
+    }
+    return { status: "risk", text: "Only some combinations meet the target." };
+  }
+
+  // Sampling observes the waveform. It does not impose a timing requirement.
+  function delayAssessment(stress, resistorRisk, target) {
+    const [earliest, latest] = result.ranges.delay;
+    if (!result.directionValid) return ["fail", "Check step direction"];
+    if (result.delay === Infinity) return ["fail", "Check threshold"];
+    if (stress.failed) return ["fail", "R1 limit exceeded"];
+    if (above(capacitorStress(), 100)) return ["fail", "C1 limit exceeded"];
+    if (target?.status === "fail") return ["fail", ""];
+    if (latest === Infinity) return ["risk", ""]; // The delay range already flags this.
+    if (earliest === 0) return ["risk", result.delay === 0 ? "No delay at startup" : "Delay can be zero"];
+    if (resistorRisk) return ["risk", "R1 limit at risk"];
+    if (above(capacitorStress(true), 100)) return ["risk", "C1 limit at risk"];
+    return target ? [target.status, ""] : ["pass", "Crossing guaranteed"];
   }
 
   function operatingRows(stress) {
@@ -1450,7 +1494,7 @@
       ["Time constant τ", format(result.tau, "s")], ["τ range", formatRange(ranges.tau, "s")],
       ["Time delay", delayText(result.delay)], ["Earliest", delayText(ranges.delay[0])],
       ["Latest", delayText(ranges.delay[1])], ["Random sample", sampleStatus()]);
-    if (state.find !== "t") rows.push(["Delay check", targetStatus()]);
+    if (state.find !== "t") rows.push(["Delay check", targetStatus().text]);
     for (const [key, label, unit] of [["voltage", "VCAP(t)", "V"], ["current", "I(t)", "A"],
       ["resistorVoltage", "V(R1) at sample", "V"], ["initialCurrent", "I(0)", "A"]]) {
       rows.push([label, format(result[key], unit)], [label + " range", formatRange(ranges[key], unit)]);
@@ -1647,12 +1691,15 @@
     const solution = get("solution");
     solution.hidden = state.find === "t";
     solution.textContent = state.find === "r" ? "R1 = " + format(state.resistors[0].value, "Ω") : "C1 = " + format(state.capacitance, "F");
-    get("delayLimits").textContent = delayRange(ranges.delay);
+    get("delayLimits").textContent = ranges.delay[0] === Infinity ? "" : delayRange(ranges.delay);
     get("sampleStatus").textContent = sampleStatus();
-    const check = get("delayCheck");
-    check.hidden = state.find === "t";
-    check.textContent = formatRange(ranges.target, "s") + " · " + targetStatus();
-    check.toggleAttribute("data-pass", meetsTarget());
+    get("sampleStatus").dataset.state = result.sampleState;
+    const check = get("delayCheck"), target = state.find === "t" ? null : targetStatus();
+    check.hidden = !target;
+    if (target) {
+      check.textContent = formatRange(ranges.target, "s") + " · " + target.text;
+      check.dataset.status = target.status;
+    }
     let warning = "";
     if (!result.directionValid) warning = "Switch mode or adjust VSOURCE and VCAP(0) to match the step direction.";
     else if (ranges.delay[1] === Infinity && state.thresholdType === "current") {
@@ -1667,6 +1714,9 @@
     else if (above(result.maxPower, stress.powerLimit)) issues.push(`R1 can reach ${format(result.maxPower, "W")} at startup, above its ${format(stress.powerLimit, "W")} limit. Increase R1 or select a higher power rating. Check pulse capability.`);
     if (above(result.maxDrop, stress.voltageLimit)) issues.push(`R1 can reach ${format(result.maxDrop, "V")}. Reduce the step or choose a higher rating than ${format(stress.voltageLimit, "V")}.`);
     setPrompt("ratingsPrompt", stress.failed ? "DC limits exceeded" : "DC limits at risk", issues.join(" "));
+    const [status, assessment] = delayAssessment(stress, issues.length > 0, target);
+    get("delaySummary").dataset.status = status;
+    get("delayAssessment").textContent = assessment;
     updateResistorCatalogPrompt(stresses);
     updateCapacitor();
   }
@@ -1708,8 +1758,11 @@
     get("characteristicsStatus").hidden = get("characteristicsFallback").hidden = true;
     if (invalid) {
       get("solution").hidden = true;
+      get("delaySummary").dataset.status = "fail";
+      get("delayAssessment").textContent = "";
       get("delayResult").textContent = "Check inputs";
       get("delayLimits").textContent = get("calculationStatus").textContent;
+      delete get("sampleStatus").dataset.state;
       get("sampleStatus").textContent = solvable ? "Press Escape in the field to restore its last value." : "";
       get("delayCheck").hidden = true;
       if (!solvable) {

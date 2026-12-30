@@ -406,7 +406,8 @@ Keep them inside the plotting rectangle and below the transparent hit area.
 
 | Signal | Preferred position | Alternatives when crowded |
 | --- | --- | --- |
-| Horizontal threshold or limit | Right-align the value 6 px inside the plot, baseline 8 px above the line. Include the name and unit. | Use a baseline 18 px below the line near the top edge or to clear the trace. Omit the guide and its label outside the displayed range or on an unrelated axis. |
+| Horizontal threshold or limit | Right-align the value 6 px inside the plot, baseline 8 px above the line. Include the name and unit. | Use a baseline 18 px below the line near the top edge or to clear the trace. Omit the guide on an unrelated axis. |
+| Off-scale threshold | On the matching chart, put an amber `#ffd083` badge on `#44331c` at the right of the header. Show the signed value, unit and an up or down triangle. Name the direction in the accessible label. | Stack the name and value on narrow screens. Keep the badge clear of controls and traces. Clip any visible tolerance band to the plot and omit the nominal guide and crossing marker. Preserve the badge in exports. |
 | Vertical sample or time cursor | Place the time 8 px to the right of the cursor, baseline 8 px above the time axis. | Flip to the left when the label would run off the right edge. Clamp to the plot and move up in 22 px rows to clear other labels, guides and the waveform. |
 | Nominal crossing time | Use the same placement as a time cursor. Label it `Crossing` followed by the nominal delay and unit in amber. | When close to the sample, place the times on opposite sides or stack them beside the cursors. Keep the axis pointer visible even if the dots coincide. |
 | Crossing or sample dot | Keep the dot visible at the intersection. The corresponding guide carries its value. | For coincident points, retain both guides and prioritize the sample dot. Avoid duplicate labels at the intersection. |
@@ -825,6 +826,14 @@ an analysis. They do not need separate simulation buttons.
   then compare the actual delay range with the
   permitted time window. Keep the calculated part red and its nominal value
   read-only. When a catalog choice fixes it, ask which other quantity to solve.
+- Color the **Time delay** sidebar card green when all modeled delays
+  are positive, finite and within any required window, and the component
+  limits hold across tolerances. Use amber for zero delay or a risk that
+  arises only across tolerances. Use red for invalid inputs, a reversed
+  step, an unreachable nominal threshold, a missed window or a nominal
+  rating violation. State the reason in words. Assess the sample separately
+  below a divider with green for met, amber for uncertain and violet for
+  not yet met. Moving the sample must leave the design assessment unchanged.
 - Separate the timing controls from the circuit with a vertical rule on
   desktops and a horizontal rule below the component editors on phones.
   Group the threshold selector and any required delay under **DELAY
@@ -849,9 +858,11 @@ an analysis. They do not need separate simulation buttons.
   rule. Put the **Source chart** checkbox at the right end of the rule and
   enable it by default. Keep the rule and all visible charts inside both
   SVG exports. Omit the checkbox and interactive chart controls.
-- Above the full-height capacitor chart, plot VSOURCE in blue and signed
-  I(R1) in green on separate scales with their tolerance bands. Omit the
-  upper current trace when the capacitor chart already shows current.
+- Above the full-height capacitor chart, plot VSOURCE in blue on its own
+  row. Pair it with signed I(R1) in green for the voltage view and VCAP
+  in blue for the current view. Use the same voltage limits for both
+  voltage rows. Draw each signal's tolerance band and sample dot. Keep
+  VCAP continuous through the source step and show its sampled value.
   With the source chart open, show one grid interval before t = 0 on both
   charts. Assume the circuit was settled at VCAP(0) with zero current.
   Start sampling at t = 0 immediately after the step. Selecting a time on
