@@ -49,7 +49,7 @@
     return `${stem}_circuit.${formats[format][1]}`;
   }
 
-  function bindFrameDownload(button, { title, capture, logoReady, fallback }) {
+  function bindFrameDownload(button, { title, fileTitle, capture, logoReady, fallback }) {
     const dialog = document.createElement("dialog");
     dialog.id = "frameExportDialog";
     dialog.className = "frame-export-dialog";
@@ -91,8 +91,9 @@
 
     button.addEventListener("click", () => {
       if (dialog.open) return;
-      snapshot = { title: title(), node: capture() };
-      dialog.querySelector("#frameExportTitle").textContent = snapshot.title;
+      const heading = title();
+      snapshot = { fileTitle: fileTitle?.() ?? heading, node: capture() };
+      dialog.querySelector("#frameExportTitle").textContent = heading;
       status.hidden = true;
       setBusy(false);
       dialog.showModal();
@@ -127,7 +128,7 @@
         if (!current()) return;
         const url = URL.createObjectURL(blob), link = document.createElement("a");
         link.href = url;
-        link.download = filename(captured.title, format, fallback);
+        link.download = filename(captured.fileTitle, format, fallback);
         link.hidden = true;
         document.body.append(link);
         try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }

@@ -209,14 +209,34 @@ exported cards. Changing the card height must preserve its anchor.
   compact view, all solve modes and cards with extra control rows. Check
   that suggestions stay anchored to the value row after reflow.
 
-### Schematic editors and readouts
+### Circuit titles
 
+- **Manual Title** is the default for every calculator. Show the calculator
+  name when the title is blank or missing from an older save. Keep an
+  applied name unchanged across mode changes, input edits and later saves.
+- **Automatic Title** is optional. Enable it only where the calculator's
+  section specifies how to build the title. Derive it from the active
+  settings until the user applies a different, nonblank name. That switches
+  the circuit to Manual Title. Opening the editor, applying unchanged text
+  or canceling leaves the mode alone. Clearing the name and applying
+  restores Automatic Title on calculators that opt in.
+- Store the user's override separately from the generated text. Recall each
+  calculation with its own title behavior. Group Memory by custom title
+  only and keep automatic entries in their normal time-based sessions.
+  Renaming a Memory entry changes only its label.
+- Use the displayed title in export dialogs, artwork and reports. Preserve
+  existing filenames for automatic titles and use the custom name for
+  manually named downloads. Verify both modes through edit, save, recall
+  and export on calculators that support automatic titles.
 - Center the editable title in the circuit frame and edit it inline. Support
   pointer and keyboard activation, Enter or Apply to commit, and Escape or
   leaving the field to cancel. Return focus to the title on apply or Escape.
   Keep the title readable and clear of the logo, build stamp and wiring on
-  phones and desktops. Use the calculator name for blank titles and older
-  saves, and carry the title into Memory and exports.
+  phones and desktops. Wrap long titles and reserve space for extra lines
+  before placing the first circuit element or readout.
+
+### Schematic editors and readouts
+
 - Keep active values, tolerances and package controls populated and editable
   directly on the schematic where the solve mode marks them as known. Preserve
   the selected mode and other physical parts when editing one resistor. When
@@ -807,6 +827,12 @@ an analysis. They do not need separate simulation buttons.
 
 ### RC Timing
 
+- Start with [Automatic Title](#circuit-titles) for new calculations and
+  older saves without a custom name. Combine direction, solve mode and
+  the active threshold with centered dots, as in **Charging · Find C ·
+  VCAP ≥ 1.2 V**. Use the current magnitude condition in either direction
+  for current timing. On narrow screens put the condition on a second line.
+  Show the small mode summary beside the keys only with a manual title.
 - Offer **Transient** first in the toolbar LTspice dialog. Show the
   response direction and nominal delay, omitting the crossing marker when
   there is no positive finite crossing. The `_transient.asc` file uses

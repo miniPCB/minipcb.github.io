@@ -277,6 +277,17 @@ async function testPage() {
     }
   }
   placement(d, "charging find t");
+  const circuitTitle = () => get("schematicTitle").textContent;
+  const originalId = query(".memory-restore").dataset.memoryRestore;
+  check(circuitTitle() === "Charging · Find t · VCAP ≥ 1.2 V" && !query("[data-schematic-keys]").textContent.includes("VCAP") &&
+    !query('[data-memory-group^="title:"]'), "the automatic title appears once and uses session grouping");
+  key(get("schematicTitle"), "Enter");
+  check(get("titleInput").value === circuitTitle(), "the editor starts with the displayed title");
+  get("titleEditor").requestSubmit();
+  key(get("schematicTitle"), " ");
+  get("titleInput").value = "Discard this draft";
+  key(get("titleInput"), "Escape");
+  check(d.activeElement === get("schematicTitle") && get("titleEditor").hidden, "cancel restores title focus");
   const statement = () => query("[data-delay-statement]");
   function checkStatement(text, color = "#ff8e8e") {
     const node = statement(), bounds = box(node), frame = box(get("schematic"));
@@ -495,6 +506,9 @@ async function testPage() {
   check(reading("initial") === "3.3 V" && range("initial") === "3.135 V to 3.465 V" &&
     reading("source") === "0 V" && range("source") === "-20 mV to 20 mV", "discharging swaps voltage rows with their ranges");
   check(query('[data-operating-value="current"]').textContent.startsWith("-"), "negative discharge current");
+  change(get("threshold"), "600mV");
+  check(circuitTitle() === "Discharging · Find t · VCAP ≤ 600 mV",
+    "unchanged apply and canceled edit preserve automatic direction, relation and engineering units");
   change(get("threshold"), "4V");
   offScale("above", "4 V");
   change(get("threshold"), "1.2V");
@@ -521,6 +535,7 @@ async function testPage() {
     check(!dialog.open && d.activeElement === spice, "LTspice picker returns focus after " + button.id);
   };
   spice.click();
+  check(get("ltspiceTitle").textContent === circuitTitle(), "automatic preview names the direction only once");
   check(dialog.open && !download && d.activeElement === transient && dialog.contains(dc) && !get("frameExportDialog").open,
     "one picker defaults to transient without downloading");
   const wave = get("transientCurve").points;
@@ -536,6 +551,7 @@ async function testPage() {
   check(dialog.open && !get("ltspiceError").hidden && d.activeElement === transient && !download, "failed LTspice export can retry");
   await closeSpice(transient);
   const asc = await download;
+  check(asc.includes(";Discharging | Find t | VCAP <= 1.2 V\r\n"), "LTspice retains the automatic title and ASCII comparison");
   check(filename === "rc_timing_transient.asc" && asc.includes("G311P838ACX105K1R1") &&
     asc.includes("C1 design limit = 22.5 V (90% of rating)") && asc.includes("14.67%"), "transient filename, capacitor PN and design limit");
   check(asc.includes("!.tran ") && asc.includes("FALL=1") && asc.includes("!.ic V(VCAP)") && asc.includes(";Downloaded (UTC)"), "falling transient export");
@@ -597,6 +613,8 @@ async function testPage() {
   get("downloadCircuit").click();
   await waitFor(() => download);
   const exported = new DOMParser().parseFromString(await download, "image/svg+xml");
+  check(circuitTitle() === "Charging · Find C · VCAP ≥ 1.2 V" && exported.documentElement.textContent.includes(circuitTitle()) &&
+    filename === "rc_timing.svg", "automatic SVG heading follows solve changes and keeps the established filename");
   placement(exported, "static SVG", true);
   check(exported.querySelector(networkTile).textContent === query(networkTile).textContent &&
     !exported.querySelector(networkTile).textContent.includes("τ"), "export keeps the component-only network tile");
@@ -651,10 +669,13 @@ async function testPage() {
   const saved = d.querySelectorAll(".memory-restore");
   check(saved.length >= 2, "autosave");
   const savedId = saved[0].dataset.memoryRestore;
+  check(saved[0].closest("[data-memory-group]").dataset.memoryGroup === "title:rail startup", "manual title groups the saved revision");
   await derate(50);
   change(family, "kam");
   change(get("target"), "2ms");
   query("[data-mode=discharge]").click();
+  check(circuitTitle() === "Rail startup" && query("[data-schematic-keys]").textContent.includes("Discharging · Find R"),
+    "manual title stays fixed while the key summary follows the mode");
   query(`[data-memory-restore="${savedId}"]`).click();
   await waitFor(() => delay() === "7 ms");
   check(delay() === "7 ms" && get("target").value === "7" && resistance.readOnly && family.value === "g311p838" && get("initialTolerance").value === "absolute", "recall recalculates and restores inputs");
@@ -887,13 +908,23 @@ async function testPage() {
   check(branch.value === "upper" && get("ambient").value === "industrial" && get("cTemperature").value === "15" &&
     get("currentThresholdTolerance").value === "absolute" && chart("current").querySelector("[data-threshold-line]") &&
     delay() === "5 ms", "recall current configuration");
+  const namedGroup = query('[data-memory-group="title:rail startup"]');
+  check(circuitTitle() === "Rail startup" && savedId !== currentId && namedGroup?.querySelector(`[data-memory-restore="${savedId}"]`) &&
+    namedGroup.querySelector(`[data-memory-restore="${currentId}"]`), "later current and voltage saves retain the manual name on recall");
   guideLabels("recalled current configuration");
+  key(get("schematicTitle"), "Enter");
+  get("titleInput").value = "   ";
+  get("titleEditor").requestSubmit();
+  check(circuitTitle() === "Discharging · Find R · |ICAP| ≤ 100 µA", "applying a blank title resumes automatic naming");
   for (const mode of ["charge", "discharge"]) {
     for (const find of ["t", "r", "c"]) {
       choose(mode, find);
       for (const type of ["voltage", "current"]) {
         change(kind, type);
         const description = mode + " find " + find + " by " + type;
+        const limit = type === "current" ? "|ICAP| ≤ 100 µA" : (mode === "charge" ? "VCAP ≥ 1.2 V" : "VCAP ≤ 1.2 V");
+        check(circuitTitle() === [query("[data-mode][aria-pressed=true]").textContent,
+          query("[data-find][aria-pressed=true] strong").textContent, limit].join(" · "), description + " automatic title");
         check(!get("schematic").hasAttribute("data-invalid") && charts().length === 3 &&
           charts().every(p => p.querySelector("[data-crossing]")) && d.querySelectorAll("[data-threshold-line]").length === 1 &&
           chart(type).querySelector("[data-threshold-line]") && chart(type).querySelector("[data-threshold-window]"),
@@ -901,6 +932,36 @@ async function testPage() {
       }
     }
   }
+  query(`[data-memory-restore="${originalId}"]`).click();
+  await waitFor(() => kind.value === "voltage");
+  check(circuitTitle() === "Charging · Find t · VCAP ≥ 1.2 V", "recalling the original restores its automatic title");
+  change(get("threshold"), "800mV");
+  get("markdownDownload").click();
+  check((await download).startsWith("# Charging · Find t · VCAP ≥ 800 mV\n"), "recalled automatic title follows edits in reports");
+  get("calculatorMemory").open = false;
+  frame.width = 320;
+  await sleep(120);
+  change(kind, "current");
+  const lines = [...get("schematicTitle").querySelectorAll("text")];
+  check(lines.length === 2 && lines.map(line => line.textContent).join(" · ") === "Charging · Find t · |ICAP| ≤ 100 µA" &&
+    lines.every(line => box(line).left > box(get("schematic")).left && box(line).right < box(get("schematic")).right &&
+      Number(line.getAttribute("font-size")) >= 16) && box(lines[0]).bottom <= box(lines[1]).top &&
+    box(lines[1]).bottom < box(statement()).top, "phone title wraps above the time expression");
+  get("schematicFrameDownload").click();
+  check(get("frameExportTitle").textContent === "Charging · Find t · |ICAP| ≤ 100 µA", "image picker shows the full title");
+  get("frameExportClose").click();
+  const longName = "Main supply startup and reset timing for the backup controller prototype";
+  key(get("schematicTitle"), "Enter");
+  get("titleInput").value = longName;
+  get("titleEditor").requestSubmit();
+  check(circuitTitle() === longName && [...get("schematicTitle").querySelectorAll("text")].every(line =>
+    Number(line.getAttribute("font-size")) >= 16 && box(line).bottom < box(statement()).top),
+    "long custom titles retain all words and stay readable above the circuit");
+  checkStatement("t(I(C1) = 100 µA) = 11.939 ms");
+  query(`[data-memory-restore="${originalId}"]`).click();
+  await waitFor(() => kind.value === "voltage");
+  check(get("schematicTitle").getAttribute("aria-label").includes("Charging · Find t · VCAP ≥ 1.2 V"),
+    "a manual name does not overwrite an earlier automatic memory");
   frame.remove();
 }
 (async () => {

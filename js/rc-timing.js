@@ -37,7 +37,13 @@
   const artwork = svg(schematic, "g"), editors = svg(schematic, "g", { "data-schematic-editors": "" });
   const drafts = new Set();
   const titleEditor = get("titleEditor"), titleInput = get("titleInput");
-  const title = (snapshot = state) => snapshot.title || titleDefault;
+  // Only a committed override belongs in state. An empty title follows the circuit.
+  const thresholdCondition = () => state.thresholdType === "current"
+    ? "|ICAP| ≤ " + format(state.currentThreshold, "A")
+    : `VCAP ${state.mode === "charge" ? "≥" : "≤"} ${format(state.threshold, "V")}`;
+  const automaticTitle = () => modeName(state) + " · " + thresholdCondition();
+  const title = () => state.title || automaticTitle();
+  const fileTitle = () => state.title || titleDefault;
   const format = (value, unit) => {
     if (!Number.isFinite(value)) return "—";
     if (!value) return `0 ${unit}`;
@@ -1139,8 +1145,20 @@
     fit(statement, width);
   }
 
+  function wrapTitle(heading, width) {
+    if (!state.title) return width < 520 ? [modeName(state), thresholdCondition()] : [heading];
+    const remaining = [...heading], lines = [], max = Math.floor((width - 44) / 11);
+    while (remaining.length > max) {
+      const space = remaining.lastIndexOf(" ", max);
+      lines.push(remaining.splice(0, space > 0 ? space + 1 : max).join(""));
+    }
+    return [...lines, remaining.join("")];
+  }
+
   function draw(stresses) {
     const width = Math.max(254, viewport.clientWidth), narrow = width < 830;
+    const heading = title(), titleLines = narrow ? wrapTitle(heading, width) : [heading];
+    const lineHeight = 23, extraHeight = Math.max(0, titleLines.length - 2) * lineHeight;
     const margin = narrow ? 10 : Math.max(width < 900 ? 12 : 20, (width - 1120) / 2);
     const inner = width - 2 * margin, gap = 12;
     const boxes = {}, inverse = state.find !== "t", trip = thresholdKey(state);
@@ -1162,7 +1180,7 @@
     }
     if (narrow) {
       const x = Math.round(width / 2) - Math.min(52, Math.round(inner * .15));
-      const tipY = 190;
+      const tipY = 190 + extraHeight;
       circuit = { x, tipY, resistorY: tipY + 76, junctionY: tipY + 133, capY: tipY + 174, terminal: Math.min(x + 160, width - margin - 12) };
       const pairWidth = inner >= 392 ? (inner - gap) / 2 : inner;
       let y = circuit.capY + 84;
@@ -1221,24 +1239,29 @@
     schematic.setAttribute("width", width);
     schematic.setAttribute("height", height);
     schematic.toggleAttribute("data-compact", narrow);
-    schematic.setAttribute("aria-label", `${title()} · ${modeName(state)} · ${state.thresholdType} threshold delay ${delayText(result.delay)}`);
+    const description = state.title ? heading + " · " + automaticTitle() : heading;
+    schematic.setAttribute("aria-label", `${description} · ${state.thresholdType} threshold delay ${delayText(result.delay)}`);
     svg(artwork, "rect", { x: 1, y: 1, width: width - 2, height: height - 2, rx: 12, fill: "#101823", stroke: "#39586f" });
     svg(artwork, "image", { x: 16, y: 13, width: 112, height: 36, href: logo || "../logo.png", "data-circuit-logo": "" });
     const stamp = build ? svg(artwork, "a", { href: `https://github.com/miniPCB/minipcb.github.io/commit/${build.commit}`,
       target: "_blank", rel: "noopener", "data-build-commit": build.commit, "data-built-at": build.builtAt }) : artwork;
     label(stamp, 16, 64, build ? `${build.builtAt.slice(0, 19).replace("T", " ")} UTC · ${build.commit.slice(0, 7)}` : "Unpublished source",
       11, muted, { "data-circuit-build-label": "" });
-    const titleButton = svg(artwork, "g", { id: "schematicTitle", tabindex: 0, role: "button", "aria-label": "Edit circuit title",
+    const titleButton = svg(artwork, "g", { id: "schematicTitle", tabindex: 0, role: "button", "aria-label": "Edit circuit title, " + heading,
       "aria-controls": "titleEditor", "data-circuit-title": "" });
-    svg(titleButton, "rect", { x: 12, y: 80, width: width - 24, height: 48, rx: 8, fill: "transparent", "data-editor-only": "" });
-    fit(label(titleButton, width / 2, 112, title(), narrow ? 23 : 34, "#eaf6ff", { "text-anchor": "middle", "font-weight": 600 }), width - 44);
+    svg(titleButton, "rect", { x: 12, y: 80, width: width - 24, height: 48 + extraHeight, rx: 8, fill: "transparent", "data-editor-only": "" });
+    titleLines.forEach((line, index) => {
+      const y = titleLines.length > 1 ? 96 + index * lineHeight : 112;
+      const size = titleLines.length > 1 ? 20 : narrow ? 23 : 34;
+      fit(label(titleButton, width / 2, y, line, size, "#eaf6ff", { "text-anchor": "middle", "font-weight": 600 }), width - 44);
+    });
     titleButton.addEventListener("click", openTitle);
     titleButton.addEventListener("keydown", event => {
       if (["Enter", " "].includes(event.key)) { event.preventDefault(); openTitle(); }
     });
     if (focusedTitle) titleButton.focus({ preventScroll: true });
 
-    drawDelayStatement(narrow ? width / 2 : circuit.x, narrow ? 144 : 150,
+    drawDelayStatement(narrow ? width / 2 : circuit.x, narrow ? 144 + extraHeight : 150,
       narrow ? inner - 4 : divider - margin - 36, narrow);
     if (narrow) {
       wire(artwork, margin, divider, width - margin, divider, "#39586f");
@@ -1315,11 +1338,11 @@
           { "text-anchor": "end", "data-operating-range": key }), end - start);
       });
     });
-    const direction = modeName(state), relation = state.mode === "charge" ? "≥" : "≤";
-    const limit = byCurrent ? "|ICAP| ≤ " + format(state.currentThreshold, "A") : `VCAP ${relation} ${format(state.threshold, "V")}`;
-    const condition = inner < 432 ? solveLabels[state.find] : `${direction} · ${limit}`;
     const keys = svg(artwork, "g", { "data-schematic-keys": "" });
-    fit(label(keys, width - margin, keyTop + 19, condition, 14, muted, { "text-anchor": "end" }), inner - 207);
+    if (state.title) {
+      const condition = inner < 432 ? solveLabels[state.find] : automaticTitle();
+      fit(label(keys, width - margin, keyTop + 19, condition, 14, muted, { "text-anchor": "end" }), inner - 207);
+    }
     for (const [x, width, text, color, fill] of [[margin, 79, "Known", known, "#173b31"], [margin + 87, 112, "Calculated", calculated, "#462b32"]]) {
       svg(keys, "rect", { x, y: keyTop, width, height: 28, rx: 8, fill });
       label(keys, x + 10, keyTop + 19, text, 14, color);
@@ -1327,7 +1350,7 @@
     svg(artwork, "line", { x1: margin, x2: width - margin, y1: ruleY, y2: ruleY, stroke: "#39586f", "data-chart-divider": "" });
     drawPlots(width, margin, panels);
     titleEditor.style.left = "12px";
-    titleEditor.style.top = "80px";
+    titleEditor.style.top = `${80 + extraHeight / 2}px`;
     titleEditor.style.width = `${width - 24}px`;
   }
 
@@ -1345,7 +1368,9 @@
   }
   titleEditor.addEventListener("submit", event => {
     event.preventDefault();
-    state.title = titleInput.value.trim();
+    const value = titleInput.value.trim();
+    if (value === title()) return closeTitle(true);
+    state.title = value;
     closeTitle(false);
     refresh();
     get("schematicTitle")?.focus({ preventScroll: true });
@@ -1804,7 +1829,8 @@
   function ltspice(transient) {
     const r = state.resistors[0], { delay, tau } = result;
     const byCurrent = state.thresholdType === "current";
-    const ascii = text => text.replace(/µ/g, "u").replace(/Ω/g, "ohm").replace(/±/g, "+/-").replace(/[^\x20-\x7e]|\\/g, " ");
+    const ascii = text => text.replace(/µ/g, "u").replace(/Ω/g, "ohm").replace(/±/g, "+/-")
+      .replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/·/g, "|").replace(/[^\x20-\x7e]|\\/g, " ");
     const number = n => Number(n.toPrecision(14)).toString();
     const capacitor = selectedCap();
     const drawing = [
@@ -1815,7 +1841,7 @@
       "SYMBOL res 208 288 R270", "WINDOW 0 64 56 VBottom 2", "WINDOW 3 -32 56 VTop 2", "SYMATTR InstName R1", "SYMATTR Value {Rval}",
       "SYMBOL cap 400 336 R0", "SYMATTR InstName C1", "SYMATTR Value {Cval}",
       "RECTANGLE Normal 64 208 544 496 2", "RECTANGLE Normal 576 208 1200 496 2",
-      `TEXT 80 176 Left 2 ;${ascii(title())} | ${modesText[state.mode]}`,
+      `TEXT 80 176 Left 2 ;${ascii(simulationTitle())}`,
       `TEXT 592 240 Left 2 ;${transient ? "Transient response" : "DC operating point and step calculations"}`,
       `TEXT 592 288 Left 1 !.param Vfinal=${number(state.source)} Vstart=${number(state.initial)}`,
       `TEXT 592 328 Left 1 !.param Rval=${number(r.value)} Cval=${number(state.capacitance)}`,
@@ -1856,7 +1882,7 @@
   }
 
   function download(content, extension, type, suffix = "") {
-    const stem = title().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "rc_timing";
+    const stem = fileTitle().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "rc_timing";
     const url = URL.createObjectURL(new Blob([content], { type })), anchor = put(document.body, "a");
     anchor.href = url;
     anchor.download = `${stem}${suffix}.${extension}`;
@@ -1869,8 +1895,9 @@
 
   const spiceButton = get("ltspiceDownload"), spiceDialog = get("ltspiceDialog");
   const transientButton = get("transientDownload"), spiceError = get("ltspiceError");
+  const simulationTitle = () => state.title ? state.title + " · " + modesText[state.mode] : automaticTitle();
   function previewSimulation() {
-    get("ltspiceTitle").textContent = title() + " · " + modesText[state.mode];
+    get("ltspiceTitle").textContent = simulationTitle();
     get("transientResult").textContent = result.delay === Infinity ? "No crossing"
       : result.delay === 0 ? "Already met" : "Delay " + delayText(result.delay);
     get("operatingPointResult").textContent = "VCAP " + format(state.source, "V");
@@ -1957,13 +1984,13 @@
     download(new XMLSerializer().serializeToString(copy), "svg", "image/svg+xml;charset=utf-8");
   });
   CircuitImageExport.bindFrameDownload(get("schematicFrameDownload"), {
-    title, capture: () => captureCircuitImage(true), logoReady, fallback: "rc_timing"
+    title, fileTitle, capture: () => captureCircuitImage(true), logoReady, fallback: "rc_timing"
   });
 
   function describe(snapshot) {
     const cap = snapshot.capacitor ?? starts.capacitor;
     const inputs = [
-      { id: "title", label: "Circuit title", value: title(snapshot) },
+      { id: "title", label: "Circuit title", value: snapshot.title || "Automatic" },
       { id: "mode", label: "Mode", value: modeName(snapshot) },
       { id: "powerLimit", label: "Resistor power limit", value: snapshot.powerLimit + "%" },
       { id: "voltageLimit", label: "Resistor voltage limit", value: snapshot.voltageLimit + "%" },
@@ -2021,7 +2048,7 @@
     state.capacitor ??= structuredClone(starts.capacitor);
     state.capacitor.voltageLimit ??= 100;
     setCapOptions();
-    state.title = String(snapshot.title || "").slice(0, 72);
+    state.title = String(snapshot.title || "").trim().slice(0, 72);
     state.absolute ??= {};
     drafts.clear();
     hideSuggestions();
@@ -2048,7 +2075,7 @@
     viewportChanged();
     refresh(false);
     memory = CalculatorMemory.create({
-      storageKey: "minipcb-rc-timing-memory-v1", defaultTitle: titleDefault, circuitTitle: title, describe, restore,
+      storageKey: "minipcb-rc-timing-memory-v1", defaultTitle: titleDefault, circuitTitle: snapshot => snapshot.title, describe, restore,
       capture: () => result && solvable && !drafts.size ? {
         title: title(), summary: `${modeName(state)} · ${fields[thresholdKey(state)][0]} · ${delayText(result.delay)}`, state
       } : null
