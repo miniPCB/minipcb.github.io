@@ -868,7 +868,11 @@
     const { ranges, tau, delay } = result;
     const sign = thresholdSign();
     const threshold = sign * state[thresholdKey(state)];
-    const stop = Math.max(5 * tau, ranges.sampleTime[1] * 1.1, Number.isFinite(delay) ? delay * 1.2 : 0);
+    const [firstCrossing, lastCrossing] = ranges.delay;
+    const openEnded = lastCrossing === Infinity;
+    const lastBound = openEnded ? firstCrossing : lastCrossing;
+    const stop = Math.max(5 * tau, ranges.sampleTime[1] * 1.1, Number.isFinite(delay) ? delay * 1.2 : 0,
+      Number.isFinite(lastBound) ? lastBound * 1.1 : 0);
     const left = margin + (compact ? 68 : 96), right = width - margin - 26;
     const ticks = compact ? 2 : 5;
     const startTime = -stop / ticks;
@@ -877,6 +881,9 @@
     const timeAt = px => stop * ((px - zero) / (right - zero));
     const voltageBounds = [...ranges.source, ...ranges.initial];
     const crossingX = positive(delay) ? x(delay) : null;
+    // Some tolerance combinations can cross even when the nominal circuit never does.
+    const bandStart = firstCrossing < lastCrossing ? x(firstCrossing) : null;
+    const bandEnd = openEnded ? right : x(lastCrossing);
     const sampleAtTime = t => RCTiming.sample(state.resistors[0].value, state.capacitance, state.source, state.initial, t);
     const atCrossing = crossingX === null ? null : sampleAtTime(delay);
     function scale(bounds, base, height) {
@@ -901,6 +908,17 @@
           { "text-anchor": !tight && i === ticks ? "end" : "middle", "data-time-tick": i });
         if (tight) fit(tick, i === ticks ? Math.min(46, spacing - 4) : spacing - 4);
         else fit(tick, i >= ticks - 1 ? (spacing - 4) * 2 / 3 : spacing - 4);
+      }
+      if (bandStart !== null) {
+        svg(group, "rect", { x: bandStart, y: upper, width: bandEnd - bandStart, height: base - upper,
+          fill: "#ffd083", opacity: 0.13, "data-crossing-window": "", role: "img",
+          "aria-label": "Threshold crossing time across tolerances. " + delayRange(ranges.delay) });
+        if (openEnded) {
+          const arrow = svg(group, "path", { d: "M0 -5L5 0L0 5M7 -5L12 0L7 5", fill: "none",
+            transform: `translate(${right + 6} ${(upper + base) / 2})`, stroke: "#ffd083", "stroke-width": 2,
+            "stroke-linejoin": "round", "stroke-linecap": "round", "data-crossing-open": "" });
+          svg(arrow, "title", {}, "Some tolerance combinations never reach the threshold.");
+        }
       }
       const [earliest, latest] = ranges.sampleTime;
       svg(group, "rect", { x: x(earliest), y: upper, width: x(latest) - x(earliest), height: base - upper,

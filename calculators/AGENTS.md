@@ -407,6 +407,7 @@ scatter plots and their series keys intact.
 | Element in drawing order | Appearance |
 | --- | --- |
 | Grid | 1 px solid `#a8bece` at 12% opacity |
+| Crossing-time uncertainty | Full-height vertical rectangle from earliest to latest crossing on every synchronized plot, `#ffd083` at 13% opacity. For an unbounded latest time, extend to the right edge and center two right-pointing amber chevrons in the adjacent gutter. |
 | Sample-time uncertainty | Full-height vertical rectangle from earliest to latest sample, `#d0acff` at 14% opacity |
 | Threshold uncertainty | Full-width horizontal rectangle between threshold limits, `#ffd083` at 13% opacity |
 | Response uncertainty | Closed polygon along the upper bound and back along the lower bound, trace color at 20% opacity with no stroke |
@@ -422,11 +423,14 @@ including any interior extrema. Apply sampling uncertainty when reporting
 sampled values. Keep the sample window separate from the response envelope.
 For a positive, finite delay, show the nominal crossing time on all
 synchronized plots at the same X coordinate. Draw the horizontal threshold
-line, label and band only on the signal being compared. Omit all crossing
-markers when the condition already holds at the start or the threshold
-is unreachable. Preserve each trace, title, axes, readouts, layers and
-colors in static exports. Remove
-interactive surfaces, chevrons, focus behavior and menus from the image.
+line, label and band only on the signal being compared. Omit the nominal
+marker when the condition already holds at the start or the threshold
+is unreachable. Show the crossing band whenever the modeled limits differ,
+even if only some cases cross. Fit finite limits on the time axis and
+identify an open end as a crossing that is not guaranteed. Preserve the
+band and its open-end indicator with the traces, axes, titles, readouts
+and colors in static exports. Remove interactive surfaces, menu chevrons,
+focus behavior and menus from the image.
 
 ##### Chart label placement by signal type
 
@@ -902,8 +906,10 @@ an analysis. They do not need separate simulation buttons.
   VCAP(0) with zero current. Keep VCAP continuous through the step. Show
   the source step endpoints, sampled voltage and initial current in the
   respective headers. Give an off-scale threshold badge priority over
-  that chart's readout. Mark the nominal crossing time on all three
-  charts. Start sampling at t = 0 immediately after the step. Selecting
+  that chart's readout. Mark the nominal crossing time and shade the
+  modeled **TIME DELAY** range on all three charts. Keep that range
+  independent of the required delay window and sample-time tolerance.
+  Start sampling at t = 0 immediately after the step. Selecting
   a time on any chart moves all three cursors.
 - Show only R1 and C1 with their full ranges in **RC NETWORK**. Keep
   the time constant and its range in Circuit Characteristics and the

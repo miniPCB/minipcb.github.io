@@ -138,6 +138,24 @@ async function testPage() {
   const charts = (root = d) => [...root.querySelectorAll("[data-curve]")];
   const chart = name => query(`[data-curve="${name}"]`);
   const plotHit = name => chart(name).querySelector("[data-plot-hit]");
+  const crossingBand = (root = d) => root.querySelector("[data-crossing-window]");
+  function checkCrossingBand(description, open = false) {
+    const first = box(crossingBand());
+    for (const panel of charts()) {
+      const shade = crossingBand(panel), band = box(shade), plot = box(panel.querySelector("[data-plot-hit]"));
+      const marker = panel.querySelector("[data-crossing] line"), arrow = panel.querySelector("[data-crossing-open]");
+      const name = description + " " + panel.dataset.curve;
+      check(shade.getAttribute("fill") === "#ffd083" && shade.getAttribute("opacity") === "0.13" &&
+        shade.getAttribute("aria-label").includes(range("delay")) && band.width > 0 &&
+        band.left === first.left && band.right === first.right && band.top === plot.top && band.bottom === plot.bottom &&
+        band.left >= plot.left && band.right <= plot.right + 0.01 &&
+        (!marker || (band.left <= box(marker).left && band.right >= box(marker).left)),
+        name + " full-height amber band matches the delay range across panels");
+      check(open ? arrow && Math.abs(band.right - plot.right) < 0.01 && box(arrow).left > plot.right &&
+        box(arrow).right < box(panel.firstChild).right : !arrow && band.right < plot.right,
+        name + " open end only when a crossing is not guaranteed");
+    }
+  }
   const separate = (a, b) => a.bottom < b.top || b.bottom < a.top || a.right < b.left || b.right < a.left;
   function checkCharts(description) {
     const panels = charts(), [source, voltage, current] = panels;
@@ -313,6 +331,12 @@ async function testPage() {
     get("sampleStatus").dataset.state === "uncertain" && color("sampleStatus") === "rgb(255, 208, 131)",
     "a guaranteed crossing and an uncertain sample have independent colors");
   const timeAxis = box(plotHit("voltage"));
+  checkCrossingBand("charging");
+  const initialBand = box(crossingBand());
+  const timePixel = ms => timeAxis.left + timeAxis.width * (10 + ms) / 60;
+  check(Math.abs(initialBand.left - timePixel(8.91 * Math.log(3.465 / (3.465 - 1.14)))) < 0.01 &&
+    Math.abs(initialBand.right - timePixel(11.11 * Math.log(3.135 / (3.135 - 1.26)))) < 0.01,
+    "the earliest and latest RC corners set the band edges independently of the nominal pointer");
   check(charts().every(panel => Math.abs(box(panel.querySelector("[data-crossing] line")).left - timeAxis.left -
     timeAxis.width * (10 + 4.5199) / 60) < 0.1), "all markers use nominal delay independent of sample time and delay range");
   const topHit = plotHit("source"), topBox = box(topHit);
@@ -320,6 +344,10 @@ async function testPage() {
   check(charts().every(panel => Math.abs(Number(panel.querySelector("[data-plot-hit]").getAttribute("aria-valuenow")) - 0.02) < 0.0001),
     "source click updates all three sample cursors");
   check(delayStatus() === "pass" && get("sampleStatus").dataset.state === "met", "later sample confirms the threshold");
+  change(get("sampleTimeTolerance"), "10");
+  check(box(crossingBand()).left === initialBand.left && box(crossingBand()).width === initialBand.width,
+    "moving the sample and widening its tolerance leaves the crossing band unchanged");
+  change(get("sampleTimeTolerance"), "2");
   plotHit("voltage").dispatchEvent(new w.MouseEvent("click", { clientX: timeAxis.left + 3 }));
   check(Number(get("sampleTime").value) === 0, "clicking before the step samples at zero");
   check(delayStatus() === "pass" && get("sampleStatus").dataset.state === "missed", "early sampling leaves the delay check unchanged");
@@ -466,6 +494,7 @@ async function testPage() {
   const originalSample = sampled();
   change(get("threshold"), "4V");
   offScale("above", "4 V");
+  check(!crossingBand() && !query("[data-crossing-open]"), "no crossing band when every corner misses");
   check(delayStatus() === "fail" && color("delayResult") === "rgb(255, 142, 142)", "unreachable nominal threshold fails the delay check");
   change(get("threshold"), "3.5V");
   offScale("above", "3.5 V");
@@ -475,15 +504,27 @@ async function testPage() {
   offScale("below", "-1 V");
   check(delayStatus() === "risk" && delay() === "Already met", "off-scale voltage below the initial voltage gives zero delay");
   change(get("threshold"), "3.2V");
+  checkCrossingBand("unbounded latest crossing", true);
   check(delayStatus() === "risk" && color("delayResult") === "rgb(255, 208, 131)" && delay() !== "Never",
     "a nominal crossing with no finite worst case warns in the sidebar");
   change(get("threshold"), "3.46V");
   checkStatement("t(V(C1) = 3.46 V) = Never");
   guideLabels("top of chart", false);
+  checkCrossingBand("some circuits cross without a nominal crossing", true);
   check(sampled() === originalSample && delay() === "Never", "threshold changes leave sampled voltage alone in Find t");
   change(get("threshold"), "0V");
   guideLabels("threshold already met", false);
+  check(!crossingBand(), "no crossing band when all delays are zero");
+  change(get("threshold"), "2.98V");
+  checkCrossingBand("late finite bound beyond five time constants");
+  check(parseFloat(query("[data-time-tick='5']").textContent) > 11.11 * Math.log(3.135 / (3.135 - 2.98 * 1.05)),
+    "time axis expands past the latest finite crossing");
   change(get("threshold"), "1.2V");
+  for (const key of ["resistance", "capacitance", "source", "threshold"]) change(get(key + "Tolerance"), "0");
+  check(!crossingBand() && query("[data-crossing]"), "zero uncertainty leaves the nominal marker alone");
+  for (const [key, value] of Object.entries({ resistance: 1, capacitance: 10, source: 5, threshold: 5 })) {
+    change(get(key + "Tolerance"), String(value));
+  }
   change(get("sampleTime"), "0s");
   check(sampled() === "0 V" && delay() === "4.5199 ms", "zero sample leaves threshold delay alone");
   guideLabels("zero time");
@@ -567,6 +608,8 @@ async function testPage() {
   change(get("threshold"), "0V");
   check(delay() === "Already met", "already true");
   checkStatement("t(V(C1) ≥ 0 V) = 0 s");
+  check(!query("[data-crossing]") && crossingBand().getAttribute("x") === query('[data-time-tick="0"]').getAttribute("x"),
+    "a range starting at zero never extends into the pre-step interval");
   change(get("threshold"), "1.2V");
   choose("charge", "r");
   placement(d, "charging find R");
@@ -574,6 +617,10 @@ async function testPage() {
   check(box(get("target")).top < box(get("sampleTime")).top, "required delay stays with the threshold");
   check(delay() === "5 ms" && resistance.readOnly && !cap.readOnly && !get("delayCheck").hidden, "charge find R");
   check(delayStatus() === "risk" && get("delayCheck").dataset.status === "risk", "partial target coverage warns");
+  const modeledWidth = box(crossingBand()).width;
+  change(get("targetTolerance"), "5");
+  check(box(crossingBand()).width === modeledWidth, "the required time window does not set the modeled band");
+  change(get("targetTolerance"), "20");
   change(get("capacitanceTolerance"), "0");
   check(delayStatus() === "pass" && get("delayCheck").dataset.status === "pass", "the full delay interval fits the target");
   change(get("capacitanceTolerance"), "10");
@@ -690,6 +737,8 @@ async function testPage() {
     await waitFor(() => download);
     const image = new DOMParser().parseFromString(await download, "image/svg+xml");
     check(sampleLabels(image) === "VCAP, ICAP", button + " labels both sampled capacitor readings");
+    check(charts(image).every((panel, i) => crossingBand(panel)?.isEqualNode(crossingBand(charts()[i]))),
+      button + " exports the same crossing range on each panel");
     const panels = charts(image), [source, voltage, current] = panels;
     const top = panel => Number(panel.querySelector("rect").getAttribute("y"));
     const bottom = panel => top(panel) + Number(panel.querySelector("rect").getAttribute("height"));
@@ -761,6 +810,14 @@ async function testPage() {
   guideLabels("phone near start of charge");
   change(get("threshold"), "3.2999V");
   guideLabels("phone late crossing");
+  checkCrossingBand("phone late crossing", true);
+  download = null;
+  get("downloadCircuit").click();
+  await waitFor(() => download);
+  const openImage = new DOMParser().parseFromString(await download, "image/svg+xml");
+  check(charts(openImage).length === 3 && charts(openImage).every(panel =>
+    crossingBand(panel)?.getAttribute("aria-label").includes("no guarantee") && panel.querySelector("[data-crossing-open]")),
+    "an unbounded range keeps its warning and double arrow on every exported chart");
   change(get("threshold"), "1.2V");
   change(get("sampleTime"), "5ms");
   const kind = get("thresholdType"), trip = get("currentThreshold"), branch = get("resistanceBranch");
@@ -770,12 +827,14 @@ async function testPage() {
   get("conditions").open = true;
   const traceBand = key => chart(key).querySelector("polygon").getAttribute("points");
   const originalCurrentBand = traceBand("current"), originalVoltageBand = traceBand("source");
+  const originalDelayWidth = box(crossingBand()).width;
   change(get("ambient"), "industrial");
   change(get("tcr"), "10");
   check(get("thermalEstimate").textContent.includes("0.1625%") && range("r") !== "9.9 kΩ to 10.1 kΩ",
     "catalog TCR sets a floor on ambient drift");
   check(traceBand("current") !== originalCurrentBand && traceBand("source") === originalVoltageBand,
     "resistor drift updates the current band independently of the source voltage band");
+  check(box(crossingBand()).width > originalDelayWidth, "thermal resistance drift widens the crossing band");
   const thermalRange = range("r"), thermalStress = stress.textContent;
   change(get("rAging"), "1");
   change(get("rRadiation"), "2");
@@ -819,6 +878,7 @@ async function testPage() {
     sampleCurrent().textContent === "I(C1) at sample = -139.5 µA", "a nonzero discharge endpoint offsets the two voltage readings");
   change(get("source"), "0V");
   guideLabels("phone discharging current");
+  checkCrossingBand("phone discharging current");
   checkCharts("phone discharging current");
   checkStatement("t(I(C1) = -100 µA) = 11.939 ms");
   download = null;
@@ -858,6 +918,9 @@ async function testPage() {
     "voltage settings preserved independently");
   change(kind, "current");
   check(get("currentThresholdTolerance").selectedOptions[0].textContent === "±8 µA", "absolute current tolerance preserved");
+  change(trip, "5uA");
+  checkCrossingBand("current limit includes zero", true);
+  change(trip, "100uA");
   spice.click();
   await closeSpice(transient);
   const currentAsc = await download;
@@ -926,6 +989,7 @@ async function testPage() {
         change(kind, type);
         const description = mode + " find " + find + " by " + type;
         check(sampleLabels(d) === (type === "voltage" ? "VCAP, ICAP" : "VCAP, V(R1)"), description + " sample row labels");
+        checkCrossingBand(description);
         const limit = type === "current" ? "|ICAP| ≤ 100 µA" : (mode === "charge" ? "VCAP ≥ 1.2 V" : "VCAP ≤ 1.2 V");
         check(circuitTitle() === [query("[data-mode][aria-pressed=true]").textContent,
           query("[data-find][aria-pressed=true] strong").textContent, limit].join(" · "), description + " automatic title");
