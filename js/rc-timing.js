@@ -1191,7 +1191,7 @@
       const sample = key === "sampleTime";
       const name = sample ? "RANDOM SAMPLE TIME" : "DELAY VARIABLES";
       const lines = sample ? (byCurrent ? ["V(R1) = VSOURCE − VCAP"]
-        : ["Pick any time to read", "VCAP and current."])
+        : ["Pick any time to read", "VCAP and ICAP."])
         : [byCurrent ? "Set the |ICAP| limit" : "Set the VCAP threshold",
           inverse ? "and delay to size " + (state.find === "r" ? "R1." : "C1.") : "to find the delay."];
       timingGroups.push({ key, x, y, width, name, lines, color: sample ? "#d0acff" : "#ffd083" });
